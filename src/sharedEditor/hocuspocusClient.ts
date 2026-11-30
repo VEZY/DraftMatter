@@ -122,6 +122,7 @@ export class HocuspocusCollaborationClient {
       awareness: collaboration.awareness,
       user: { id: options.presence.userId, name: options.presence.name, color: options.presence.color ?? '#617f73' },
       publishPortableSource: (source) => this.publishPortableSource(source),
+      portableSourceIsProjection: true,
       review: new CollaborativeReviewBinding(
         collaboration,
         (source) => {

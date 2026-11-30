@@ -74,6 +74,8 @@ test('capturing a tracked edit near the end keeps the paper in place and lets th
 
 test('typing among existing suggestions keeps the manuscript viewport stable through pauses', async ({ page }) => {
   let source = readFileSync(new URL('../../src/fixtures/projects/alpha-article/paper.qmd', import.meta.url), 'utf8')
+  // Local manuscript files can have noncanonical blank lines far from this edit.
+  source = source.replace('\n### Limitations', '\n\n\n\n### Limitations')
   const introduction = source.indexOf('We asked whether')
   for (const [index, [quote, proposal]] of [
     ['We asked', 'The study asked'],
@@ -94,7 +96,7 @@ test('typing among existing suggestions keeps the manuscript viewport stable thr
   await page.goto('/draft')
   await setTrackChanges(page)
 
-  const paragraph = page.locator('.ProseMirror p').filter({ hasText: 'before final biomass diverged' })
+  const paragraph = page.locator('.ProseMirror p').filter({ hasText: 'before final' })
   await paragraph.evaluate(element => element.scrollIntoView({ block: 'center' }))
   await selectRenderedTextWithMouse(page, paragraph, 'biomass')
   const scroll = page.locator('.editor-area')
@@ -107,13 +109,14 @@ test('typing among existing suggestions keeps the manuscript viewport stable thr
       element.setAttribute('data-test-scroll-max', String(Math.max(Number(element.getAttribute('data-test-scroll-max')), element.scrollTop)))
     })
   })
-  await page.keyboard.type('plant weight')
-  const wording = page.locator('.dm-review-wording').filter({ hasText: 'plant weight' })
+  await page.keyboard.type('plant weight ')
+  const wording = paragraph.locator('.dm-review-wording').filter({ hasText: 'plant weight' })
   await expectManuscriptCaretIn(wording)
-  await page.keyboard.type(' across repeated observations')
+  await page.keyboard.type('across repeated observations')
   const proposal = 'plant weight across repeated observations'
   await expect(wording).toHaveText(proposal)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1'))).toContain(proposal)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1'))).toContain('\n\n\n\n### Limitations')
   await expect(wording).toBeInViewport()
   expect(await scroll.evaluate(element => Number(element.getAttribute('data-test-scroll-max')) - Number(element.getAttribute('data-test-scroll-min')))).toBeLessThan(5)
 })
@@ -209,23 +212,47 @@ test('Enter after the introduction’s first paragraph works when it ends in a c
 })
 
 test('Enter at the end of the introduction starts an editable tracked paragraph', async ({ page }) => {
-  await page.goto('/demo')
+  const source = readFileSync(new URL('../../src/fixtures/projects/alpha-article/paper.qmd', import.meta.url), 'utf8')
+    .replace('\n### Limitations', '\n\n\n\n### Limitations')
+  const start = source.indexOf('repeated measurements')
+  const annotated = createReviewChange(source, {
+    start, end: start, kind: 'insert', proposal: 'many ',
+    author: { id: 'author-existing', name: 'Existing reviewer' },
+  }).document.source
+  await page.addInitScript(text => {
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+    localStorage.setItem('draftmatter.structured-source.v1', text)
+  }, annotated)
+  await page.goto('/draft')
   const first = page.locator('.structured-editor-content > p').filter({ hasText: 'Drought phenotyping is a useful demonstration' })
   const second = page.locator('.structured-editor-content > p').filter({ hasText: 'We asked whether a synthetic' })
   await setTrackChanges(page)
   await selectRenderedTextWithMouse(page, first, 'a single runtime.')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
-  const wording = first.locator('.dm-review-wording')
+  const wording = first.locator('.dm-review-wording.dm-review-paragraph')
   await expectManuscriptCaretIn(wording)
   await expect(first.locator('.dm-review-paragraph')).toHaveCSS('display', 'block')
   await page.keyboard.type('This paragraph is a proposed addition.')
   await expect(wording).toHaveText('This paragraph is a proposed addition.')
+  await page.keyboard.press('Enter')
+  await expect(wording.locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
+  await page.keyboard.type('The next line is also proposed.')
+  await expect(wording).toContainText('The next line is also proposed.')
+  const scroller = page.locator('.editor-area')
+  const scrollBeforeUndo = await scroller.evaluate(element => element.scrollTop)
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.keyboard.press('ControlOrMeta+y')
+  await expectManuscriptCaretIn(wording)
+  await expect(wording).toContainText('The next line is also proposed.')
+  expect(Math.abs(await scroller.evaluate(element => element.scrollTop) - scrollBeforeUndo)).toBeLessThan(30)
   await expect(second).toContainText('We asked whether')
   const note = page.locator('[data-review-balloon]').filter({ hasText: 'This paragraph is a proposed addition.' })
   await expect(note).toBeVisible()
   await note.locator('.proposal-option').click()
   await note.getByRole('button', { name: 'Accept', exact: true }).click()
-  await expect(page.locator('.structured-editor-content > p').filter({ hasText: /^This paragraph is a proposed addition\.$/ })).toBeVisible()
+  const accepted = page.locator('.structured-editor-content > p').filter({ hasText: 'This paragraph is a proposed addition.' })
+  await expect(accepted).toContainText('The next line is also proposed.')
+  await expect(accepted.locator('br')).toHaveCount(1)
   await expect(second).toContainText('We asked whether')
 })

@@ -18,7 +18,8 @@ import { buildReviewQueue, navigateReviewQueue, type ReviewQueueItem } from './r
 import { placePortableReviewAtQuote, placePortableReviewCandidate, reanchorPortableReviews } from './reviewReanchor'
 import { DEFAULT_USER_SETTINGS, type LocalAuthorIdentity } from './userSettings'
 import { ReviewTimestamp } from './ReviewTimestamp'
-import { reviewProposalText } from './reviewPresentation'
+import { reviewEquation, reviewProposalText } from './reviewPresentation'
+import { renderEquation } from './equationRenderer'
 import {
   decidePortableSuggestion,
   portableReviewDecisionConflicts,
@@ -26,6 +27,16 @@ import {
   type CollaborativeReviewBinding,
 } from './sharedEditor/collaborativeReview'
 import type { TransactionalReviewAction } from './sharedEditor/reviewDecisions'
+
+function structuralReviewPreview(source: string) {
+  const equation = reviewEquation(source)
+  if (equation) {
+    const rendered = renderEquation(equation.tex, false)
+    if (!rendered.error) return <span className="review-equation-preview" dangerouslySetInnerHTML={{ __html: rendered.html }} />
+  }
+  if (!source.trim()) return source.includes('\n') || source.includes('\r') ? 'Paragraph break' : 'Space'
+  return reviewProposalText(source)
+}
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'A'
@@ -385,7 +396,12 @@ export function PortableReviewItems({
                 <span className="avatar avatar-blue avatar-small">{initials(item.authorName)}</span>
                 <span className="proposal-author"><strong>{item.authorName}</strong><small><ReviewTimestamp value={change.updatedAt ?? change.createdAt} verb={change.updatedAt ? 'Updated' : 'Created'} fallback={locationDetail ?? ''} detail={locationDetail} /></small></span>
                 <span className={`status-pill status-${item.status}`}>{statusLabel(item.status)}</span>
-                <span className="proposal-copy">{change.changeKind !== 'insert' && <del>{change.nestedTarget?.quote ?? (change.anchorContext?.quote || item.excerpt)}</del>}{change.proposal && <ins>{reviewProposalText(change.proposal)}</ins>}</span>
+                <span className="proposal-copy">
+                  {change.changeKind !== 'insert' && <del>{change.changeKind === 'structural'
+                    ? structuralReviewPreview(change.anchorContext?.quote || item.excerpt)
+                    : change.nestedTarget?.quote ?? (change.anchorContext?.quote || item.excerpt)}</del>}
+                  {change.proposal && <ins>{change.changeKind === 'structural' ? structuralReviewPreview(change.proposal) : reviewProposalText(change.proposal)}</ins>}
+                </span>
               </button>
               {change.rationale && <div className="proposal-rationale">“{change.rationale}”</div>}
               {canDecide && active && change.status === 'open' && item.kind !== 'unplaced-change' && (

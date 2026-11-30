@@ -1,12 +1,17 @@
 import { Fragment, type Node as ProseMirrorNode, type Schema } from 'prosemirror-model'
 import { keymap } from 'prosemirror-keymap'
-import { EditorState, type Plugin } from 'prosemirror-state'
+import { EditorState, Plugin, PluginKey, type Selection, type Transaction } from 'prosemirror-state'
+import { Mapping, StepMap } from 'prosemirror-transform'
+import { DecorationSet, type EditorView } from 'prosemirror-view'
 import {
   prosemirrorToYXmlFragment,
+  initProseMirrorDoc,
   redoCommand,
   undoCommand,
   yCursorPlugin,
   ySyncPlugin,
+  ySyncPluginKey,
+  yUndoPluginKey,
   yUndoPlugin,
 } from 'y-prosemirror'
 import type { Awareness } from 'y-protocols/awareness'
@@ -26,6 +31,8 @@ export interface CollaborativeEditorBinding {
   awareness: Awareness
   user?: CollaborativeEditorUser
   publishPortableSource?: (source: string) => string | void
+  /** Portable updates from providers with an authoritative rich-text fragment are projections. */
+  portableSourceIsProjection?: boolean
   review?: CollaborativeReviewBinding
 }
 
@@ -60,10 +67,122 @@ export function collaborativeProseMirrorPlugins(fragment: Y.XmlFragment, awarene
 export function withoutCollaborativeReviewAnchors(document: ProseMirrorNode): ProseMirrorNode {
   if (document.isLeaf) return document
   const children: ProseMirrorNode[] = []
+  let changed = false
   document.forEach((child) => {
-    if (child.type.name !== 'review_anchor') children.push(withoutCollaborativeReviewAnchors(child))
+    if (isReviewProjection(child)) { changed = true; return }
+    const accepted = withoutCollaborativeReviewAnchors(child)
+    changed ||= accepted !== child
+    children.push(accepted)
   })
-  return document.copy(Fragment.fromArray(children))
+  return changed ? document.copy(Fragment.fromArray(children)) : document
+}
+
+function isReviewProjection(node: ProseMirrorNode) {
+  return node.type.name === 'review_anchor' || node.type.name === 'review_wording'
+}
+
+const acceptedPositions = new WeakMap<ProseMirrorNode, StepMap>()
+
+export function sharedManuscriptPositions(document: ProseMirrorNode) {
+  const previous = acceptedPositions.get(document)
+  if (previous) return previous
+  const ranges: number[] = []
+  document.descendants((node, position) => {
+    if (!isReviewProjection(node)) return true
+    ranges.push(position, node.nodeSize, 0)
+    return false
+  })
+  const mapping = new StepMap(ranges)
+  acceptedPositions.set(document, mapping)
+  return mapping
+}
+
+const projectedSyncKey = new PluginKey<boolean>('draftmatter-projected-sync')
+const projectedSyncViews = new WeakMap<EditorView, () => EditorState>()
+
+export function sharedUndoManager(view: EditorView) {
+  const state = projectedSyncViews.get(view)?.()
+  return state && yUndoPluginKey.getState(state)?.undoManager
+}
+
+/** The Yjs plugins see accepted text and accepted coordinates only. Their state
+ * is headless. The visible EditorView owns all DOM and text input. */
+export function projectedCollaborationPlugin(
+  fragment: Y.XmlFragment,
+  schema: Schema,
+  awareness: Awareness,
+  onRemote: (view: EditorView, doc: ProseMirrorNode, selection: Selection, undoRedo: boolean) => void,
+) {
+  const initial = initProseMirrorDoc(fragment, schema)
+  const sync = ySyncPlugin(fragment, { mapping: initial.mapping })
+  const cursor = yCursorPlugin(awareness)
+  const undo = yUndoPlugin()
+  let state = EditorState.create({ doc: initial.doc.childCount ? initial.doc : schema.topNodeType.createAndFill()!, plugins: [sync, cursor, undo] })
+  let mapping = new StepMap([])
+  return new Plugin({
+    key: projectedSyncKey,
+    state: {
+      init: () => true,
+      apply: (transaction, last) => transaction.docChanged ? transaction.getMeta('addToHistory') !== false : last,
+    },
+    props: {
+      decorations(visible) {
+        return (cursor.getState(state) as DecorationSet).map(new Mapping([sharedManuscriptPositions(visible.doc).invert()]), visible.doc)
+      },
+    },
+    view(view) {
+      mapping = sharedManuscriptPositions(view.state.doc)
+      let destroyed = false
+      let applyingRemote = false
+      const transport = {
+        get state() { return state },
+        get docView() { return !destroyed },
+        get _root() { return view.root },
+        dom: view.dom,
+        hasFocus: () => view.hasFocus(),
+        dispatch(transaction: Transaction) {
+          if (destroyed) return
+          state = state.apply(transaction)
+          const change = transaction.getMeta(ySyncPluginKey)
+          if (change?.isChangeOrigin) {
+            applyingRemote = true
+            try { onRemote(view, state.doc, state.selection, Boolean(change.isUndoRedoOperation)) }
+            finally { applyingRemote = false }
+          } else view.dispatch(view.state.tr.setMeta(projectedSyncKey, true))
+        },
+      } as unknown as EditorView
+      const plugins = [sync, cursor, undo].map(plugin => plugin.spec.view?.(transport))
+      projectedSyncViews.set(view, () => state)
+      return {
+        update(visible, previous) {
+          const changed = visible.state.doc !== previous.doc
+          if (changed) mapping = sharedManuscriptPositions(visible.state.doc)
+          if (applyingRemote) return
+          if (!changed && visible.state.selection.eq(previous.selection)) return
+          const document = changed ? withoutCollaborativeReviewAnchors(visible.state.doc) : state.doc
+          let transaction = state.tr.setMeta('addToHistory', projectedSyncKey.getState(visible.state) !== false)
+          if (!document.eq(state.doc)) {
+            const from = state.doc.content.findDiffStart(document.content)
+            const end = state.doc.content.findDiffEnd(document.content)
+            if (from !== null && end) {
+              const overlap = Math.max(0, from - Math.min(end.a, end.b))
+              transaction = transaction.replace(from, end.a + overlap, document.slice(from, end.b + overlap))
+            }
+          }
+          const selection = visible.state.selection.map(transaction.doc, mapping)
+          if (!transaction.docChanged && selection.eq(state.selection)) return
+          state = state.apply(transaction.setSelection(selection))
+          if (transaction.docChanged) plugins[0]?.update?.(transport, previous)
+          plugins[1]?.update?.(transport, previous)
+        },
+        destroy() {
+          destroyed = true
+          projectedSyncViews.delete(view)
+          for (const plugin of plugins) plugin?.destroy?.()
+        },
+      }
+    },
+  })
 }
 
 export function createCollaborativeProseMirrorState(options: {
@@ -72,12 +191,7 @@ export function createCollaborativeProseMirrorState(options: {
   initialDocument?: ProseMirrorNode
   awareness?: Awareness | null
 }): CollaborativeProseMirrorState {
-  const fragment = options.document.getXmlFragment(COLLABORATIVE_PROSEMIRROR_ROOT)
-  if (fragment.length === 0 && options.initialDocument) {
-    options.document.transact(() => {
-      prosemirrorToYXmlFragment(withoutCollaborativeReviewAnchors(options.initialDocument!), fragment)
-    }, 'prosemirror-initial-document')
-  }
+  const fragment = initializeSharedManuscript(options.document, options.initialDocument)
   return {
     fragment,
     state: EditorState.create({
@@ -85,6 +199,16 @@ export function createCollaborativeProseMirrorState(options: {
       plugins: collaborativeProseMirrorPlugins(fragment, options.awareness),
     }),
   }
+}
+
+export function initializeSharedManuscript(document: Y.Doc, initialDocument?: ProseMirrorNode) {
+  const fragment = document.getXmlFragment(COLLABORATIVE_PROSEMIRROR_ROOT)
+  if (!fragment.length && initialDocument) {
+    document.transact(() => {
+      prosemirrorToYXmlFragment(withoutCollaborativeReviewAnchors(initialDocument), fragment)
+    }, 'prosemirror-initial-document')
+  }
+  return fragment
 }
 
 export function reconcileCollaborativeProseMirrorDocument(

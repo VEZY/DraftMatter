@@ -1,4 +1,17 @@
 import { parseStructuredManuscript } from './structuredManuscript'
+import { parseDisplayEquation } from './displayEquation'
+
+export function reviewEquation(source: string) {
+  const text = source.trim()
+  if (!text.startsWith('$')) return
+  const lines = text.split(/\r\n|\n|\r/)
+  const display = parseDisplayEquation(lines, 0)
+  if (display?.closed && (display.end === lines.length || (display.end === lines.length - 1 && /^:\s/.test(lines[display.end])))) {
+    return { tex: display.tex, display: true }
+  }
+  const inline = /^\$(?!\$)([^\r\n]+)\$$/.exec(text)
+  if (inline) return { tex: inline[1], display: false }
+}
 
 function readableFallback(source: string) {
   return source

@@ -440,6 +440,32 @@ describe('full structured manuscript editor', () => {
     await act(async () => { expect(editor.current?.undo()).toBe(false) })
   })
 
+  it('edits shared wording in the manuscript view without changing the accepted Yjs fragment', async () => {
+    const accepted = 'We recorded one mark.\n'
+    const start = accepted.indexOf('mark')
+    const author = { id: 'dm-alice', name: 'Alice' }
+    const { document, change } = createReviewChange(accepted, { start, end: start + 4, kind: 'replace', proposal: 'leaf', author })
+    const shared = new Y.Doc(), awareness = new Awareness(shared)
+    collaborativeDocuments.push(shared); collaborativeAwareness.push(awareness)
+    const publish = vi.fn(), setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(<StructuredManuscriptEditor source={document.source} onChange={vi.fn()}
+      suggestionMode suggestionAuthor={author} collaboration={{ document: shared, awareness, publishPortableSource: publish }} />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const wording = view.dom.querySelector<HTMLElement>(`[data-proposal-id="${change.id}"]`)!
+    expect(wording.textContent).toBe('leaf')
+    expect(wording.closest('[contenteditable="true"]')).toBe(view.dom)
+    const before = Y.encodeStateAsUpdate(shared)
+    const position = view.posAtDOM(wording.firstChild!, 4)
+    await act(async () => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position)))
+      view.dispatch(view.state.tr.insertText('let'))
+    })
+    expect(view.dom.querySelector(`[data-proposal-id="${change.id}"]`)?.textContent).toBe('leaflet')
+    expect(publish).toHaveBeenCalledOnce()
+    expect(publish.mock.lastCall?.[0]).toContain('leaflet')
+    expect(Y.encodeStateAsUpdate(shared)).toEqual(before)
+  })
+
   it('replaces manuscript prose with one exact undo while retaining portable code, citations and review metadata', async () => {
     const manuscript = source.replace('Evidence [@vezy2024]', 'Evidence leaf and **leaf** [@vezy2024]')
     const editor = createRef<StructuredManuscriptEditorHandle>(), onChange = vi.fn()
@@ -1295,6 +1321,25 @@ print("result")
     await act(async () => { expect(editor.current?.updateCodeCellSource(original.id, 'read-only')).toBe(false) })
     expect(extractExecutableCells(editor.current!.source()).cells[0]).toMatchObject({ id: original.id, source: replacement })
     expect(change).toHaveBeenCalledOnce()
+  })
+
+  it('keeps executable cells outside prose review while tracking an in-text value reference', async () => {
+    const manuscript = 'Measured growth.\n'
+    const editor = createRef<StructuredManuscriptEditorHandle>()
+    await act(async () => root.render(<StructuredManuscriptEditor ref={editor} source={manuscript} onChange={vi.fn()} suggestionMode />))
+    await act(async () => {
+      expect(editor.current?.insertCodeCell('python', 'figure')).toBe(true)
+      expect(editor.current?.insertCodeCell('r', 'table')).toBe(true)
+      expect(editor.current?.insertCodeCell('python', 'values')).toBe(true)
+    })
+    const cells = extractExecutableCells(editor.current!.source()).cells
+    expect(cells.map((cell) => cell.attributes.output).sort()).toEqual(['figure', 'table', 'values'])
+    expect(editor.current?.source()).not.toContain('.dm-change')
+    await act(async () => { expect(editor.current?.insertPublishedValue('mean_height')).toBe(true) })
+    await act(async () => editor.current?.flushReviewEdits())
+    expect(editor.current?.source()).toContain('~~~{.dm-proposal')
+    expect(editor.current?.source()).toContain('{{mean_height}}')
+    expect(extractExecutableCells(editor.current!.source()).cells.map((cell) => cell.id)).toEqual(cells.map((cell) => cell.id))
   })
 
   it('shows language-aware publication help on an unavailable inline value', async () => {

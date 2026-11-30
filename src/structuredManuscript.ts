@@ -650,7 +650,7 @@ function serializeTable(node: ProseMirrorNode, ending: string) {
   return `${table}${ending}:${caption ? ` ${caption}` : ''}${attributes}`
 }
 
-function serializeBlock(node: ProseMirrorNode, ending: string, index = 0): string {
+export function serializeBlock(node: ProseMirrorNode, ending: string, index = 0): string {
   if (node.type === manuscriptSchema.nodes.heading) {
     const attributes = node.attrs.sourceAttributes ? ` {${node.attrs.sourceAttributes}}` : ''
     return `${'#'.repeat(node.attrs.level)} ${serializeInlineContent(node, ending)}${attributes}`

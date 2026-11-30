@@ -36,6 +36,68 @@ async function waitForChangeCount(page: import('@playwright/test').Page, count: 
   await expect.poll(() => reviewChangeCount(page)).toBe(count)
 }
 
+test('tracks a paragraph join without changing the earlier proposed paragraph', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n')
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  })
+  await page.goto('/draft')
+  await setTrackChanges(page)
+  const second = page.locator('.structured-editor-content > p').filter({ hasText: 'Second paragraph.' })
+  await selectRenderedTextWithMouse(page, second, 'Second paragraph.')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  const wording = second.locator('.dm-review-wording')
+  await page.keyboard.type('New text')
+  await page.keyboard.press('Enter')
+  await expect(wording.locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
+  await page.keyboard.press('Backspace')
+  await expect(wording).toHaveText('New text')
+  await expect(wording.locator('br')).toHaveCount(0)
+  const third = page.locator('.structured-editor-content > p').filter({ hasText: 'Third paragraph.' })
+  await selectRenderedTextWithMouse(page, third, 'Third paragraph.')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Backspace')
+  await expect(wording).toHaveText('New text')
+  const join = page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })
+  await expect(join).toBeVisible()
+  await expect.poll(() => third.evaluate(element => element.contains(document.getSelection()?.focusNode ?? null))).toBe(true)
+  await join.locator('.proposal-option').click()
+  await join.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(second).toContainText('Third paragraph.')
+  await expect(wording).toHaveText('New text')
+})
+
+test('previews a tracked equation change as math and accepts or rejects it intact', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nA short introduction with $y = 4$.\n\n$$\nx = 1\n$$ {#eq-fit}\n\nSee @eq-fit.\n')
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  })
+  await page.goto('/draft')
+  await setTrackChanges(page)
+  const equation = page.locator('#eq-fit')
+  for (const decision of ['Reject', 'Accept']) {
+    await equation.getByRole('button', { name: 'Edit display equation eq-fit' }).click()
+    await equation.getByRole('textbox', { name: 'Display equation eq-fit TeX' }).fill('x = 1 + 2')
+    await equation.getByRole('button', { name: 'Save equation' }).click()
+    await expect(equation.locator('annotation')).toHaveText('x = 1')
+    const card = page.locator('[data-review-balloon]').filter({ has: page.locator('ins .review-equation-preview') })
+    await expect(card.locator('ins annotation')).toHaveText('x = 1 + 2')
+    await card.locator('.proposal-option').click()
+    await card.getByRole('button', { name: decision, exact: true }).click()
+    await expect(equation.locator('annotation')).toHaveText(decision === 'Accept' ? 'x = 1 + 2' : 'x = 1')
+  }
+  const inline = page.locator('.structured-equation-inline')
+  await inline.getByRole('button', { name: 'Edit inline equation' }).press('Enter')
+  await inline.getByRole('textbox', { name: 'Inline equation TeX' }).fill('y = 4 + 2')
+  await inline.getByRole('button', { name: 'Save equation' }).click()
+  const card = page.locator('[data-review-balloon]').filter({ has: page.locator('ins .review-equation-preview') })
+  await expect(card.locator('ins annotation')).toHaveText('y = 4 + 2')
+  await card.locator('.proposal-option').click()
+  await card.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(inline.locator('annotation')).toHaveText('y = 4 + 2')
+})
+
 test.describe('DM-P4-02 rendered suggestion transactions', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript((portableSource) => {
