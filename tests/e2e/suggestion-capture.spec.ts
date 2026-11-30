@@ -1,6 +1,15 @@
 import { setTrackChanges, showWritingTools } from './writing-tools'
 import { selectRenderedTextWithMouse } from './rendered-selection'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+
+async function expectManuscriptCaretIn(wording: Locator) {
+  await expect(wording).toBeVisible()
+  await expect.poll(() => wording.evaluate(element =>
+    element.closest('.structured-editor-content') === document.activeElement
+      && element.contains(document.getSelection()?.focusNode ?? null),
+  )).toBe(true)
+}
+
 
 const source = `# Suggestion capture
 
@@ -119,8 +128,8 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
     await selectRenderedTextWithMouse(page, passage, 'object')
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('s')
-    const wording = passage.getByRole('textbox', { name: 'Edit suggested wording' })
-    await expect(wording).toBeFocused()
+    const wording = passage.locator('.dm-review-wording')
+    await expectManuscriptCaretIn(wording)
     const originalId = await wording.getAttribute('data-proposal-id')
     await page.keyboard.type('!')
     const note = page.locator('.review-margin [data-review-balloon]')
@@ -139,8 +148,8 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
     await selectRenderedTextWithMouse(page, passage, 'object')
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type('dhte')
-    const wording = passage.getByRole('textbox', { name: 'Edit suggested wording' })
-    await expect(wording).toBeFocused()
+    const wording = passage.locator('.dm-review-wording')
+    await expectManuscriptCaretIn(wording)
     const id = await wording.getAttribute('data-proposal-id')
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ArrowLeft')
@@ -152,8 +161,8 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('textbox', { name: 'Rendered manuscript editor' })).toBeFocused()
     await page.keyboard.press('ArrowLeft')
-    if (!await wording.evaluate(element => element === document.activeElement)) await page.keyboard.press('ArrowLeft')
-    await expect(wording).toBeFocused()
+    if (!await wording.evaluate(element => element.contains(document.getSelection()?.focusNode ?? null))) await page.keyboard.press('ArrowLeft')
+    await expectManuscriptCaretIn(wording)
 
     await page.getByText('Promote this paragraph.', { exact: true }).click()
     await wording.click()
@@ -168,7 +177,7 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
 
     // Formatting leaves the entire word selected. Dragging from inside that
     // selection may move the text instead of starting a new selection.
-    await wording.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
     await selectRenderedTextWithMouse(page, wording, 'at')
     await page.getByRole('button', { name: 'Add comment to selection' }).click()
     const comment = page.getByRole('textbox', { name: 'Comment', exact: true })

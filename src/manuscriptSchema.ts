@@ -265,6 +265,19 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (node) => ['sup', { 'data-dm-node': 'footnote-reference', 'data-dm-id': node.attrs.id ?? '' }, node.attrs.label],
     leafText: (node) => `[${node.attrs.label}]`,
   },
+  review_wording: {
+    inline: true,
+    group: 'inline',
+    content: 'inline*',
+    marks: '_',
+    selectable: false,
+    isolating: true,
+    attrs: { changeId: {}, anchorId: {}, prefix: { default: '' }, insertion: { default: false }, nested: { default: false } },
+    toDOM: (node) => ['span', {
+      'data-proposal-id': node.attrs.changeId,
+      'data-review-anchor': node.attrs.anchorId,
+    }, 0],
+  },
   review_anchor: {
     attrs: { ...identified, anchorId: {}, edge: { default: 'point' }, affinity: { default: 'after' }, sourceAttributes: { default: null } },
     inline: true,

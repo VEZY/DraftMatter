@@ -1,8 +1,17 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createReviewChange } from '../../src/reviewOperations'
 import { setTrackChanges, showWritingTools } from './writing-tools'
 import { selectRenderedTextWithMouse } from './rendered-selection'
+
+async function expectManuscriptCaretIn(wording: Locator) {
+  await expect(wording).toBeVisible()
+  await expect.poll(() => wording.evaluate(element =>
+    element.closest('.structured-editor-content') === document.activeElement
+      && element.contains(document.getSelection()?.focusNode ?? null),
+  )).toBe(true)
+}
+
 
 test('accepting a tracked edit in the example abstract leaves ordinary editable text and can be undone', async ({ page }) => {
   await page.goto('/demo')
@@ -14,7 +23,7 @@ test('accepting a tracked edit in the example abstract leaves ordinary editable 
   const typingScroll = await scroller.evaluate(element => element.scrollTop)
   const card = page.locator('[data-review-balloon]').filter({ hasText: 'imulated' })
   await expect(card).toBeVisible()
-  await expect(abstract.locator('.dm-review-wording[data-proposal-id]')).toBeFocused()
+  await expectManuscriptCaretIn(abstract.locator('.dm-review-wording[data-proposal-id]'))
   expect(Math.abs(await scroller.evaluate(element => element.scrollTop) - typingScroll)).toBeLessThan(5)
   await card.locator('.proposal-option').click()
   await card.getByRole('button', { name: 'Accept', exact: true }).click()
@@ -48,7 +57,7 @@ test('capturing a tracked edit near the end keeps the paper in place and lets th
   await page.keyboard.type('documentary trail')
   const typingScroll = await readScroll()
   const wording = finalParagraph.locator('.dm-review-wording[data-proposal-id]')
-  await expect(wording).toBeFocused()
+  await expectManuscriptCaretIn(wording)
   await expect(wording).toHaveText('documentary trail')
   // Let the DOM observer and scroll event complete the suggestion handoff.
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -100,7 +109,7 @@ test('typing among existing suggestions keeps the manuscript viewport stable thr
   })
   await page.keyboard.type('plant weight')
   const wording = page.locator('.dm-review-wording').filter({ hasText: 'plant weight' })
-  await expect(wording).toBeFocused()
+  await expectManuscriptCaretIn(wording)
   await page.keyboard.type(' across repeated observations')
   const proposal = 'plant weight across repeated observations'
   await expect(wording).toHaveText(proposal)
@@ -191,8 +200,8 @@ test('Enter after the introduction’s first paragraph works when it ends in a c
   const scroller = page.locator('.editor-area')
   const before = await scroller.evaluate(area => area.scrollTop)
   await page.keyboard.press('Enter')
-  const wording = first.getByRole('textbox', { name: 'Edit suggested wording' })
-  await expect(wording).toBeFocused()
+  const wording = first.locator('.dm-review-wording')
+  await expectManuscriptCaretIn(wording)
   await page.keyboard.type('This follows the introductory citation.')
   await expect(wording).toHaveText('This follows the introductory citation.')
   await expect(wording).toBeInViewport()
@@ -207,8 +216,8 @@ test('Enter at the end of the introduction starts an editable tracked paragraph'
   await selectRenderedTextWithMouse(page, first, 'a single runtime.')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
-  const wording = first.getByRole('textbox', { name: 'Edit suggested wording' })
-  await expect(wording).toBeFocused()
+  const wording = first.locator('.dm-review-wording')
+  await expectManuscriptCaretIn(wording)
   await expect(first.locator('.dm-review-paragraph')).toHaveCSS('display', 'block')
   await page.keyboard.type('This paragraph is a proposed addition.')
   await expect(wording).toHaveText('This paragraph is a proposed addition.')

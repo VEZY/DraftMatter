@@ -589,6 +589,7 @@ function serializeTextNode(node: ProseMirrorNode) {
 }
 
 function serializeInline(node: ProseMirrorNode) {
+  if (node.type === manuscriptSchema.nodes.review_wording) return ''
   if (node.isText) return serializeTextNode(node)
   if (node.type === manuscriptSchema.nodes.hard_break) return '  \n'
   if (node.type === manuscriptSchema.nodes.equation_inline) return `$${node.attrs.tex}$`
@@ -710,6 +711,7 @@ function serializeBlock(node: ProseMirrorNode, ending: string, index = 0): strin
 }
 
 export function serializeStructuredManuscript(document: ProseMirrorNode, metadata: StructuredManuscriptMetadata) {
+  document = withoutReviewWording(document)
   const sourceSemanticJson = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(sourceSemanticJson)
     if (!value || typeof value !== 'object') return value
@@ -741,4 +743,21 @@ export function serializeStructuredManuscript(document: ProseMirrorNode, metadat
   const body = blocks.filter((block) => block !== '').join(`${ending}${ending}`)
   const pieces = [metadata.frontmatter?.replace(/(?:\r\n|\r|\n)+$/, ''), body, metadata.reviewSection?.replace(/(?:\r\n|\r|\n)+$/, '')].filter((piece): piece is string => Boolean(piece))
   return `${pieces.join(`${ending}${ending}`)}${ending}`
+}
+
+/** The wording projection is editor-only. Review records own the portable text. */
+export function withoutReviewWording(node: ProseMirrorNode): ProseMirrorNode {
+  if (node.isLeaf) return node
+  const children: ProseMirrorNode[] = []
+  let changed = false
+  node.forEach(child => {
+    if (child.type === manuscriptSchema.nodes.review_wording) {
+      changed = true
+      return
+    }
+    const clean = withoutReviewWording(child)
+    changed ||= clean !== child
+    children.push(clean)
+  })
+  return changed ? node.copy(Fragment.fromArray(children)) : node
 }

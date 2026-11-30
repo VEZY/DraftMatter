@@ -394,12 +394,13 @@ describe('full structured manuscript editor', () => {
     expect(view.dom.querySelector('textarea[data-proposal-id]')).toBeNull()
   })
 
-  it('keeps the current spelling visible during an IME composition until it can become one suggestion', async () => {
+  it('captures a composed edit without rendering the old document between the draft and suggestion', async () => {
     const manuscript = 'Un objet.\n'
     const changed = vi.fn()
     const setProps = vi.spyOn(EditorView.prototype, 'setProps')
     await act(async () => root.render(<StructuredManuscriptEditor source={manuscript} onChange={changed} suggestionMode />))
     const view = setProps.mock.contexts[0] as EditorView
+    const original = view.state.doc
     const pos = view.posAtDOM(view.dom.querySelector('p')!.firstChild!, 3)
     const composing = vi.spyOn(view, 'composing', 'get').mockReturnValue(true)
     vi.useFakeTimers()
@@ -410,8 +411,10 @@ describe('full structured manuscript editor', () => {
       await act(async () => { vi.advanceTimersByTime(500) })
       expect(changed).not.toHaveBeenCalled()
       await act(async () => view.dispatch(view.state.tr.insertText('é', pos, pos + 1)))
+      const update = vi.spyOn(view, 'updateState')
       composing.mockReturnValue(false)
       await act(async () => { vi.advanceTimersByTime(500) })
+      expect(update.mock.calls.some(([state]) => state.doc.eq(original))).toBe(false)
       expect(changed).toHaveBeenCalledTimes(1)
       expect(view.dom.querySelector('.dm-review-proposal')?.textContent).toBe('é')
     } finally {
