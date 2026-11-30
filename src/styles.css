@@ -1506,6 +1506,9 @@ button:disabled {
   background: #f3f5f2;
   flex: 1 1 auto;
   min-width: 500px;
+  /* Keep the viewport stable when tracked wording reflows or changes editor.
+     The manuscript editor already scrolls explicitly for the caret and navigation. */
+  overflow-anchor: none;
   overflow: auto;
   position: relative;
 }

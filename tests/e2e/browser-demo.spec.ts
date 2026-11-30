@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { createReviewChange } from '../../src/reviewOperations'
 import { setTrackChanges, showWritingTools } from './writing-tools'
 import { selectRenderedTextWithMouse } from './rendered-selection'
 
@@ -59,6 +61,52 @@ test('capturing a tracked edit near the end keeps the paper in place and lets th
   await expect.poll(clickedHere).toBe(true)
   expect(Math.abs(await readScroll() - earlierScroll)).toBeLessThan(12)
   for (const element of unchangedBlocks) expect(await element.evaluate(node => node.isConnected)).toBe(true)
+})
+
+test('typing among existing suggestions keeps the manuscript viewport stable through pauses', async ({ page }) => {
+  let source = readFileSync(new URL('../../src/fixtures/projects/alpha-article/paper.qmd', import.meta.url), 'utf8')
+  const introduction = source.indexOf('We asked whether')
+  for (const [index, [quote, proposal]] of [
+    ['We asked', 'The study asked'],
+    ['altered canopy', 'changed the development of the canopy'],
+    ['structure', 'structure with transparent reporting'],
+  ].entries()) {
+    const start = source.indexOf(quote, introduction)
+    source = createReviewChange(source, {
+      changeId: `dm-change-intro-${index}`, anchorId: `dm-anchor-intro-${index}`, kind: 'replace',
+      start, end: start + quote.length, proposal, author: { id: 'dm-test-reviewer', name: 'Test reviewer' },
+    }).document.source
+  }
+  await page.setViewportSize({ width: 1200, height: 780 })
+  await page.addInitScript(text => {
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+    localStorage.setItem('draftmatter.structured-source.v1', text)
+  }, source)
+  await page.goto('/draft')
+  await setTrackChanges(page)
+
+  const paragraph = page.locator('.ProseMirror p').filter({ hasText: 'before final biomass diverged' })
+  await paragraph.evaluate(element => element.scrollIntoView({ block: 'center' }))
+  await selectRenderedTextWithMouse(page, paragraph, 'biomass')
+  const scroll = page.locator('.editor-area')
+  // Record transient jumps as well as the final offset after suggestion capture.
+  await scroll.evaluate(element => {
+    element.setAttribute('data-test-scroll-min', String(element.scrollTop))
+    element.setAttribute('data-test-scroll-max', String(element.scrollTop))
+    element.addEventListener('scroll', () => {
+      element.setAttribute('data-test-scroll-min', String(Math.min(Number(element.getAttribute('data-test-scroll-min')), element.scrollTop)))
+      element.setAttribute('data-test-scroll-max', String(Math.max(Number(element.getAttribute('data-test-scroll-max')), element.scrollTop)))
+    })
+  })
+  await page.keyboard.type('plant weight')
+  const wording = page.locator('.dm-review-wording').filter({ hasText: 'plant weight' })
+  await expect(wording).toBeFocused()
+  await page.keyboard.type(' across repeated observations')
+  const proposal = 'plant weight across repeated observations'
+  await expect(wording).toHaveText(proposal)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1'))).toContain(proposal)
+  await expect(wording).toBeInViewport()
+  expect(await scroll.evaluate(element => Number(element.getAttribute('data-test-scroll-max')) - Number(element.getAttribute('data-test-scroll-min')))).toBeLessThan(5)
 })
 
 test('the anonymous example supports editing and citations without reading, replacing or uploading a private draft', async ({ page, baseURL }) => {
