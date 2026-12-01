@@ -91,14 +91,14 @@ scatter(1:10)
     expect(output.dataset.cellId).toBe('fig-makie')
     expect(output.querySelector('.structured-output-caption')?.textContent).toBe('Figure 1. Original response.')
 
-    await act(async () => output.querySelector<HTMLButtonElement>('[aria-label="Edit figure object details"]')?.click())
+    await act(async () => output.querySelector<HTMLButtonElement>('[aria-label="Edit Figure 1"]')?.click())
     const caption = output.querySelector<HTMLTextAreaElement>('[aria-label="Generated output caption"]')!
     const alt = output.querySelector<HTMLTextAreaElement>('[aria-label="Alt text (image description)"]')!
     const label = output.querySelector<HTMLInputElement>('[aria-label="Generated output label"]')!
     const numbering = output.querySelector<HTMLSelectElement>('[aria-label="Generated output numbering"]')!
     const provenance = output.querySelector<HTMLDetailsElement>('.semantic-object-provenance')!
     expect(provenance.open).toBe(false)
-    expect(provenance.textContent).toContain('JULIA source cell · reproducible figure')
+    expect(provenance.textContent).toContain('Source · Generated in Julia')
     caption.value = 'Revised **response**.'
     caption.dispatchEvent(new Event('input', { bubbles: true }))
     alt.value = 'Accessible generated response'

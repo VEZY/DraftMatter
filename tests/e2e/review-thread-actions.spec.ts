@@ -6,8 +6,8 @@ test.describe('DM-P4-01 review thread actions', () => {
     await page.goto('/draft')
 
     const output = page.locator('.structured-output-image')
-    const copyReference = page.getByRole('button', { name: 'Copy figure reference fig-canopy-result' })
-    await output.hover()
+    const copyReference = page.getByRole('button', { name: 'Copy reference', exact: true })
+    await output.getByRole('button', { name: 'Reference Figure 1' }).click()
     await expect(copyReference).toBeVisible()
     await copyReference.click()
     await expect(page.getByText('Copied @fig-canopy-result')).toBeVisible()

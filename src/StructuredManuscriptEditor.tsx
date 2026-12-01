@@ -1,4 +1,4 @@
-import { forwardRef, startTransition, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, startTransition, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { defaultKeymap, history as codeHistory, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { defaultHighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
@@ -50,6 +50,7 @@ import { crossReferenceChoices, groupedCrossReferenceChoices, type CrossReferenc
 import { resolveSemanticReference } from './referenceIntegrity'
 import { isSafePortableLinkDestination } from './portableLink'
 import { normalizeProjectRelativePath } from './projectPaths'
+import { createFigureReferenceNavigation, emphasizeSemanticNavigationTarget, figureReferenceMenu, figureReferenceTextPosition } from './figureReferences'
 import {
   isExplicitlyUnnumbered,
   numberedCrossReferenceLabel,
@@ -296,6 +297,7 @@ export interface StructuredManuscriptEditorProps {
   suggestionAuthor?: { id: string; name: string }
   onSuggestionCapture?: (message: string, error?: boolean) => void
   onCopyReference?: (label: string) => void
+  renderFigureSource?: (cellId: string) => ReactNode
   resolveAssetUrl?: (path: string) => string
   /** Change only when retained asset URLs change, including asynchronous loads. */
   assetResolutionRevision?: unknown
@@ -1238,6 +1240,7 @@ function codeCellNodeView(
   onRunAbove: (cellId: string) => void,
   onInterrupt: (language: ExecutionLanguage) => void,
   onFormat: (cellId: string, language: ExecutionLanguage, code: string) => Promise<string | undefined>,
+  sourceInFigure: (cellId: string) => boolean,
 ): NodeView {
   let node = initialNode
   let expanded = false
@@ -1423,6 +1426,7 @@ function codeCellNodeView(
     dom.dataset.language = cellLanguage
     dom.dataset.outputKind = output
     dom.dataset.expanded = expanded ? 'true' : 'false'
+    dom.hidden = sourceInFigure(cellId)
     dom.dataset.sourceStatus = String(node.attrs.status)
     language.textContent = cellLanguage === 'r' ? 'R' : cellLanguage
     label.textContent = `Reproducible ${objectName}`
@@ -1488,6 +1492,7 @@ function codeCellNodeView(
   dom.addEventListener('dm-code-read-only-change', syncEditable)
   dom.addEventListener('dm-code-presentation-change', updateDom)
   dom.append(header, summary, editorHost)
+  const stopSemanticRefresh = registerSemanticRefresh(view, () => { dom.hidden = sourceInFigure(String(node.attrs.id)) })
   return {
     dom,
     stopEvent: (event) => dom.contains(event.target as Node),
@@ -1500,6 +1505,7 @@ function codeCellNodeView(
     },
     destroy() {
       destroyed = true
+      stopSemanticRefresh()
       clearScheduledFormat()
       editor.destroy()
     },
@@ -2660,12 +2666,65 @@ function assignSemanticObjectLabel(transaction: Transaction, nodeId: string, lab
   return found ? transaction : undefined
 }
 
+function insertSemanticCrossReference(view: EditorView, target: string, targetNodeId?: string, position?: number) {
+  const normalized = target.trim().replace(/^@/, '')
+  if (!isCrossReferenceTarget(normalized)) return false
+  let transaction = view.state.tr
+  if (position !== undefined) {
+    if (!figureReferenceTextPosition(transaction.doc, position)) return false
+    transaction.setSelection(TextSelection.create(transaction.doc, position))
+  }
+  if (targetNodeId) {
+    const object = semanticManuscriptObjects(transaction.doc).find((candidate) => candidate.nodeId === targetNodeId)
+    if (!object || normalized !== (object.label ?? object.suggestedLabel)) return false
+    if (!object.label) {
+      const assigned = assignSemanticObjectLabel(transaction, targetNodeId, normalized)
+      if (!assigned) return false
+      transaction = assigned
+    }
+  }
+  const reference = manuscriptSchema.nodes.cross_reference.createChecked({
+    id: randomId('cross-reference'), target: normalized, rendered: formatCrossReferenceTarget(normalized),
+  })
+  if (position === undefined) view.dispatch(transaction.replaceSelectionWith(reference))
+  else {
+    const { $from } = transaction.selection
+    const left = /[\p{L}\p{N})\].]$/u.test($from.nodeBefore?.text ?? '') ? [manuscriptSchema.text(' ')] : []
+    const right = /^[\w.:-]*[a-zA-Z0-9]/.test($from.nodeAfter?.text ?? '') ? [manuscriptSchema.text(' ')] : []
+    transaction.insert($from.pos, Fragment.fromArray([...left, reference, ...right]))
+    transaction.setSelection(TextSelection.create(transaction.doc, $from.pos + left.length + reference.nodeSize))
+    view.dispatch(closeHistory(transaction))
+    view.dispatch(closeHistory(view.state.tr))
+  }
+  view.focus()
+  return true
+}
+
+const figureSourceCells = new WeakMap<ProseMirrorNode, Set<string>>()
+
+function cellsShownInFigures(document: ProseMirrorNode) {
+  const previous = figureSourceCells.get(document)
+  if (previous) return previous
+  const cells = new Set<string>()
+  document.forEach(node => {
+    if (node.type === manuscriptSchema.nodes.output_block && !isPanelManagedNode(node)
+      && retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).kind === 'image') cells.add(String(node.attrs.cellId))
+  })
+  figureSourceCells.set(document, cells)
+  return cells
+}
+
+type FigureNavigation = ReturnType<typeof createFigureReferenceNavigation>
+
 function outputNodeView(
   initialNode: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
   resolveAssetUrl: (path: string) => string,
   isEditable: () => boolean,
+  figureNavigation: FigureNavigation,
+  mountFigureSource: (element: HTMLElement, cellId?: string) => void,
+  codeStatus: (cellId: string) => ExecutionFreshnessStatus | undefined,
   onCopyReference?: (label: string) => void,
 ): NodeView {
   let node = initialNode
@@ -2686,7 +2745,9 @@ function outputNodeView(
   edit.type = 'button'
   edit.className = 'structured-output-edit'
   edit.textContent = 'Object details'
-  header.append(descriptor, copy, references, edit)
+  const figureReference = figureReferenceMenu(view, dom, () => ({ id: String(node.attrs.id),
+    name: descriptor.textContent || 'Figure', label: retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).label,
+  }), isEditable, figureNavigation, onCopyReference)
 
   const content = document.createElement('div')
   content.className = 'structured-output-content'
@@ -2723,7 +2784,13 @@ function outputNodeView(
   const provenanceSummary = document.createElement('summary')
   provenanceSummary.textContent = 'Computation provenance'
   const provenanceText = document.createElement('p')
-  provenance.append(provenanceSummary, provenanceText)
+  const sourceEditor = document.createElement('div')
+  sourceEditor.className = 'figure-source-editor'
+  sourceEditor.id = randomId('figure-source')
+  provenance.append(provenanceSummary, provenanceText, sourceEditor)
+  provenance.addEventListener('toggle', () => {
+    if (editing && provenance.open && dom.dataset.outputKind === 'image') mountFigureSource(sourceEditor, String(node.attrs.cellId))
+  })
   const validation = document.createElement('p')
   validation.className = 'structured-output-validation'
   validation.hidden = true
@@ -2746,16 +2813,20 @@ function outputNodeView(
     const expectedPrefix = presentation.kind === 'table' ? 'tbl-' : 'fig-'
     const validSyntax = !nextLabel || /^[a-zA-Z][\w.:-]*$/.test(nextLabel)
     const validKind = !nextLabel || nextLabel === presentation.label || nextLabel.startsWith(expectedPrefix)
+    const keepsReferences = presentation.kind !== 'image' || !hasCrossReferences(view.state.doc, presentation.label ?? '')
+      || (nextLabel.startsWith('fig-') && isCrossReferenceTarget(nextLabel))
     const unique = !semanticLabelUsedByAnotherObject(view.state.doc, nextLabel, String(node.attrs.id))
     validation.textContent = !validSyntax
       ? 'Labels must start with a letter and contain only letters, numbers, dots, colons, underscores, or hyphens.'
       : !validKind
         ? `${presentation.kind === 'table' ? 'Table' : 'Figure'} labels must use the portable ${expectedPrefix}… form.`
+        : !keepsReferences
+        ? 'Keep a valid fig-… label so references to this figure continue to work.'
         : !unique
           ? 'That label already belongs to another manuscript object.'
           : ''
-    validation.hidden = validSyntax && validKind && unique
-    save.disabled = !isEditable() || !validSyntax || !validKind || !unique
+    validation.hidden = validSyntax && validKind && keepsReferences && unique
+    save.disabled = !isEditable() || !validSyntax || !validKind || !keepsReferences || !unique
   }
   let renderedOutput: { markdown: string; kind: RetainedOutputPresentation['kind'] } | undefined
   let renderedImage: { element: HTMLImageElement; source: string } | undefined
@@ -2844,16 +2915,31 @@ function outputNodeView(
     else dom.removeAttribute('aria-hidden')
     descriptor.textContent = numbered?.number ? `${kindLabel} ${numbered.number}` : kindLabel
     const label = presentation.label
-    copy.hidden = !label || !onCopyReference
-    copy.textContent = label ? 'Copy reference' : ''
-    copy.title = label ? `Copy ${descriptor.textContent} reference` : ''
-    copy.setAttribute('aria-label', label
-      ? `Copy ${kindLabel.toLowerCase()} reference${isLegacyMachineObjectLabel(label) ? '' : ` ${label}`}`
-      : 'Copy output reference')
-    updateObjectReferenceButton(references, view, label ?? '', descriptor.textContent || kindLabel)
+    const isFigure = presentation.kind === 'image'
+    if (isFigure) {
+      if (figureReference.trigger.parentElement !== header) header.replaceChildren(descriptor, figureReference.trigger, edit)
+      figureReference.refresh()
+    } else {
+      if (copy.parentElement !== header) {
+        figureReference.close()
+        header.replaceChildren(descriptor, copy, references, edit)
+      }
+      copy.hidden = !label || !onCopyReference
+      copy.textContent = label ? 'Copy reference' : ''
+      copy.title = label ? `Copy ${descriptor.textContent} reference` : ''
+      copy.setAttribute('aria-label', label
+        ? `Copy ${kindLabel.toLowerCase()} reference${isLegacyMachineObjectLabel(label) ? '' : ` ${label}`}`
+        : 'Copy output reference')
+      updateObjectReferenceButton(references, view, label ?? '', descriptor.textContent || kindLabel)
+    }
     edit.hidden = presentation.kind === 'markdown' || editing
-    edit.disabled = !isEditable()
-    edit.setAttribute('aria-label', `Edit ${kindLabel.toLowerCase()} object details`)
+    edit.disabled = !isFigure && !isEditable()
+    edit.textContent = isFigure ? isEditable() ? 'Edit' : 'Details' : 'Object details'
+    edit.setAttribute('aria-label', isFigure ? `${isEditable() ? 'Edit' : 'Details for'} ${descriptor.textContent}` : `Edit ${kindLabel.toLowerCase()} object details`)
+    inspectorHead.header.hidden = isFigure
+    editor.setAttribute('aria-label', isFigure ? `Details for ${descriptor.textContent}` : 'Output details')
+    cancel.textContent = isEditable() ? 'Cancel' : 'Close'
+    save.hidden = !isEditable()
     inspectorHead.detail.textContent = `${kindLabel} · reproducible output`
     altField.hidden = presentation.kind !== 'image'
     const provenanceKind = sourceCell?.attrs.outputKind === 'table'
@@ -2861,13 +2947,22 @@ function outputNodeView(
       : sourceCell?.attrs.outputKind === 'figure'
         ? 'reproducible figure'
         : 'reproducible output'
-    provenanceText.textContent = sourceCell
-      ? `${String(sourceCell.attrs.language).toUpperCase()} source cell · ${provenanceKind}`
-      : 'Linked reproducible source cell'
+    const language = sourceCell && String(sourceCell.attrs.language).replace(/^./, char => char.toUpperCase())
+    const sourceId = sourceCell && String(sourceCell.attrs.id)
+    provenanceSummary.textContent = isFigure && language ? `Source · Generated in ${language}` : isFigure ? 'Source' : 'Computation provenance'
+    provenanceText.textContent = isFigure
+      ? sourceId ? isLegacyMachineObjectLabel(sourceId) ? 'Linked computation' : `Code cell ${sourceId}` : 'The code that generated this figure is unavailable.'
+      : sourceCell ? `${String(sourceCell.attrs.language).toUpperCase()} source cell · ${provenanceKind}` : 'Linked reproducible source cell'
+    const status = sourceId && (codeStatus(sourceId) ?? String(sourceCell?.attrs.status))
+    if (isFigure && status && ['stale', 'output-missing', 'failed', 'queued', 'running', 'interrupted'].includes(status)) {
+      provenanceText.textContent += ` · ${codeCellStatusLabel(status)}`
+    }
+    if (isFigure && editing && provenance.open && sourceCell) mountFigureSource(sourceEditor, String(node.attrs.cellId))
+    if (!isFigure || !sourceCell) mountFigureSource(sourceEditor)
     updateContent(markdown, presentation.kind)
     const caption = presentation.caption ? manuscriptInlinePreview(presentation.caption) : ''
     captionPreview.textContent = `${numbered?.number ? `${kindLabel} ${numbered.number}.` : ''}${caption ? `${numbered?.number ? ' ' : ''}${caption}` : ''}`
-    captionPreview.hidden = editing || (!numbered?.number && !caption)
+    captionPreview.hidden = (!isFigure && editing) || (!numbered?.number && !caption)
     if (presentation.kind === 'table') dom.insertBefore(captionPreview, content)
     else content.after(captionPreview)
     if (!editing) {
@@ -2885,6 +2980,8 @@ function outputNodeView(
   const closeEditor = () => {
     editing = false
     editor.hidden = true
+    provenance.open = false
+    mountFigureSource(sourceEditor)
     updateDom()
     edit.focus()
   }
@@ -2919,10 +3016,10 @@ function outputNodeView(
     if (label) navigateToSemanticReference(view, label)
   })
   edit.addEventListener('click', () => {
-    if (!isEditable()) return
+    if (dom.dataset.outputKind !== 'image' && !isEditable()) return
     editing = true
     editor.hidden = false
-    captionPreview.hidden = true
+    captionPreview.hidden = dom.dataset.outputKind !== 'image'
     edit.hidden = true
     updateSave()
     captionInput.focus()
@@ -2935,17 +3032,17 @@ function outputNodeView(
   altInput.addEventListener('input', updateSave)
   labelInput.addEventListener('input', updateSave)
   numbering.select.addEventListener('change', updateSave)
-  for (const input of [captionInput, altInput, labelInput, numbering.select]) input.addEventListener('keydown', (event) => {
-    const keyboard = event as KeyboardEvent
+  editor.addEventListener('keydown', (keyboard) => {
     if (keyboard.key === 'Escape') {
-      event.preventDefault()
+      keyboard.preventDefault()
       closeEditor()
-    } else if (keyboard.key === 'Enter' && (keyboard.metaKey || keyboard.ctrlKey)) {
-      event.preventDefault()
+    } else if (keyboard.key === 'Enter' && (keyboard.metaKey || keyboard.ctrlKey) && !sourceEditor.contains(keyboard.target as Node)) {
+      keyboard.preventDefault()
       saveEditor()
     }
   })
   dom.append(header, content, captionPreview, editor)
+  dom.addEventListener('dm-code-presentation-change', updateDom)
   updateDom()
   const stopSemanticRefresh = registerSemanticRefresh(view, updateDom)
   return {
@@ -2958,7 +3055,11 @@ function outputNodeView(
       updateDom()
       return true
     },
-    destroy: stopSemanticRefresh,
+    destroy() {
+      stopSemanticRefresh()
+      figureReference.close()
+      mountFigureSource(sourceEditor)
+    },
   }
 }
 
@@ -3048,18 +3149,6 @@ function isPlainProseEdit(transaction: Transaction) {
 
 function semanticDomSelector(value: string) {
   return globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value.replace(/["\\]/g, '\\$&')
-}
-
-function emphasizeSemanticNavigationTarget(target: HTMLElement) {
-  target.classList.add('semantic-navigation-target')
-  const existingTabIndex = target.getAttribute('tabindex')
-  if (existingTabIndex === null) target.tabIndex = -1
-  target.scrollIntoView?.({ behavior: motionAwareScrollBehavior(), block: 'center' })
-  target.focus({ preventScroll: true })
-  window.setTimeout(() => {
-    target.classList.remove('semantic-navigation-target')
-    if (existingTabIndex === null) target.removeAttribute('tabindex')
-  }, 1_600)
 }
 
 function navigateToSemanticObject(view: EditorView, nodeId: string) {
@@ -3426,6 +3515,8 @@ function imageNodeView(
   getPos: () => number | undefined,
   resolveAssetUrl: (path: string) => string,
   isEditable: () => boolean,
+  figureNavigation: FigureNavigation,
+  onCopyReference?: (label: string) => void,
 ): NodeView {
   let node = initialNode
   let editing = false
@@ -3437,18 +3528,13 @@ function imageNodeView(
   header.className = 'structured-figure-header'
   const descriptor = document.createElement('span')
   descriptor.className = 'structured-figure-label'
-  const references = document.createElement('button')
-  references.type = 'button'
-  references.className = 'semantic-object-references'
-  references.addEventListener('click', () => {
-    const target = node.attrs.label ? String(node.attrs.label) : ''
-    if (target) navigateToSemanticReference(view, target)
-  })
+  const reference = figureReferenceMenu(view, dom, () => ({ id: String(node.attrs.id),
+    name: descriptor.textContent || 'Figure', label: node.attrs.label ? String(node.attrs.label) : undefined,
+  }), isEditable, figureNavigation, onCopyReference)
   const edit = document.createElement('button')
   edit.type = 'button'
   edit.className = 'structured-figure-edit'
-  edit.textContent = 'Object details'
-  header.append(descriptor, references, edit)
+  header.append(descriptor, reference.trigger, edit)
 
   const image = document.createElement('img')
   image.loading = 'lazy'
@@ -3461,7 +3547,6 @@ function imageNodeView(
   const editor = document.createElement('div')
   editor.className = 'structured-figure-editor semantic-object-inspector'
   editor.hidden = true
-  const inspectorHead = semanticInspectorHeader('Object details', 'Figure')
   const fields = document.createElement('div')
   fields.className = 'structured-figure-fields'
   const field = (text: string, input: HTMLInputElement, note?: string) => {
@@ -3500,13 +3585,16 @@ function imageNodeView(
   labelInput.spellcheck = false
   const numbering = semanticNumberingField('Figure numbering')
   fields.append(
-    field('Caption', captionInput, 'Optional; shown below the numbered figure.'),
+    field('Caption', captionInput),
     field('Alt text (image description)', alt, 'Describe what someone would miss if they could read the caption but couldn’t see the figure.'),
     field('Cross-reference label', labelInput, 'Optional; changing it also updates matching references.'),
     numbering.field,
-    field('Image source', source, 'Use a project-relative path.'),
-    field('Hover title', title, 'Optional display hint.'),
   )
+  const provenance = document.createElement('details')
+  provenance.className = 'semantic-object-provenance figure-image-source'
+  const sourceSummary = document.createElement('summary')
+  sourceSummary.textContent = 'Source · Image file'
+  provenance.append(sourceSummary, field('Image source', source, 'Use a project-relative path.'), field('Hover title', title))
   const validation = document.createElement('p')
   validation.className = 'structured-figure-validation'
   validation.hidden = true
@@ -3520,7 +3608,7 @@ function imageNodeView(
   save.className = 'primary-button'
   save.textContent = 'Save figure'
   actions.append(cancel, save)
-  editor.append(inspectorHead.header, fields, validation, actions)
+  editor.append(fields, provenance, validation, actions)
 
   const normalizedLabel = () => labelInput.value.trim().replace(/^#/, '')
   const figureContext = () => {
@@ -3568,9 +3656,12 @@ function imageNodeView(
     if (figureLabel) dom.id = figureLabel
     else dom.removeAttribute('id')
     descriptor.textContent = numbered?.number ? `Figure ${numbered.number}` : 'Figure'
-    updateObjectReferenceButton(references, view, figureLabel, descriptor.textContent)
-    edit.disabled = !isEditable()
-    edit.setAttribute('aria-label', figureLabel ? `Edit figure ${figureLabel}` : 'Edit figure')
+    reference.refresh()
+    edit.textContent = isEditable() ? 'Edit' : 'Details'
+    edit.setAttribute('aria-label', `${isEditable() ? 'Edit' : 'Details for'} ${descriptor.textContent}`)
+    editor.setAttribute('aria-label', `Details for ${descriptor.textContent}`)
+    cancel.textContent = isEditable() ? 'Cancel' : 'Close'
+    save.hidden = !isEditable()
     const url = URL.canParse(sourcePath, image.baseURI) ? new URL(sourcePath, image.baseURI) : undefined
     const external = Boolean(url && /^https?:$/.test(url.protocol) && url.origin !== image.ownerDocument.location.origin)
     const altText = String(node.attrs.alt ?? '')
@@ -3603,6 +3694,7 @@ function imageNodeView(
   const closeEditor = () => {
     editing = false
     editor.hidden = true
+    provenance.open = false
     edit.hidden = false
     source.value = String(node.attrs.src)
     alt.value = String(node.attrs.alt ?? '')
@@ -3668,7 +3760,6 @@ function imageNodeView(
     closeEditor()
   }
   edit.addEventListener('click', () => {
-    if (!isEditable()) return
     editing = true
     edit.hidden = true
     editor.hidden = false
@@ -3679,20 +3770,9 @@ function imageNodeView(
   })
   cancel.addEventListener('click', closeEditor)
   save.addEventListener('click', saveEditor)
-  for (const input of [source, alt, title, captionInput, labelInput]) {
-    input.addEventListener('input', updateSave)
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        closeEditor()
-      } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault()
-        saveEditor()
-      }
-    })
-  }
+  for (const input of [source, alt, title, captionInput, labelInput]) input.addEventListener('input', updateSave)
   numbering.select.addEventListener('change', updateSave)
-  numbering.select.addEventListener('keydown', (event) => {
+  editor.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault()
       closeEditor()
@@ -3715,7 +3795,10 @@ function imageNodeView(
       updateDom()
       return true
     },
-    destroy: stopSemanticRefresh,
+    destroy() {
+      stopSemanticRefresh()
+      reference.close()
+    },
   }
 }
 
@@ -3989,6 +4072,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   suggestionAuthor = { id: 'dm-local-author', name: 'Local author' },
   onSuggestionCapture,
   onCopyReference,
+  renderFigureSource,
   resolveAssetUrl,
   assetResolutionRevision,
   onImportFigures,
@@ -4016,6 +4100,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
 }, forwardedRef) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [computedMenu, setComputedMenu] = useState<ComputedValueMenu | null>(null)
+  const [figureSources, setFigureSources] = useState(new Map<HTMLElement, string>())
   const computedMenuButton = useRef<HTMLButtonElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const metadataRef = useRef<StructuredManuscriptMetadata | undefined>(undefined)
@@ -4040,6 +4125,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const suggestionAuthorRef = useRef(suggestionAuthor)
   const onSuggestionCaptureRef = useRef(onSuggestionCapture)
   const onCopyReferenceRef = useRef(onCopyReference)
+  const renderFigureSourceRef = useRef(renderFigureSource)
+  const figureNavigationRef = useRef<FigureNavigation | undefined>(undefined)
   // Ordinary shared text edits have Yjs inverses. Review decisions instead
   // append an attributed reversal, ordered between the same native undo groups.
   const sharedHistory = useRef<{ undo: { entry: ReviewDecisionUndo; depth: number }[]; redo: { entry: ReviewDecisionUndo; depth: number }[] }>({ undo: [], redo: [] })
@@ -4088,6 +4175,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   suggestionAuthorRef.current = suggestionAuthor
   onSuggestionCaptureRef.current = onSuggestionCapture
   onCopyReferenceRef.current = onCopyReference
+  renderFigureSourceRef.current = renderFigureSource
   resolveAssetUrlRef.current = resolveAssetUrl
   onImportFiguresRef.current = onImportFigures
   onFigureImportErrorRef.current = onFigureImportError
@@ -4818,25 +4906,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     },
     insertCrossReference: (target, targetNodeId) => {
       const view = viewRef.current
-      const normalized = target.trim().replace(/^@/, '')
-      if (!view || readOnlyRef.current || !isCrossReferenceTarget(normalized)) return false
-      let transaction = view.state.tr
-      if (targetNodeId) {
-        const object = semanticManuscriptObjects(view.state.doc).find((candidate) => candidate.nodeId === targetNodeId)
-        if (!object || normalized !== (object.label ?? object.suggestedLabel)) return false
-        if (!object.label) {
-          const assigned = assignSemanticObjectLabel(transaction, targetNodeId, normalized)
-          if (!assigned) return false
-          transaction = assigned
-        }
-      }
-      view.dispatch(transaction.replaceSelectionWith(manuscriptSchema.nodes.cross_reference.createChecked({
-        id: randomId('cross-reference'),
-        target: normalized,
-        rendered: formatCrossReferenceTarget(normalized),
-      })))
-      view.focus()
-      return true
+      return Boolean(view && !readOnlyRef.current && insertSemanticCrossReference(view, target, targetNodeId))
     },
     insertFootnote: (label, content) => {
       const view = viewRef.current
@@ -4983,6 +5053,22 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   useLayoutEffect(() => {
     if (!hostRef.current) return
     const host = hostRef.current
+    const navigation = createFigureReferenceNavigation(host, () => !readOnlyRef.current, (view, id, position) => {
+      const object = semanticManuscriptObjects(view.state.doc).find(candidate => candidate.nodeId === id && candidate.kind === 'figure')
+      return Boolean(object && insertSemanticCrossReference(view, object.label ?? object.suggestedLabel, id, position))
+    })
+    figureNavigationRef.current = navigation
+    const mountFigureSource = (element: HTMLElement, cellId?: string) => {
+      if (!renderFigureSourceRef.current) return
+      setFigureSources(previous => {
+        if (previous.get(element) === cellId) return previous
+        const next = new Map(previous)
+        if (cellId) next.set(element, cellId)
+        else next.delete(element)
+        return next
+      })
+    }
+    const copyReference = onCopyReferenceRef.current ? (label: string) => onCopyReferenceRef.current?.(label) : undefined
     // A room binding and its portable source can arrive in the same render.
     // Use that source to initialize rooms that still have no rich-text fragment.
     const parsed = parseStructuredManuscript(source)
@@ -5340,6 +5426,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return false
         },
         click: (editorView, event) => {
+          if (navigation.place(editorView, event)) { event.preventDefault(); return true }
           if (wordingSelection(editorView)) return false
           if (event.target instanceof Element && event.target.closest('.structured-link-edit')) return true
           if (suggestionModeRef.current && !readOnlyRef.current && restoreTrailingWordingCaret(editorView)) return false
@@ -5415,6 +5502,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       handleTextInput: typeMarkdown,
       handleKeyDown: (editorView, event) => {
         const enter = event.key === 'Enter' && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey
+        if (enter && !event.shiftKey && navigation.placeAtSelection(editorView)) return true
         const tracking = suggestionModeRef.current && !readOnlyRef.current
         if (enter && !event.shiftKey && !tracking && !readOnlyRef.current && !editorView.composing) {
           const transaction = markdownImageOnEnter(editorView.state, randomId)
@@ -5533,6 +5621,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             (cellId) => onRunCodeCellAboveRef.current?.(cellId),
             (language) => onInterruptCodeCellRef.current?.(language),
             (cellId, language, code) => onFormatCodeCellRef.current?.(cellId, language, code) ?? Promise.resolve(undefined),
+            (cellId) => Boolean(renderFigureSourceRef.current) && cellsShownInFigures(editorView.state.doc).has(cellId),
           ),
         raw_block: (node, editorView, getPos) => rawNodeView(node, editorView, getPos, () => !readOnlyRef.current, (nodeId) => onInspectRawRef.current?.(nodeId)),
         citation: (node, editorView, getPos) => citationNodeView(node, editorView, getPos, (id, items, anchor) => onCitationSelectRef.current?.(id, items, anchor)),
@@ -5553,7 +5642,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             getPos,
             (path) => resolveAssetUrlRef.current?.(path) ?? path,
             () => !readOnlyRef.current,
-            (label) => onCopyReferenceRef.current?.(label),
+            navigation,
+            mountFigureSource,
+            (cellId) => codeCellStatusesRef.current?.[cellId],
+            copyReference,
           ),
         caption: (node, editorView, getPos) => captionNodeView(node, editorView, getPos),
         image: (node, editorView, getPos) => imageNodeView(
@@ -5562,6 +5654,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           getPos,
           (path) => resolveAssetUrlRef.current?.(path) ?? path,
           () => !readOnlyRef.current,
+          navigation,
+          copyReference,
         ),
       },
     })
@@ -5576,6 +5670,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     }
     host.addEventListener('contextmenu', openReviewContextMenu, true)
     const readProposalSelection = () => {
+      navigation.rememberCaret(view)
       const selection = wordingSelection(view)
       if (selection) emitSelection(selection)
     }
@@ -5721,6 +5816,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       document.querySelectorAll('.structured-heading-dialog-backdrop, .structured-link-dialog-backdrop').forEach((dialog) => dialog.remove())
       host.removeEventListener('contextmenu', openReviewContextMenu, true)
       host.ownerDocument.removeEventListener('selectionchange', readProposalSelection)
+      navigation.dispose()
+      figureNavigationRef.current = undefined
       viewRef.current = null
       unmountLineNumbers()
       view.destroy()
@@ -5798,6 +5895,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   useEffect(() => {
     viewRef.current?.setProps({ editable: () => !readOnly })
     viewRef.current?.dispatch(viewRef.current.state.tr.setMeta('dm-decoration-refresh', true))
+    if (viewRef.current) refreshSemanticPresentation(viewRef.current)
+    figureNavigationRef.current?.checkAccess()
     hostRef.current?.querySelectorAll<HTMLElement>('.structured-code-cell').forEach((cell) => {
       cell.dispatchEvent(new Event('dm-code-read-only-change'))
     })
@@ -5808,7 +5907,6 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     hostRef.current?.querySelectorAll<HTMLInputElement>('.structured-cross-reference-input').forEach((editor) => { editor.readOnly = readOnly })
     hostRef.current?.querySelectorAll<HTMLButtonElement>('.structured-cross-reference-edit').forEach((button) => { button.disabled = readOnly })
     hostRef.current?.querySelectorAll<HTMLInputElement>('.structured-figure-input').forEach((editor) => { editor.readOnly = readOnly })
-    hostRef.current?.querySelectorAll<HTMLButtonElement>('.structured-figure-edit').forEach((button) => { button.disabled = readOnly })
     hostRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.structured-table-input').forEach((editor) => { editor.readOnly = readOnly })
     hostRef.current?.querySelectorAll<HTMLButtonElement>('.structured-table-edit').forEach((button) => { button.disabled = readOnly })
     document.querySelectorAll<HTMLInputElement>('.structured-heading-input').forEach((editor) => { editor.readOnly = readOnly })
@@ -5834,7 +5932,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     hostRef.current?.querySelectorAll<HTMLElement>('[data-dm-node="published-value"]').forEach((value) => {
       value.dispatchEvent(new Event('dm-computed-value-presentation'))
     })
-    hostRef.current?.querySelectorAll<HTMLElement>('.structured-code-cell').forEach((cell) => {
+    hostRef.current?.querySelectorAll<HTMLElement>('.structured-code-cell, .structured-output-image').forEach((cell) => {
       cell.dispatchEvent(new Event('dm-code-presentation-change'))
     })
   }, [codeCellStatuses, Boolean(onComputedValueSelect)])
@@ -5857,6 +5955,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
 
   return <>
     <div ref={hostRef} className={`structured-manuscript-editor ${className}`.trim()} data-collaborative={collaboration ? 'true' : 'false'} data-read-only={readOnly ? 'true' : 'false'} />
+    {renderFigureSource && [...figureSources].map(([host, cellId]) => createPortal(renderFigureSource(cellId), host, host.id))}
     {computedMenu && createPortal(<div className="editor-review-context-menu" role="menu" aria-label="Computed value actions"
       style={{ left: Math.max(4, Math.min(computedMenu.x, window.innerWidth - 184)), top: Math.max(4, Math.min(computedMenu.y, window.innerHeight - 48)) }}
       onKeyDown={(event) => {

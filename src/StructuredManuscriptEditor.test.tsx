@@ -1596,9 +1596,8 @@ threshold = 1
       <StructuredManuscriptEditor source={figureOutput} onChange={vi.fn()} onCopyReference={copied} />,
     ))
 
-    const copy = container.querySelector<HTMLButtonElement>('[aria-label="Copy figure reference fig-growth-result"]')!
-    expect(copy.textContent).toBe('Copy reference')
-    expect(copy.title).toBe('Copy Figure 1 reference')
+    await act(async () => container.querySelector<HTMLButtonElement>('.figure-reference-trigger')!.click())
+    const copy = [...document.querySelectorAll<HTMLButtonElement>('.figure-reference-menu button')].find(button => button.textContent === 'Copy reference')!
     await act(async () => copy.click())
     expect(copied).toHaveBeenCalledWith('fig-growth-result')
   })
@@ -1673,9 +1672,9 @@ scatter(1:10)
 
     expect(container.textContent).not.toContain(uuid)
     expect(container.querySelector(`button[aria-label*="${uuid}"]`)).toBeNull()
-    const copy = container.querySelector<HTMLButtonElement>('.structured-output-reference')!
-    expect(copy.title).toBe('Copy Figure 1 reference')
-    expect(copy.getAttribute('aria-label')).toBe('Copy figure reference')
+    await act(async () => container.querySelector<HTMLButtonElement>('.figure-reference-trigger')!.click())
+    expect(document.querySelector('.figure-reference-menu')?.textContent).not.toContain(uuid)
+    const copy = [...document.querySelectorAll<HTMLButtonElement>('.figure-reference-menu button')].find(button => button.textContent === 'Copy reference')!
     await act(async () => copy.click())
     expect(copied).toHaveBeenCalledWith(`fig-cell-julia-${uuid}-result`)
   })
@@ -1810,17 +1809,37 @@ See @fig-valid, @fig-missing, @fig-duplicate, and @tbl-mislabeled.
     const reference = container.querySelector<HTMLElement>('.structured-cross-reference[data-target="fig-growth"]')!
     const link = reference.querySelector<HTMLAnchorElement>('.structured-cross-reference-link')!
     const figure = container.querySelector<HTMLElement>('.structured-figure-media#fig-growth')!
-    const reverse = figure.querySelector<HTMLButtonElement>('.semantic-object-references')!
-    expect(reverse.textContent).toBe('1 reference')
+    const reverse = figure.querySelector<HTMLButtonElement>('.figure-reference-trigger')!
 
     await act(async () => link.click())
     expect(figure.classList.contains('semantic-navigation-target')).toBe(true)
     expect(document.activeElement).toBe(figure)
 
     await act(async () => reverse.click())
+    const find = [...document.querySelectorAll<HTMLButtonElement>('.figure-reference-menu button')].find(button => button.textContent === 'Find in text (1)')!
+    await act(async () => find.click())
     expect(reference.classList.contains('semantic-navigation-target')).toBe(true)
     expect(document.activeElement).toBe(link)
     expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
+    await act(async () => container.querySelector<HTMLButtonElement>('.figure-reference-notice button:not([hidden])')!.click())
+    expect(document.activeElement).toBe(reverse)
+  })
+
+  it('lets a reader inspect figure details and find references without exposing insertion or saves', async () => {
+    const changed = vi.fn()
+    await act(async () => root.render(<StructuredManuscriptEditor readOnly
+      source={'# Results\n\nSee @fig-growth.\n\n![Growth](growth.svg){#fig-growth}\n: Growth response.\n'}
+      onChange={changed} />))
+    const figure = container.querySelector<HTMLElement>('.structured-figure-media')!
+    await act(async () => figure.querySelector<HTMLButtonElement>('.structured-figure-edit')!.click())
+    expect(figure.querySelector<HTMLInputElement>('[aria-label="Figure caption"]')?.readOnly).toBe(true)
+    expect(figure.querySelector<HTMLButtonElement>('.structured-figure-actions .primary-button')?.hidden).toBe(true)
+    expect(figure.querySelector<HTMLDetailsElement>('.figure-image-source')?.open).toBe(false)
+    await act(async () => figure.querySelector<HTMLButtonElement>('.figure-reference-trigger')!.click())
+    const actions = document.querySelector('.figure-reference-menu')?.textContent
+    expect(actions).toContain('Find in text (1)')
+    expect(actions).not.toContain('Insert in text')
+    expect(changed).not.toHaveBeenCalled()
   })
 
   it('refreshes visible numbering and references immediately after block reordering', async () => {
@@ -2041,7 +2060,7 @@ Compare @fig-first with @fig-second.
     expect(figure.querySelector('img')?.alt).toBe('Growth')
     expect(container.querySelector('[data-dm-node="cross-reference"]')?.getAttribute('href')).toBe('#fig-growth')
 
-    await act(async () => figure.querySelector<HTMLButtonElement>('[aria-label="Edit figure fig-growth"]')?.click())
+    await act(async () => figure.querySelector<HTMLButtonElement>('[aria-label="Edit Figure 1"]')?.click())
     expect(figure.querySelector<HTMLSelectElement>('[aria-label="Figure numbering"]')?.value).toBe('numbered')
     const label = figure.querySelector<HTMLInputElement>('[aria-label="Figure label"]')!
     label.value = ''
@@ -2268,7 +2287,7 @@ Compare @fig-first with @fig-second.
     await act(async () => container.querySelector<HTMLButtonElement>('.structured-raw-toggle')?.click())
     expect(container.querySelector<HTMLTextAreaElement>('.structured-raw-editor')?.readOnly).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('.structured-raw-save')?.disabled).toBe(true)
-    expect([...container.querySelectorAll<HTMLButtonElement>('.structured-figure-edit')].every((button) => button.disabled)).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('.structured-figure-edit')?.textContent).toBe('Details')
     expect([...container.querySelectorAll<HTMLButtonElement>('.structured-table-edit')].every((button) => button.disabled)).toBe(true)
     expect([...container.querySelectorAll<HTMLButtonElement>('.structured-heading-edit')].every((button) => button.disabled)).toBe(true)
   })
