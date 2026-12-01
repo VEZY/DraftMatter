@@ -107,7 +107,7 @@
 .project-file-explorer-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
 .project-file-explorer-actions button { font-size: 10px; padding: 6px 7px; }
 .project-file-explorer-transfers, .project-file-explorer-about { border-top: 1px solid #e5eae5; color: #819086; font-size: 10px; line-height: 1.6; margin-top: 14px; padding: 11px 3px 0; }
-.project-file-explorer-transfers > summary, .project-file-explorer-about > summary { color: #64796a; cursor: pointer; font-size: 10px; }
+.project-file-explorer-transfers > summary, .project-file-explorer-about > summary { color: #526357; cursor: pointer; font-size: 10px; }
 .project-file-explorer-transfers > summary { align-items: center; display: flex; gap: 6px; }
 .project-file-explorer-transfers > summary::after { content: '+'; margin-left: auto; }
 .project-file-explorer-transfers[open] > summary::after { content: '−'; }

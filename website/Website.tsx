@@ -64,10 +64,10 @@ export function Website() {
       <section className="home-hero website-hero" aria-labelledby="website-title">
         <div className="home-hero-layout">
           <div className="home-hero-copy">
-            <span className="website-alpha-label">Private alpha · pre-release</span>
             <span className="home-kicker">A calm workspace for rigorous research</span>
             <h1 id="website-title">Your paper should be as <span>reproducible</span> as your research.</h1>
             <p className="home-hero-support">Research writing, with the missing pieces built in.</p>
+            <p className="home-hero-summary">DraftMatter brings writing, citations, reproducible results, review, and collaboration into one focused workspace.</p>
             <div className="home-hero-actions">
               <a className="home-primary website-alpha-primary" href={exampleUrl}>Try now<Icon name="arrowRight" size={16} /></a>
               <a href={applicationUrl}>Open DraftMatter</a>
@@ -78,7 +78,6 @@ export function Website() {
               <a href="#download"><Icon name="download" size={16} />Download desktop app</a>
             </div>
             <p className="website-example-note">Try writing and citations without an account. Changes stay in this tab and reset when you reload. The hosted alpha is available by invitation.</p>
-            <p className="home-hero-summary">DraftMatter brings writing, citations, reproducible results, review, and collaboration into one focused workspace. Everything is available when needed and quiet when it is not.</p>
             <ul className="home-hero-proof" aria-label="DraftMatter principles">
               <li><Icon name="check" size={13} />Portable manuscript</li>
               <li><Icon name="check" size={13} />Local computation</li>

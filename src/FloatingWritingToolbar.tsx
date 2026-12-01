@@ -65,7 +65,11 @@ interface DragState {
   previous: WritingToolbarPreferences
 }
 
-export function FloatingWritingToolbar({ children, expanded = false }: { children: ReactNode; expanded?: boolean }) {
+export function FloatingWritingToolbar({ children, expanded = false, openOnTouch = true }: {
+  children: ReactNode
+  expanded?: boolean
+  openOnTouch?: boolean
+}) {
   const [preferences, setPreferences] = useState(() => {
     try { return readWritingToolbarPreferences(localStorage) } catch { return { ...DEFAULT_PREFERENCES } }
   })
@@ -84,7 +88,7 @@ export function FloatingWritingToolbar({ children, expanded = false }: { childre
   const preferencesRef = useRef(preferences)
   preferencesRef.current = preferences
   const position = useMemo(() => writingToolbarPosition(preferences, viewport), [preferences, viewport])
-  const visible = preferences.pinned || expanded || hovered || focused || revealed || dragging || positionMenuOpen || coarsePointer
+  const visible = preferences.pinned || expanded || hovered || focused || revealed || dragging || positionMenuOpen || (openOnTouch && coarsePointer)
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -184,8 +188,12 @@ export function FloatingWritingToolbar({ children, expanded = false }: { childre
       data-dragging={dragging}
       data-open-up={position.y > viewport.height / 2}
       style={{ left: position.x, top: position.y } as CSSProperties}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => { setHovered(false); setRevealed(false) }}
+      onPointerEnter={(event) => { if (event.pointerType !== 'touch') setHovered(true) }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'touch') return
+        setHovered(false)
+        setRevealed(false)
+      }}
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
       onKeyDown={(event) => {
@@ -214,7 +222,7 @@ export function FloatingWritingToolbar({ children, expanded = false }: { childre
           <button type="button" className="floating-toolbar-position" ref={positionTriggerRef} aria-label="Position writing tools" aria-expanded={positionMenuOpen} aria-haspopup="menu" title="Dock or center writing tools" onClick={() => setPositionMenuOpen((current) => !current)}><Icon name="chevronDown" size={13} /></button>
         </div>
       </div>
-      <button type="button" className="floating-toolbar-reveal" aria-label="Show writing tools" aria-expanded={visible} onMouseDown={(event) => event.preventDefault()} onClick={() => setRevealed(true)}><span>Writing tools</span><Icon name="chevronDown" size={10} /></button>
+      <button type="button" className="floating-toolbar-reveal" aria-label="Show writing tools" aria-expanded={visible} onMouseDown={(event) => event.preventDefault()} onClick={() => setRevealed((current) => !current)}><span>Writing tools</span><Icon name="chevronDown" size={10} /></button>
       {positionMenuOpen && <div role="menu" aria-label="Writing tools position" className="floating-toolbar-position-menu" onKeyDown={(event) => {
         const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
         const index = items.indexOf(document.activeElement as HTMLButtonElement)

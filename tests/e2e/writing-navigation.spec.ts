@@ -76,6 +76,37 @@ async function insertSelectedReference(page: Page) {
   await expect(page.getByRole('button', { name: 'Edit citation @canopy2026', exact: true })).toContainText('Writer and Researcher, 2026')
 }
 
+test('focus mode keeps the manuscript and writing tools available and returns keyboard focus on exit', async ({ page }) => {
+  await openStudy(page)
+  const navigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true })
+  const entry = navigation.getByRole('button', { name: 'Enter focus mode', exact: true })
+  const exit = page.getByRole('button', { name: 'Leave focus mode', exact: true })
+  const editor = page.getByRole('textbox', { name: 'Rendered manuscript editor', exact: true })
+  const initialEditor = await editor.elementHandle()
+
+  await entry.focus()
+  await page.keyboard.press('Enter')
+  await expect(exit).toBeFocused()
+  await expect(navigation).toBeHidden()
+  await expect(page.locator('.topbar')).toBeHidden()
+  await expect(page.getByRole('tablist', { name: 'Open project files' })).toBeHidden()
+  await expect(editor).toContainText(FIRST_PARAGRAPH)
+  await page.getByRole('button', { name: 'Show writing tools', exact: true }).hover()
+  await expect(page.getByLabel('Formatting toolbar', { exact: true }).getByRole('button', { name: 'Insert citation' })).toBeVisible()
+
+  await exit.focus()
+  await page.keyboard.press('Escape')
+  await expect(entry).toBeFocused()
+  await expect(page.locator('.topbar')).toBeVisible()
+  expect(await editor.evaluate((element, initial) => element === initial, initialEditor)).toBe(true)
+
+  await entry.click()
+  await editor.focus()
+  await page.keyboard.press('Escape')
+  await expect(exit).toBeHidden()
+  await expect(editor).toBeFocused()
+})
+
 test('groups writing actions in the toolbar and moves change tracking into the header', async ({ page }) => {
   await openStudy(page)
   const header = page.locator('.topbar')

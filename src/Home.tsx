@@ -372,7 +372,7 @@ function Catalogue({
   }
 
   return (
-    <main className="home-catalogue">
+    <main className="home-catalogue home-app-home">
       <header className="home-catalogue-bar">
         <a className="home-brand" href="/" aria-label="DraftMatter home">
           <img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" />

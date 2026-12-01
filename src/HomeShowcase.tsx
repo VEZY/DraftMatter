@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Icon } from './Icon'
 
 export type HomeShowcaseFeatureId = 'writing' | 'results' | 'ai' | 'citations' | 'review' | 'checks'
@@ -536,13 +536,8 @@ export function HomeHeroPreview() {
 
 export function HomeShowcase() {
   const [activeFeature, setActiveFeature] = useState<HomeShowcaseFeatureId>('writing')
-  const [isChangingFeature, setIsChangingFeature] = useState(false)
-  const [direction, setDirection] = useState<'next' | 'previous'>('next')
   const [openSource, setOpenSource] = useState<HomeDemoSource | null>(null)
   const [citationDetailsOpen, setCitationDetailsOpen] = useState(false)
-  const displayedFeature = useRef<HomeShowcaseFeatureId>('writing')
-  const requestedFeature = useRef<HomeShowcaseFeatureId>('writing')
-  const transitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const tabs = useRef<Array<HTMLButtonElement | null>>([])
   const swipe = useRef<{ x: number; y: number; pointerId: number } | null>(null)
   const selected = homeShowcaseFeatures.find((feature) => feature.id === activeFeature) ?? homeShowcaseFeatures[0]
@@ -550,34 +545,6 @@ export function HomeShowcase() {
   const previous = homeShowcaseFeatures[(activeIndex - 1 + homeShowcaseFeatures.length) % homeShowcaseFeatures.length]
   const next = homeShowcaseFeatures[(activeIndex + 1) % homeShowcaseFeatures.length]
   const outlineSection = homeDemoOutlineSections[activeFeature]
-
-  const requestFeature = useCallback((feature: HomeShowcaseFeatureId, travel?: 'next' | 'previous') => {
-    const from = homeShowcaseFeatures.findIndex((candidate) => candidate.id === requestedFeature.current)
-    const to = homeShowcaseFeatures.findIndex((candidate) => candidate.id === feature)
-    setDirection(travel ?? (to >= from ? 'next' : 'previous'))
-    requestedFeature.current = feature
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true
-    if (reducedMotion || feature === displayedFeature.current) {
-      if (transitionTimer.current !== null) clearTimeout(transitionTimer.current)
-      transitionTimer.current = null
-      displayedFeature.current = feature
-      setActiveFeature(feature)
-      setIsChangingFeature(false)
-      return
-    }
-    if (transitionTimer.current !== null) return
-    setIsChangingFeature(true)
-    transitionTimer.current = setTimeout(() => {
-      transitionTimer.current = null
-      displayedFeature.current = requestedFeature.current
-      setActiveFeature(requestedFeature.current)
-      setIsChangingFeature(false)
-    }, 140)
-  }, [])
-
-  useEffect(() => () => {
-    if (transitionTimer.current !== null) clearTimeout(transitionTimer.current)
-  }, [])
 
   useEffect(() => {
     if (activeFeature !== 'results') setOpenSource(null)
@@ -593,9 +560,11 @@ export function HomeShowcase() {
   }, [activeFeature, activeIndex])
 
   const moveFeature = (offset: number) => {
-    const current = homeShowcaseFeatures.findIndex((feature) => feature.id === requestedFeature.current)
-    const target = (current + offset + homeShowcaseFeatures.length) % homeShowcaseFeatures.length
-    requestFeature(homeShowcaseFeatures[target].id, offset > 0 ? 'next' : 'previous')
+    setActiveFeature((feature) => {
+      const current = homeShowcaseFeatures.findIndex(({ id }) => id === feature)
+      const target = (current + offset + homeShowcaseFeatures.length) % homeShowcaseFeatures.length
+      return homeShowcaseFeatures[target].id
+    })
   }
 
   const onSwipeStart = (event: PointerEvent<HTMLDivElement>) => {
@@ -617,7 +586,7 @@ export function HomeShowcase() {
   const selectTab = (index: number, focus = false) => {
     const next = homeShowcaseFeatures[index]
     if (!next) return
-    requestFeature(next.id)
+    setActiveFeature(next.id)
     if (focus) tabs.current[index]?.focus()
   }
 
@@ -640,7 +609,7 @@ export function HomeShowcase() {
         <p>Write, compute, cite, and review—and optionally connect the AI assistant you choose—in one focused workspace.</p>
       </div>
 
-      <div className={`home-showcase-layout${isChangingFeature ? ' is-changing-feature' : ''}`} data-direction={direction}>
+      <div className="home-showcase-layout">
         <div className="home-showcase-guide">
           <p className="home-showcase-hint">Explore the features using the arrows or choose one here.</p>
           <div className="home-showcase-tabs" role="tablist" aria-label="DraftMatter workspace features">
@@ -657,7 +626,6 @@ export function HomeShowcase() {
                 onClick={() => selectTab(index)}
                 onKeyDown={(event) => onTabKeyDown(event, index)}
               >
-                <span>{index + 1}</span>
                 <strong>{feature.label}</strong>
                 <Icon name="arrowRight" size={15} />
               </button>

@@ -706,6 +706,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [composerAnchorTop, setComposerAnchorTop] = useState<number>()
   const [leftPanelOpen, setLeftPanelOpen] = useState(() => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 1121px)').matches)
   const [focusMode, setFocusMode] = useState(false)
+  const focusModeEntry = useRef<HTMLButtonElement>(null)
+  const focusModeExit = useRef<HTMLButtonElement>(null)
+  const wasInFocusMode = useRef(false)
   const [insertMenuOpen, setInsertMenuOpen] = useState(false)
   const [executionWorkspaceOpen, setExecutionWorkspaceOpen] = useState(false)
   const [valueSelection, setValueSelection] = useState<{ name: string; anchor: HTMLElement; cellId?: string }>()
@@ -1414,6 +1417,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     structuredEditorRef.current?.focus()
   }
 
+  const enterFocusMode = () => {
+    fileWorkspaceRef.current?.showManuscript()
+    setFocusMode(true)
+  }
+
   const replaceDocumentMatch = (all = false) => {
     if (!canEditManuscript || !structuredMode || structuredReviewProjection || suggestionMode) return
     const editor = structuredEditorRef.current
@@ -2120,16 +2128,27 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }, [commandOpen])
 
 
+  useLayoutEffect(() => {
+    if (focusMode) {
+      focusModeExit.current?.focus({ preventScroll: true })
+    } else if (wasInFocusMode.current && document.activeElement === document.body) {
+      focusModeEntry.current?.focus({ preventScroll: true })
+    }
+    wasInFocusMode.current = focusMode
+  }, [focusMode])
+
   useEffect(() => {
     if (!focusMode || !active || recoveryOpen) return
     const exitFocus = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      const target = event.target instanceof Element ? event.target : null
+      if (event.key !== 'Escape' || event.isComposing || target?.closest('[role="dialog"], [role="menu"], input, select, textarea')
+        || commandOpen || findOpen || insertMenuOpen || citationOpen || citationSearchOpen || linkDialogOpen) return
       event.preventDefault()
       setFocusMode(false)
     }
-    globalThis.addEventListener('keydown', exitFocus)
-    return () => globalThis.removeEventListener('keydown', exitFocus)
-  }, [focusMode, active, recoveryOpen])
+    globalThis.addEventListener('keydown', exitFocus, true)
+    return () => globalThis.removeEventListener('keydown', exitFocus, true)
+  }, [focusMode, active, recoveryOpen, commandOpen, findOpen, insertMenuOpen, citationOpen, citationSearchOpen, linkDialogOpen])
 
   useEffect(() => {
     if (!toast) return
@@ -6033,7 +6052,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       description: focusMode ? 'Restore navigation and project controls' : 'Show only the manuscript and essential writing tools',
       keywords: 'focus zen concentrate distraction writing',
       icon: <span className="command-icon"><Icon name="focus" size={17} /></span>,
-      action: () => { setCommandOpen(false); setFocusMode((enabled) => !enabled) },
+      action: () => {
+        setCommandOpen(false)
+        if (focusMode) setFocusMode(false)
+        else enterFocusMode()
+      },
     },
     {
       id: 'citation',
@@ -6370,7 +6393,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </filter>
         </defs>
       </svg>
-      {focusMode && <button className="focus-mode-exit" onClick={() => setFocusMode(false)} aria-label="Leave focus mode"><Icon name="focus" size={15} /> Leave focus</button>}
       <header className="topbar">
         <div className="brand-block">
           <button className="icon-button panel-toggle" aria-label={leftPanelOpen ? 'Hide navigation panel' : 'Show navigation panel'} aria-pressed={leftPanelOpen} onClick={() => setLeftPanelOpen((open) => !open)}>
@@ -6418,7 +6440,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   {desktopSession && <button aria-label="Open Git" onClick={() => { setProjectMenuOpen(false); setGitPanelOpen(true); setLeftPanelOpen(true) }}>
                     <Icon name="branch" size={16} /><span><strong>Git</strong><small>{currentGit?.repository ? 'Local commits and remote synchronization' : 'Set up Git or inspect local version control'}</small></span>
                   </button>}
-                  <button aria-label="Enter focus mode" onClick={() => { setProjectMenuOpen(false); setFocusMode(true) }}><Icon name="focus" size={16} /><span><strong>Enter focus mode</strong><small>Keep only the paper and writing tools</small></span></button>
+                  <button aria-label="Enter focus mode" onClick={() => { setProjectMenuOpen(false); enterFocusMode() }}><Icon name="focus" size={16} /><span><strong>Enter focus mode</strong><small>Keep only the paper and writing tools</small></span></button>
                   {onOpenLearn && <button aria-label="Learn DraftMatter" onClick={() => { setProjectMenuOpen(false); void leaveEditor(onOpenLearn) }}><Icon name="info" size={16} /><span><strong>Learn DraftMatter</strong><small>Writing, figures, references, and collaboration</small></span></button>}
                   <button className="project-menu-example" onClick={() => void openCompleteExample()} disabled={projectBusy}><Icon name="spark" size={16} /><span><strong>Open complete example</strong><small>Citations, review, figures, tables, Python, R, and Julia</small></span></button>
                   {desktopProject && collaborationSession && <button onClick={() => { setProjectMenuOpen(false); desktopProject.config.collaboration ? setCollaborationOpen(true) : setStartCollaborationOpen(true) }}><Icon name="users" size={16} /><span><strong>{desktopProject.config.collaboration ? collaborationRole === 'owner' ? 'Invite people' : 'Collaboration details' : 'Start collaboration'}</strong><small>{desktopProject.config.collaboration ? `${desktopProject.config.collaboration.workspaceId} · ${desktopProject.config.collaboration.projectId}` : 'Link this local manuscript to an online workspace'}</small></span></button>}
@@ -6580,6 +6602,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       <input ref={bibliographyInputRef} className="visually-hidden" type="file" accept=".bib,.bibtex,.json,.ris,.enw,application/json,text/plain" onChange={onBibliographySelected} aria-label="Attach bibliography" />
 
       <div className="workspace">
+        {focusMode && <button ref={focusModeExit} className="focus-mode-exit" onClick={() => setFocusMode(false)} aria-label="Leave focus mode"><Icon name="focus" size={15} /> Leave focus</button>}
         <nav className="app-rail" aria-label="Workspace navigation">
           <div className="rail-items">
             <button className={leftPanelOpen && !gitPanelOpen && projectFilesOpen ? 'active' : ''} onClick={() => toggleNavigationPanel(true)} data-label="Files" aria-label="Files" aria-pressed={leftPanelOpen && !gitPanelOpen && projectFilesOpen} aria-controls={leftPanelOpen ? "project-navigation-panel" : undefined}><Icon name="folder" />{(synchronizationProblems > 0 || selectiveSync.snapshot?.error) && <span className="rail-notice" aria-label="File synchronization needs attention">{synchronizationProblems || '!'}</span>}</button>
@@ -6587,6 +6610,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <button className={recoveryOpen ? 'active' : ''} onClick={() => setRecoveryOpen(true)} data-label="History" aria-label="History" aria-haspopup="dialog" aria-expanded={recoveryOpen}><Icon name="history" /></button>
             {desktopSession && <button className={leftPanelOpen && gitPanelOpen ? 'active' : ''} onClick={() => { setLeftPanelOpen(!leftPanelOpen || !gitPanelOpen); setGitPanelOpen(true) }} data-label="Git" aria-label="Git" aria-pressed={leftPanelOpen && gitPanelOpen} aria-controls={leftPanelOpen && gitPanelOpen ? 'project-navigation-panel' : undefined}><Icon name="branch" /></button>}
             <button className={findOpen ? 'active' : ''} onClick={openDocumentFind} data-label="Find in document" aria-label="Find in document" aria-pressed={findOpen} title={`Find in document (${commandUsesMetaKey ? '⌘F' : 'Ctrl+F'})`}><Icon name="search" /></button>
+            <button ref={focusModeEntry} onClick={enterFocusMode} data-label="Focus mode" aria-label="Enter focus mode"><Icon name="focus" /></button>
           </div>
           <div className="rail-footer-actions">
             {desktopSession && !kernelConsoleOpen && (
@@ -6761,7 +6785,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             onNext={() => structuredEditorRef.current?.findNext(1)}
             onPrevious={() => structuredEditorRef.current?.findNext(-1)} onClose={closeDocumentFind} />}
 
-          <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen}>
+          <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen} openOnTouch={!focusMode}>
             <label className="style-select">
               <span className="visually-hidden">Block style</span>
               <select

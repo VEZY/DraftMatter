@@ -4,10 +4,10 @@
 .app-shell .topbar .project-switcher { max-width: 245px; }
 .app-shell .topbar .project-dot.saving { background: #b5954a; animation: none; }
 .app-shell .topbar .project-dot.error, .app-shell .topbar .project-dot.conflict, .app-shell .topbar .project-dot.checkpoint-needed { background: #b57b4b; }
-.app-shell .topbar .writing-command { align-items: center; background: #f6f7f5; border: 1px solid #d7ddd7; border-radius: 7px; box-shadow: none; color: #69756b; cursor: pointer; display: flex; font-family: inherit; gap: 10px; height: 37px; justify-content: flex-start; min-width: 0; padding: 0 12px; width: 100%; }
-.app-shell .topbar .writing-command:hover, .app-shell .topbar .writing-command:focus-visible { background: #edf2ed; border-color: #8da18f; color: #344f3c; }
-.writing-command .writing-command-label { flex: 1; font-size: 11px; text-align: left; white-space: nowrap; }
-.app-shell .topbar .writing-command .shortcut { align-items: center; background: #fff; border: 1px solid #dfe4de; border-radius: 4px; color: #8b948c; display: inline-flex; font-size: 9px; gap: 2px; padding: 3px 4px; }
+.app-shell .topbar .writing-command { align-items: center; background: #f2f1ec; border: 1px solid var(--workspace-divider); border-radius: 8px; box-shadow: none; color: var(--lead); cursor: pointer; display: flex; font-family: inherit; gap: 10px; height: 37px; justify-content: flex-start; min-width: 0; padding: 0 12px; width: 100%; }
+.app-shell .topbar .writing-command:is(:hover, :focus-visible, :active) { background: #eae8e1; color: var(--graphite); }
+.writing-command .writing-command-label { flex: 1; font-size: .75rem; text-align: left; white-space: nowrap; }
+.app-shell .topbar .writing-command .shortcut { align-items: center; background: transparent; border: 1px solid var(--workspace-divider); border-radius: 4px; color: var(--lead); display: inline-flex; font-size: .625rem; gap: 2px; padding: 3px 4px; }
 .app-shell .topbar .topbar-actions { gap: 12px; justify-content: flex-end; min-width: 0; }
 .app-shell .topbar .topbar-primary-workspaces { gap: 5px; }
 .app-shell .topbar .compact-tool { align-items: center; background: transparent; border: 1px solid transparent; border-radius: 6px; box-shadow: none; color: #758176; display: inline-flex; flex: none; height: 33px; justify-content: center; min-width: 33px; padding: 0; position: relative; width: 33px; }
@@ -175,7 +175,8 @@
   .review-controls .review-display-options-popover { max-width: calc(100vw - 85px); }
 }
 
-.app-shell .workspace { position: relative; }
+.app-shell .workspace { background: var(--workspace-canvas); position: relative; }
+.app-shell.focus-mode :is(.project-document-tabs, .paper-meta-row) { display: none; }
 .app-shell .left-panel { min-height: 0; }
 .app-shell .left-panel.files-sidebar {
   flex-basis: 300px;
@@ -184,9 +185,12 @@
 .app-shell .outline-tree { padding-left: 8px; padding-right: 8px; }
 .app-shell .rail-notice { position: absolute; right: 0; top: 0; }
 
-@media (hover: none) {
-
+@media (hover: hover) and (pointer: fine) {
+  .app-shell .app-rail button:hover:not(.active) { background: #eeece6; border-color: transparent; box-shadow: none; }
 }
+.app-shell .app-rail button:active { background: #e7e5df; border-color: transparent; box-shadow: none; }
+.app-shell :is(.app-rail, .topbar) button { touch-action: manipulation; }
+
 @media (max-width: 1120px) {
   .app-shell .left-panel {
     bottom: 0;
@@ -203,9 +207,7 @@
   .app-shell .app-rail { display: flex; flex-basis: 44px; }
   .app-shell .left-panel { left: 44px; width: min(300px, calc(100vw - 64px)); }
   .app-shell .format-toolbar > .toolbar-cite-button { display: flex; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-shell .format-toolbar { transition: none; }
+  .app-shell.focus-mode .project-document-workspace { padding-top: 52px; }
 }
 
 

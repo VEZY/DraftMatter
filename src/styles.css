@@ -1,5 +1,5 @@
 :root {
-  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #242424;
   background: #ffffff;
   font-synthesis: none;
@@ -32,6 +32,9 @@
   --shadow-sm: 0 1px 2px rgba(36, 36, 36, 0.05), 0 3px 10px rgba(36, 36, 36, 0.06);
   --shadow-md: 0 16px 44px rgba(36, 36, 36, 0.12), 0 3px 10px rgba(36, 36, 36, 0.07);
   --pencil-echo: 1px 1px 0 rgba(36, 36, 36, 0.16);
+  --workspace-canvas: #f3f2ee;
+  --workspace-chrome: #faf9f6;
+  --workspace-divider: #e2dfd7;
 }
 
 * {
@@ -88,36 +91,31 @@ button:disabled {
 
 .focus-mode-exit {
   align-items: center;
-  background: rgba(255, 255, 255, .88);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  box-shadow: var(--shadow-sm);
-  color: #617068;
+  background: var(--workspace-chrome);
+  border: 1px solid var(--workspace-divider);
+  border-radius: 8px;
+  color: var(--lead);
   display: flex;
-  font-size: 9px;
-  font-weight: 700;
-  gap: 5px;
-  opacity: .28;
-  padding: 7px 10px;
-  position: fixed;
+  font-size: .75rem;
+  font-weight: 600;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  position: absolute;
   right: 14px;
   top: 12px;
-  transition: opacity .15s ease;
-  z-index: 80;
+  z-index: 60;
 }
 .focus-mode-exit:hover,
-.focus-mode-exit:focus-visible { opacity: 1; }
+.focus-mode-exit:active { background: var(--smudge); color: var(--graphite); }
 .app-shell.focus-mode .topbar,
 .app-shell.focus-mode .app-rail,
 .app-shell.focus-mode .left-panel,
 .app-shell.focus-mode .review-panel,
+.app-shell.focus-mode .ai-project-enable-prompt,
 .app-shell.focus-mode .editor-statusbar { display: none; }
 .app-shell.focus-mode .workspace { height: 100%; }
-.app-shell.focus-mode .editor-area { background: #f7f8f6; }
-.app-shell.focus-mode .manuscript { margin-top: 24px; width: min(820px, calc(100% - 64px)); }
-.app-shell.focus-mode .format-toolbar { opacity: .16; transition: opacity .15s ease; }
-.app-shell.focus-mode .format-toolbar:hover,
-.app-shell.focus-mode .format-toolbar:focus-within { opacity: 1; }
+.app-shell.focus-mode .manuscript { width: min(820px, calc(100% - 64px)); }
 .app-shell.focus-mode .structured-execution-workspace,
 .app-shell.focus-mode .code-workspace-backdrop { display: none; }
 .app-shell.focus-mode .format-toolbar { left: 50%; }
@@ -7096,21 +7094,11 @@ textarea:focus,
   background: var(--graphite);
 }
 
-.app-shell.focus-mode .format-toolbar {
-  opacity: 0.1;
-}
-
 .structured-code-cell[data-expanded="false"] {
   opacity: 0.72;
 }
 
-.focus-mode-exit {
-  opacity: 0.72;
-}
-
 .app-shell.focus-mode .manuscript {
-  border-color: var(--line);
-  box-shadow: var(--pencil-echo), 0 4px 20px rgba(36, 36, 36, 0.045);
   padding-left: 96px;
   padding-right: 96px;
 }
@@ -7121,7 +7109,8 @@ textarea:focus,
   .structured-heading-card[data-section-kind="abstract"] { padding-left: 17px; padding-right: 17px; }
   .structured-heading-card[data-section-kind="abstract"] + p,
   .structured-heading-card[data-section-kind="abstract"] + .structured-block-drag-handle + p { padding-left: 17px; padding-right: 17px; }
-  .app-shell.focus-mode .manuscript { padding-left: 30px; padding-right: 30px; }
+  .app-shell.focus-mode .manuscript { padding-inline: clamp(18px, 6vw, 30px); width: calc(100% - 24px); }
+  .focus-mode-exit { min-height: 44px; }
 }
 
 /* White Graphite review, citations, and computation --------------------- */
@@ -8149,8 +8138,6 @@ kbd {
   --green-highlighter: rgba(74, 137, 91, .22);
   --blue-highlighter: rgba(63, 108, 160, .20);
   --rust-highlighter: rgba(164, 87, 64, .18);
-  --graphite-line: rgba(36, 36, 36, .58);
-  --graphite-ghost: rgba(36, 36, 36, .13);
 }
 
 .app-sketch-defs {
@@ -8172,33 +8159,9 @@ kbd {
 }
 
 .topbar {
-  background: rgba(255, 255, 255, .985);
-  border-bottom-color: transparent;
-  box-shadow: 0 3px 10px rgba(36, 36, 36, .025);
-}
-
-.topbar::after {
-  background:
-    linear-gradient(90deg, rgba(36, 36, 36, .62), rgba(96, 96, 96, .28) 48%, rgba(36, 36, 36, .52)) 0 0 / 100% 1px no-repeat,
-    linear-gradient(90deg, transparent 2%, rgba(96, 96, 96, .15) 14% 88%, transparent) 0 2px / 100% 1px no-repeat;
-  bottom: -2px;
-  content: "";
-  filter: url("#app-pencil-wobble-deep");
-  height: 3px;
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  right: 0;
-  transform: rotate(.025deg);
-}
-
-.topbar svg,
-.app-rail svg,
-.left-panel svg,
-.review-panel svg,
-.format-toolbar svg,
-.editor-statusbar svg {
-  filter: url("#app-pencil-wobble");
+  background: var(--workspace-chrome);
+  border-bottom-color: var(--workspace-divider);
+  box-shadow: none;
 }
 
 .brand-mark img {
@@ -8209,10 +8172,7 @@ kbd {
 
 .topbar-divider,
 .toolbar-divider {
-  background:
-    linear-gradient(rgba(36, 36, 36, .48), rgba(96, 96, 96, .22) 54%, rgba(36, 36, 36, .4));
-  filter: url("#app-pencil-wobble-deep");
-  opacity: .72;
+  background: var(--workspace-divider);
 }
 
 .app-rail,
@@ -8221,109 +8181,67 @@ kbd {
 .panel-footer,
 .review-panel-footer,
 .git-history-panel {
-  background: #fff;
+  background: var(--workspace-chrome);
 }
 
 .app-rail {
-  border-right-color: transparent;
-  box-shadow:
-    1px 0 0 rgba(36, 36, 36, .38),
-    2px 0 0 rgba(96, 96, 96, .08);
+  border-right-color: var(--workspace-divider);
+  box-shadow: none;
 }
 
 .left-panel {
-  border-right-color: transparent;
-  box-shadow:
-    1px 0 0 rgba(36, 36, 36, .34),
-    2px 0 0 rgba(96, 96, 96, .08);
+  border-right-color: var(--workspace-divider);
+  box-shadow: none;
 }
 
 .review-panel {
-  border-left-color: transparent;
-  box-shadow:
-    -1px 0 0 rgba(36, 36, 36, .34),
-    -2px 0 0 rgba(96, 96, 96, .08);
+  border-left-color: var(--workspace-divider);
+  box-shadow: none;
 }
 
-.editor-area,
-.app-shell.focus-mode .editor-area {
-  background:
-    linear-gradient(90deg, rgba(36, 36, 36, .022), transparent 7% 93%, rgba(36, 36, 36, .018)),
-    #fff;
+.editor-area {
+  background: var(--workspace-canvas);
 }
 
 .format-toolbar {
-  background: rgba(255, 255, 255, .985);
-  border-color: transparent;
-  border-radius: 8px 7px 9px 6px;
-  box-shadow:
-    .8px .9px 0 rgba(36, 36, 36, .20),
-    0 4px 12px rgba(36, 36, 36, .055);
+  background: var(--paper);
+  border-color: var(--workspace-divider);
+  border-radius: 8px;
+  box-shadow: var(--shadow-sm);
   isolation: isolate;
-}
-
-.format-toolbar::after {
-  border: 1px solid var(--graphite-line);
-  border-radius: inherit;
-  content: "";
-  filter: url("#app-pencil-wobble-deep");
-  inset: 0 -1px -1px 0;
-  pointer-events: none;
-  position: absolute;
-  transform: rotate(.045deg);
 }
 
 .manuscript {
-  background:
-    linear-gradient(91deg, rgba(36, 36, 36, .012), transparent 7% 94%, rgba(36, 36, 36, .018)),
-    #fff;
-  border-color: transparent;
-  border-radius: 4px 3px 5px 2px;
-  box-shadow:
-    .9px 1px 0 rgba(36, 36, 36, .16),
-    3px 6px 15px rgba(36, 36, 36, .05),
-    10px 18px 35px rgba(36, 36, 36, .035);
+  background: var(--paper);
+  border-color: var(--workspace-divider);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px #30291e0a, 0 12px 30px #30291e09;
   isolation: isolate;
 }
 
-.manuscript::after {
-  border: 1px solid rgba(36, 36, 36, .48);
-  border-radius: inherit;
-  content: "";
-  inset: 0 -1px -1px 0;
-  pointer-events: none;
-  position: absolute;
-  z-index: 5;
-}
-
 .paper-meta {
-  background:
-    linear-gradient(179deg, transparent 0 54%, var(--yellow-highlighter) 55% 86%, transparent 87%);
+  background: none;
   color: var(--lead);
-  padding: 0 2px;
+  padding: 0;
   width: fit-content;
 }
 
 .structured-editor-content h2 {
-  border-top-color: transparent;
-  background:
-    linear-gradient(90deg, rgba(36, 36, 36, .48), rgba(96, 96, 96, .20) 57%, transparent) 0 0 / 100% 1px no-repeat,
-    linear-gradient(90deg, transparent, rgba(96, 96, 96, .13) 12% 76%, transparent) 0 3px / 88% 1px no-repeat;
+  border-top-color: var(--workspace-divider);
   padding-top: 1.15em;
 }
 
 .structured-heading-card[data-section-kind="abstract"] {
-  background:
-    linear-gradient(178deg, transparent 0 11px, var(--yellow-highlighter) 12px 24px, transparent 25px) 20px 13px / 78px 27px no-repeat,
-    #fff;
-  border-color: rgba(36, 36, 36, .46);
-  border-radius: 7px 8px 4px 6px;
+  background: var(--workspace-chrome);
+  border-color: var(--workspace-divider);
+  border-radius: 6px 6px 0 0;
 }
 
 .structured-heading-card[data-section-kind="abstract"] + p,
 .structured-heading-card[data-section-kind="abstract"] + .structured-block-drag-handle + p {
-  border-color: rgba(36, 36, 36, .46);
-  border-radius: 0 0 7px 5px;
+  background: var(--workspace-chrome);
+  border-color: var(--workspace-divider);
+  border-radius: 0 0 6px 6px;
 }
 
 .icon-button,
@@ -8371,23 +8289,18 @@ kbd {
   border-color: var(--blue-pen);
 }
 
-.app-rail button:hover,
 .app-rail button.active {
-  background:
-    linear-gradient(177deg, transparent 0 15%, var(--yellow-highlighter) 17% 83%, transparent 85%),
-    #fff;
-  border-color: rgba(36, 36, 36, .48);
-  border-radius: 8px 7px 9px 6px;
-  box-shadow: .8px .8px 0 rgba(36, 36, 36, .16);
+  background: #e9eee7;
+  border-color: transparent;
+  border-radius: 8px;
+  box-shadow: none;
+  color: var(--sage-dark);
 }
 
 .app-rail button.active::before {
-  background:
-    linear-gradient(var(--blue-pen), var(--blue-pen)) 0 0 / 1px 100% no-repeat,
-    linear-gradient(rgba(53, 91, 134, .33), rgba(53, 91, 134, .33)) 2px 12% / 1px 86% no-repeat;
-  filter: url("#app-pencil-wobble-deep");
+  background: var(--sage-dark);
   left: -11px;
-  width: 4px;
+  width: 2px;
 }
 
 .outline-tree button {
@@ -8395,18 +8308,16 @@ kbd {
 }
 
 .outline-tree button.active {
-  background:
-    linear-gradient(179deg, transparent 0 34%, var(--blue-highlighter) 36% 85%, transparent 87%);
-  box-shadow: inset 2px 0 0 var(--blue-pen);
+  background: #e9eee7;
+  box-shadow: inset 2px 0 0 var(--sage);
   color: var(--graphite);
 }
 
 .format-toolbar button:hover,
 .format-toolbar .style-select:hover,
 .format-toolbar .style-select:focus-within {
-  background:
-    linear-gradient(179deg, transparent 0 30%, var(--yellow-highlighter) 32% 83%, transparent 85%);
-  border-color: rgba(36, 36, 36, .28);
+  background: var(--smudge);
+  border-color: transparent;
 }
 
 .format-toolbar .toolbar-track-changes.active,

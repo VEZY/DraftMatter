@@ -14,14 +14,14 @@
   flex: 0 0 auto;
   min-width: 0;
   padding: 10px 20px;
-  border-bottom: 1px solid #cadbd1;
-  background: #eef6f0;
-  color: #284e38;
+  border-bottom: 1px solid var(--workspace-divider);
+  background: #eeeee7;
+  color: #435347;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font: 12px/1.5 Inter, ui-sans-serif, system-ui, sans-serif;
+  font: .75rem/1.5 system-ui, sans-serif;
 }
 
 .browser-demo-notice > div,

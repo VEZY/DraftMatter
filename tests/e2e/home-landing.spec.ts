@@ -81,17 +81,20 @@ test.describe('signed-out Home landing experience', () => {
     await expect(demo).toHaveAttribute('data-active-feature', 'ai')
   })
 
-  test('settles on the latest manual selection when motion is enabled and controls are used rapidly', async ({ page }) => {
+  test('shows the latest manual selection immediately even when reduced motion is off', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
     const demo = page.locator('.home-workspace-demo')
-    await page.getByRole('button', { name: 'Next feature' }).evaluate((element) => {
+    const featureAfterPaint = await page.getByRole('button', { name: 'Next feature' }).evaluate(async (element) => {
       const button = element as HTMLButtonElement
       button.click()
       button.click()
       button.click()
+      await new Promise(requestAnimationFrame)
+      return document.querySelector('.home-workspace-demo')?.getAttribute('data-active-feature')
     })
+    expect(featureAfterPaint).toBe('citations')
     await expect(demo).toHaveAttribute('data-active-feature', 'citations')
     await expect(page.getByRole('tab', { name: /Citations/ })).toHaveAttribute('aria-selected', 'true')
     await expect.poll(() => demo.evaluate((element) => getComputedStyle(element).opacity)).toBe('1')

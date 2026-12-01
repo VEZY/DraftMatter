@@ -40,7 +40,6 @@
 
 .manuscript-outline-tree .outline-disclosure svg {
   transform: rotate(-90deg);
-  transition: transform .14s ease;
 }
 
 .manuscript-outline-tree .outline-disclosure[aria-expanded="true"] svg {
@@ -70,17 +69,15 @@
   overflow-wrap: anywhere;
 }
 
-
-
 .manuscript-outline-tree .outline-navigation.active {
-  background: rgba(206, 218, 226, .5);
-  box-shadow: inset 2px 0 #57758a;
-  color: #314d61;
+  background: #e9eee7;
+  box-shadow: inset 2px 0 #52765c;
+  color: #315541;
 }
 
 .manuscript-outline-tree .outline-navigation.contains-current {
-  box-shadow: inset 2px 0 rgba(87, 117, 138, .6);
-  color: #405a6d;
+  box-shadow: inset 2px 0 #a6b8a5;
+  color: #405a46;
 }
 
 .manuscript-outline-tree .outline-document-title {
@@ -90,10 +87,4 @@
 .manuscript-outline-tree .outline-document-title .outline-navigation {
   color: #46524b;
   font-weight: 650;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .manuscript-outline-tree .outline-disclosure svg {
-    transition: none;
-  }
 }

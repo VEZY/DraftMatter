@@ -2,8 +2,8 @@
 .floating-writing-toolbar-shell { max-width: calc(100vw - 16px); pointer-events: none; position: fixed; width: max-content; z-index: 65; }
 .app-shell .floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar,
 .floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar {
-  background: #fff;
-  border: 1px solid #d5ded7;
+  background: var(--paper);
+  border: 1px solid var(--workspace-divider);
   border-radius: 8px;
   box-shadow: 0 3px 16px #23352a14;
   flex-wrap: nowrap;
@@ -19,10 +19,8 @@
   position: relative;
   top: auto;
   transform: none;
-  transition: opacity .12s ease;
   width: max-content;
 }
-.floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar::after { display: none; }
 .app-shell .floating-writing-toolbar-shell[data-visible="true"] > .format-toolbar.floating-writing-toolbar,
 .floating-writing-toolbar-shell[data-visible="true"] > .format-toolbar.floating-writing-toolbar { opacity: 1; pointer-events: auto; }
 .floating-toolbar-content { align-items: center; display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
@@ -45,8 +43,4 @@
 @media (max-width: 700px) {
   .floating-writing-toolbar-shell .floating-toolbar-content { max-width: calc(100vw - 106px); }
   .floating-writing-toolbar-shell .format-toolbar .style-select { min-width: 98px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-shell .floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar,
-  .floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar { transition: none; }
 }
