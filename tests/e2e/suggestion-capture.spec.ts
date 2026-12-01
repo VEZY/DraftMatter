@@ -70,7 +70,7 @@ test('tracks a paragraph join without changing the earlier proposed paragraph', 
 
 test('previews a tracked equation change as math and accepts or rejects it intact', async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nA short introduction with $y = 4$.\n\n$$\nx = 1\n$$ {#eq-fit}\n\nSee @eq-fit.\n')
+    localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nA short introduction with $y = 4$.\n\n$$\nx = 1\n$$ {#eq-fit}\n: Fitted response.\n\nSee @eq-fit.\n')
     localStorage.setItem('draftmatter.structured-mode.v1', 'true')
   })
   await page.goto('/draft')
@@ -80,7 +80,21 @@ test('previews a tracked equation change as math and accepts or rejects it intac
     await equation.getByRole('button', { name: 'Edit display equation eq-fit' }).click()
     await equation.getByRole('textbox', { name: 'Display equation eq-fit TeX' }).fill('x = 1 + 2')
     await equation.getByRole('button', { name: 'Save equation' }).click()
-    await expect(equation.locator('annotation')).toHaveText('x = 1')
+    await expect(equation.locator('annotation')).toHaveText('x = 1 + 2')
+    await expect(equation.locator('.structured-equation-number')).toHaveText('(1)')
+    await expect(equation.locator('.structured-equation-caption')).toHaveText('Equation 1. Fitted response.')
+    await expect(page.locator('.structured-editor-content .dm-review-proposal annotation')).toHaveCount(0)
+    if (decision === 'Reject') {
+      await page.getByRole('button', { name: 'Review options', exact: true }).click()
+      const options = page.getByRole('dialog', { name: 'Review options', exact: true })
+      await options.getByRole('button', { name: 'Original text', exact: true }).click()
+      await expect(equation.locator('annotation')).toHaveText('x = 1')
+      await options.getByRole('button', { name: 'In text', exact: true }).click()
+      await expect(equation.locator('annotation')).toHaveText('x = 1 + 2')
+      await expect(page.locator('.structured-editor-content .dm-review-proposal annotation')).toHaveCount(0)
+      await options.getByRole('button', { name: 'Margin notes', exact: true }).click()
+      await options.getByRole('button', { name: 'Close review options', exact: true }).click()
+    }
     const card = page.locator('[data-review-balloon]').filter({ has: page.locator('ins .review-equation-preview') })
     await expect(card.locator('ins annotation')).toHaveText('x = 1 + 2')
     await card.locator('.proposal-option').click()

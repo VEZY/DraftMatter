@@ -459,6 +459,22 @@ function syncCollapsedCaret(view: EditorView, native: Selection | null) {
   return true
 }
 
+function restoreTrailingWordingCaret(view: EditorView) {
+  const native = view.dom.ownerDocument.getSelection()
+  if (!native?.isCollapsed || !native.focusNode || !view.dom.contains(native.focusNode)) return false
+  const position = view.state.doc.resolve(view.posAtDOM(native.focusNode, native.focusOffset))
+  const wording = position.nodeBefore
+  // WebKit can put the caret on the parent paragraph's filler BR, immediately
+  // outside the block-styled suggestion that owns the actual empty line.
+  if (position.parentOffset !== position.parent.content.size || wording?.type !== manuscriptSchema.nodes.review_wording
+    || !wording.attrs.prefix || wording.lastChild?.type !== manuscriptSchema.nodes.hard_break) return false
+  const inside = position.pos - 1
+  if (!view.state.selection.empty || view.state.selection.head !== inside) {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, inside)))
+  }
+  return true
+}
+
 function semanticReviewTarget(view: EditorView, event: MouseEvent, source?: string, metadata?: StructuredManuscriptMetadata): StructuredReviewSelection | null {
   const selected = selectedReviewText(view, source, metadata)
   if (selected) return selected
@@ -698,6 +714,16 @@ function reviewWordingAt(state: EditorState, selection = state.selection) {
   }
 }
 
+function removeWordingLineBreak(view: EditorView, forward: boolean) {
+  if (!view.state.selection.empty || !reviewWordingAt(view.state)) return false
+  const { $from } = view.state.selection
+  const adjacent = forward ? $from.nodeAfter : $from.nodeBefore
+  if (adjacent?.type !== manuscriptSchema.nodes.hard_break) return false
+  const start = forward ? $from.pos : $from.pos - 1
+  view.dispatch(view.state.tr.delete(start, start + 1))
+  return true
+}
+
 function selectedWording(state: EditorState): WordingSelection | undefined {
   const wording = reviewWordingAt(state)
   if (!wording) return
@@ -735,6 +761,20 @@ function sharedReviewProjection(canonical: ProseMirrorNode, parsed: ProseMirrorN
   return withReviewWording(projected.doc, index)
 }
 
+function displayEquationBetween(document: ProseMirrorNode, start?: number, end?: number) {
+  if (start === undefined || end === undefined || end <= start) return
+  const left = document.resolve(start)
+  const right = document.resolve(end)
+  const from = left.depth ? left.after(1) : start
+  const to = right.depth ? right.before(1) : end
+  if (from >= to) return
+  const node = document.nodeAt(from)
+  if (node?.type !== manuscriptSchema.nodes.equation_block || from + node.nodeSize !== to) return
+  const leafText = (leaf: ProseMirrorNode) => leaf.type === manuscriptSchema.nodes.review_anchor ? '' : '\uFFFC'
+  if (document.textBetween(start, from, '', leafText).trim() || document.textBetween(to, end, '', leafText).trim()) return
+  return { from, to }
+}
+
 function reviewDecorations(
   document: ProseMirrorNode,
   index: ReviewDecorationIndex,
@@ -764,6 +804,7 @@ function reviewDecorations(
   })
   const anchors = documentAnchors.size > 0 ? documentAnchors : index.anchors
   const decorations: Decoration[] = []
+  const equationPreviews = new Map<number, { to: number; tex: string; anchorId: string }>()
   const showMarkup = markupView !== 'original' && markupView !== 'final'
   const shown = new Map<string, string>()
   const nestedEdits = new Map<string, NestedWordingPatch[]>()
@@ -786,7 +827,13 @@ function reviewDecorations(
       markupView === 'simple' && record.status === 'open' && record.changeKind === 'replace' && record.proposal ? 'dm-review-hidden-original' : '',
       active ? 'dm-review-active' : '',
     ].filter(Boolean).join(' ')
-    if (anchor.start !== undefined && anchor.end !== undefined && anchor.start < anchor.end) {
+    const equation = record.changeKind === 'structural' && record.proposal ? reviewEquation(record.proposal) : undefined
+    const equationBlock = equation?.display ? displayEquationBetween(document, anchor.start, anchor.end) : undefined
+    if (equationBlock && equation && record.status === 'open'
+        && (!equationPreviews.has(equationBlock.from) || record.id === activeReviewId)) {
+      equationPreviews.set(equationBlock.from, { to: equationBlock.to, tex: equation.tex, anchorId })
+    }
+    if (!equationBlock && anchor.start !== undefined && anchor.end !== undefined && anchor.start < anchor.end) {
       decorations.push(Decoration.inline(anchor.start, anchor.end, { class: classes, 'data-review-anchor': anchorId }))
     }
     const isInsertion = record.kind === 'change' && record.changeKind === 'insert'
@@ -855,7 +902,7 @@ function reviewDecorations(
         }
         add(patch)
       }
-    } else if ((markupView === 'all' || isInsertion || (record.status === 'open' && record.changeKind === 'replace')) && record.kind === 'change' && record.changeKind !== 'delete' && record.proposal?.trim() && proposalPosition !== undefined) {
+    } else if (!equationBlock && (markupView === 'all' || isInsertion || (record.status === 'open' && record.changeKind === 'replace')) && record.kind === 'change' && record.changeKind !== 'delete' && record.proposal?.trim() && proposalPosition !== undefined) {
       const source = record.proposal
       const label = reviewProposalText(source)
       // A space before or after inserted wording also belongs to the manuscript.
@@ -875,7 +922,6 @@ function reviewDecorations(
         marker.dataset.reviewAnchor = anchorId
         if (record.status === 'open' && (isInsertion || record.changeKind === 'replace')) marker.dataset.proposalId = record.id
         marker.setAttribute('aria-label', `Open ${record.changeKind ?? 'text'} suggestion: ${proposal}`)
-        const equation = record.changeKind === 'structural' && reviewEquation(source)
         if (equation) marker.innerHTML = renderEquation(equation.tex, false).html
         else if ((isInsertion || record.changeKind === 'replace') && !/[\r\n]/.test(patches.length ? source.slice(proposalParagraphPrefix(source).length) : source)) {
           marker.append(renderInlineReviewWording(source, record.id, marker.ownerDocument, highlight, patches))
@@ -883,6 +929,9 @@ function reviewDecorations(
         return marker
       }, { key: `dm-review-proposal-${record.id}-${record.proposal}-${proposalPosition}-${record.status}-${active ? 'active' : 'idle'}-${highlight?.anchorId ?? ''}-${commentClass}-${JSON.stringify(patches)}`, side: 2 }))
     }
+  }
+  for (const [from, { to, tex, anchorId }] of equationPreviews) {
+    decorations.push(Decoration.node(from, to, { class: 'dm-reviewed-equation', 'data-review-anchor': anchorId }, { reviewedEquationTex: tex }))
   }
   for (const [id, { position, node }] of wordings) {
     if (!shown.has(id)) {
@@ -1931,8 +1980,10 @@ function crossReferenceNodeView(initialNode: ProseMirrorNode, view: EditorView, 
 }
 
 function equationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () => number | undefined, displayMode: boolean,
-  isEditable: () => boolean, saveEquation: (position: number, current: ProseMirrorNode, edit: Transaction) => boolean): NodeView {
+  isEditable: () => boolean, saveEquation: (position: number, current: ProseMirrorNode, edit: Transaction) => boolean,
+  initialDecorations: readonly Decoration[] = []): NodeView {
   let node = initialNode
+  let decorations = initialDecorations
   let editing = false
   const dom = document.createElement(displayMode ? 'figure' : 'span')
   dom.className = displayMode ? 'structured-equation structured-equation-display' : 'structured-equation structured-equation-inline'
@@ -2051,7 +2102,8 @@ function equationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
     const equationCaption = displayMode ? String(node.attrs.captionMarkdown ?? '').trim() : ''
     const numbered = displayMode ? numberedObjectByNodeId(view.state.doc, String(node.attrs.id)) : undefined
     const description = displayMode ? (equationLabel ? `display equation ${equationLabel}` : 'display equation') : 'inline equation'
-    const result = renderEquation(tex, displayMode)
+    const proposedTex = decorations.find(decoration => typeof decoration.spec.reviewedEquationTex === 'string')?.spec.reviewedEquationTex as string | undefined
+    const result = renderEquation(proposedTex ?? tex, displayMode)
     dom.dataset.dmNode = displayMode ? 'equation' : 'equation-inline'
     dom.dataset.dmId = String(node.attrs.id)
     if (displayMode) {
@@ -2176,9 +2228,10 @@ function equationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
     dom,
     stopEvent: (event) => dom.contains(event.target as Node),
     ignoreMutation: () => true,
-    update(next) {
+    update(next, nextDecorations) {
       if (next.type !== node.type) return false
       node = next
+      decorations = nextDecorations
       updateDom()
       return true
     },
@@ -5177,17 +5230,22 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             performHistory(event.inputType === 'historyRedo')
             return true
           }
-          if (!suggestionModeRef.current || readOnlyRef.current
-            || event.inputType !== 'insertText' || event.isComposing) return false
-          // Typing can arrive before selectionchange after an arrow key collapses a selection.
-          // Use the browser's insertion point before the DOM mutation becomes a suggestion.
-          if (!editorView.state.selection.empty) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
-          if (event.data === ' ' && reviewWordingAt(editorView.state)) {
+          if (!suggestionModeRef.current || readOnlyRef.current || event.isComposing) return false
+          if (event.inputType === 'deleteContentBackward' && event.cancelable && restoreTrailingWordingCaret(editorView)) {
+            if (!removeWordingLineBreak(editorView, false)) return false
             event.preventDefault()
-            editorView.dispatch(editorView.state.tr.insertText(' '))
             return true
           }
-          return false
+          if (event.inputType !== 'insertText') return false
+          // Typing can arrive before selectionchange after an arrow key collapses a selection.
+          // Use the browser's insertion point before the DOM mutation becomes a suggestion.
+          if (!restoreTrailingWordingCaret(editorView) && !editorView.state.selection.empty) {
+            syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
+          }
+          if (event.data !== ' ' || !event.cancelable || !reviewWordingAt(editorView.state)) return false
+          event.preventDefault()
+          editorView.dispatch(editorView.state.tr.insertText(' '))
+          return true
         },
         focus: (editorView) => {
           // Keyboard navigation can focus the contenteditable while the DOM
@@ -5203,6 +5261,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         click: (editorView, event) => {
           if (wordingSelection(editorView)) return false
           if (event.target instanceof Element && event.target.closest('.structured-link-edit')) return true
+          if (suggestionModeRef.current && !readOnlyRef.current && restoreTrailingWordingCaret(editorView)) return false
           if (suggestionModeRef.current && event.target instanceof Element
             && event.target.closest('.dm-review-wording')) return false
           const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-review-anchor]') : null
@@ -5279,7 +5338,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       handleKeyDown: (editorView, event) => {
         const removing = !event.isComposing && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
           && (event.key === 'Backspace' || event.key === 'Delete') && suggestionModeRef.current && !readOnlyRef.current
-        if (removing && !reviewWordingAt(editorView.state)) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
+        if (removing) {
+          if (event.key === 'Backspace') restoreTrailingWordingCaret(editorView)
+          if (!reviewWordingAt(editorView.state)) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
+        }
         const selectWording = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a'
         if (selectWording && !event.isComposing) {
           const native = editorView.dom.ownerDocument.getSelection()
@@ -5290,12 +5352,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           if (removing && editorView.state.selection.empty) {
             const { $from } = editorView.state.selection
             const forward = event.key === 'Delete'
-            const adjacent = forward ? $from.nodeAfter : $from.nodeBefore
-            if (adjacent?.type === manuscriptSchema.nodes.hard_break) {
-              const start = $from.pos - (forward ? 0 : 1)
-              editorView.dispatch(editorView.state.tr.delete(start, start + 1))
-              return true
-            }
+            if (removeWordingLineBreak(editorView, forward)) return true
             if (!forward && $from.parentOffset === 0 && wording.node.attrs.prefix) {
               const source = parseReviewMarkup(sourceRef.current)
               const record = source.changes.find(change => change.id === wording.node.attrs.changeId)
@@ -5396,8 +5453,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         cross_reference: (node, editorView, getPos) => crossReferenceNodeView(node, editorView, getPos, () => !readOnlyRef.current),
         equation_inline: (node, editorView, getPos) => equationNodeView(node, editorView, getPos, false, () => !readOnlyRef.current,
           (position, current, edit) => saveReviewedEquation(editorView, position, current, edit)),
-        equation_block: (node, editorView, getPos) => equationNodeView(node, editorView, getPos, true, () => !readOnlyRef.current,
-          (position, current, edit) => saveReviewedEquation(editorView, position, current, edit)),
+        equation_block: (node, editorView, getPos, decorations) => equationNodeView(node, editorView, getPos, true, () => !readOnlyRef.current,
+          (position, current, edit) => saveReviewedEquation(editorView, position, current, edit), decorations),
         footnote_reference: (node, editorView) => footnoteReferenceNodeView(node, editorView),
         footnote_definition: (node, editorView, getPos) => footnoteDefinitionNodeView(node, editorView, getPos, () => !readOnlyRef.current),
         table: (node, editorView, getPos) => tableNodeView(node, editorView, getPos, () => !readOnlyRef.current),

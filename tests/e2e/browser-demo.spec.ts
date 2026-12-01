@@ -256,3 +256,56 @@ test('Enter at the end of the introduction starts an editable tracked paragraph'
   await expect(accepted.locator('br')).toHaveCount(1)
   await expect(second).toContainText('We asked whether')
 })
+
+test('Backspace on a clicked blank line returns to the preceding line of the same suggestion', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nThe paragraph before the suggestion.\n\nThe paragraph after the suggestion.\n')
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  })
+  await page.goto('/draft')
+  const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'The paragraph before the suggestion.' })
+  await setTrackChanges(page)
+  await selectRenderedTextWithMouse(page, paragraph, 'The paragraph before the suggestion.')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  const wording = paragraph.locator('.dm-review-wording.dm-review-paragraph')
+  for (const line of ['Proposed first line.', 'Proposed second line.', 'Proposed third line.']) {
+    await page.keyboard.type(line)
+    await page.keyboard.press('Enter')
+  }
+  const clickBlankLine = async () => {
+    await expect(wording.locator('br.ProseMirror-trailingBreak')).toHaveCount(1)
+    await wording.scrollIntoViewIfNeeded()
+    // At this edge WebKit places the caret on the paragraph's own filler BR.
+    const blank = await paragraph.locator(':scope > br.ProseMirror-trailingBreak').evaluate((element) => {
+      const line = element.getBoundingClientRect()
+      return { x: line.x + 5, y: line.y + line.height / 2 }
+    })
+    await page.mouse.click(blank.x, blank.y)
+    await expect.poll(() => paragraph.evaluate((element) => {
+      const caret = getSelection()
+      return caret?.isCollapsed && element.contains(caret.focusNode)
+    })).toBe(true)
+  }
+  const originalWording = 'Proposed first line.Proposed second line.Proposed third line.'
+  const changes = () => page.evaluate(() => (localStorage.getItem('draftmatter.structured-source.v1')?.match(/\.dm-change\b/g) ?? []).length)
+  await expect.poll(changes).toBe(1)
+  await clickBlankLine()
+  await page.keyboard.press('Backspace')
+  await expectManuscriptCaretIn(wording)
+  await expect(wording.locator('br')).toHaveCount(2)
+  await expect(wording).toHaveText(originalWording)
+
+  await page.keyboard.press('Enter')
+  await clickBlankLine()
+  await page.keyboard.type('Test')
+  await expect(wording).toHaveText(originalWording + 'Test')
+  for (const _ of 'Test') await page.keyboard.press('Backspace')
+  await expect(wording).toHaveText(originalWording)
+  await page.keyboard.press('Backspace')
+  await expectManuscriptCaretIn(wording)
+  await expect(wording.locator('br')).toHaveCount(2)
+  await expect.poll(changes).toBe(1)
+  await expect(page.getByRole('button', { name: 'Open point suggestion', exact: true })).toHaveCount(0)
+  await expect(page.locator('.structured-editor-content > p').last()).toHaveText('The paragraph after the suggestion.')
+})
