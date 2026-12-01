@@ -467,10 +467,15 @@ for (const [kind, selector, markdown] of [
       await editor.keyboard.type('cold clay')
       await expect(cards('Alice Green')).toHaveCount(1)
       await expect(cards('Bea Stone')).toHaveCount(2)
+      // The first keystroke creates both cards. Review after Bea's complete
+      // wording has reached Alice, so this tests ordered decisions.
+      await expect(cards('Bea Stone').locator('ins')).toHaveText('cold clay')
       for (const author of ['Alice Green', 'Bea Stone', 'Bea Stone']) {
         const card = cards(author).first()
+        const changeId = await card.getAttribute('data-review-balloon')
         await card.locator('.proposal-option').click()
         await card.getByRole('button', { name: 'Accept', exact: true }).click()
+        await expect(editor.locator(`[data-review-balloon="${changeId}"]`)).toHaveCount(0)
       }
       const reader = await shared.open('viewer')
       await expect.poll(() => manuscriptText(blocks(reader).last())).toBe('We found very cold clay today.')

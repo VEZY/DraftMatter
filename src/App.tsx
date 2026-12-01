@@ -7308,8 +7308,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </div>
         )}
 
-          <ReviewMargin editorRef={editorAreaRef} display={markupView}
-            visible={manuscriptFileActive && !focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
+          <ReviewMargin editorRef={editorAreaRef} display={markupView} manuscriptActive={manuscriptFileActive}
+            visible={!focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
             <AlignedReviewRail editorRef={editorAreaRef}>
 

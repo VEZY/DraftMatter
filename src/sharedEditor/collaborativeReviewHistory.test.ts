@@ -37,6 +37,22 @@ describe('shared review history', () => {
     } finally { writer.destroy(); peer.destroy() }
   })
 
+  it('requires the reviewer to see wording already updated in the shared session', () => {
+    const document = CollaborativeDocument.fromPortableSource(reviewed)
+    try {
+      const shown = parseReviewMarkup(projectCollaborationPortableSource(document))
+      const changed = amendReviewProposal(shown, 'dm-i02', marcus.id, 'leaf area recovered')
+      document.reconcilePortableSource(changed)
+      const binding = new CollaborativeReviewBinding(document)
+      expect(() => decidePortableSuggestion(shown, 'dm-i02', 'accepted', alice, binding)).toThrow(/latest wording/)
+      expect(document.snapshot().decisions).toHaveLength(0)
+      expect(document.source).toContain('The leaf area declined.')
+      const current = parseReviewMarkup(projectCollaborationPortableSource(document))
+      decidePortableSuggestion(current, 'dm-i02', 'accepted', alice, binding)
+      expect(document.source).toContain('The leaf area recovered.')
+    } finally { document.destroy() }
+  })
+
   it('preserves intervening edits to the accepted passage', () => {
     const document = CollaborativeDocument.fromPortableSource(reviewed)
     try {

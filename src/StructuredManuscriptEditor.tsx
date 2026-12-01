@@ -5563,6 +5563,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         blur: (editorView) => {
           if (pendingSuggestionRef.current) finishPendingSuggestion(editorView)
           flushSharedWording(editorView)
+          collaborationRef.current?.flushPendingUpdates?.()
           return false
         },
         dragover: (editorView, event) => {

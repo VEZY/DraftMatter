@@ -5,6 +5,7 @@ interface ReviewMarginProps {
   editorRef: RefObject<HTMLElement | null>
   display: MarkupView
   visible: boolean
+  manuscriptActive: boolean
   children: ReactNode
 }
 
@@ -16,6 +17,8 @@ interface ReadingPosition {
 /** Capture the reader's passage before React changes the manuscript width. */
 export class ReviewMargin extends Component<ReviewMarginProps, unknown, ReadingPosition | null> {
   getSnapshotBeforeUpdate(previous: ReviewMarginProps): ReadingPosition | null {
+    // The file workspace restores the exact scroll offset when switching tabs.
+    if (!previous.manuscriptActive || !this.props.manuscriptActive) return null
     if (previous.visible === this.props.visible && previous.display === this.props.display) return null
     const editor = this.props.editorRef.current
     if (!editor || !editor.scrollTop) return null
@@ -38,7 +41,7 @@ export class ReviewMargin extends Component<ReviewMarginProps, unknown, ReadingP
   }
 
   render() {
-    return <aside className="review-panel review-margin" aria-label="Manuscript comments" hidden={!this.props.visible}>
+    return <aside className="review-panel review-margin" aria-label="Manuscript comments" hidden={!this.props.manuscriptActive || !this.props.visible}>
       {this.props.children}
     </aside>
   }

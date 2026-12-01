@@ -21,6 +21,7 @@ export interface CollaborativeReviewDecisionRequest {
   action: 'accepted' | 'rejected'
   author: LocalAuthorIdentity
   timestamp?: string
+  expectedWording?: string
 }
 
 export interface CollaborativeReviewDecisionResult {
@@ -51,10 +52,10 @@ export function decidePortableSuggestion(
   let rebasedChangeIds: string[]
   let undo: ReviewDecisionUndo | undefined
   if (collaborativeReview) {
-    const result = collaborativeReview.decide({ changeIds: [changeId], action, author })
+    const original = document.changes.find((change) => change.id === changeId)
+    const result = collaborativeReview.decide({ changeIds: [changeId], action, author, expectedWording: original?.proposal })
     source = result.source
     rebasedChangeIds = result.rebasedChangeIds
-    const original = document.changes.find((change) => change.id === changeId)
     undo = { changeId, decisionId: result.decisionIds[changeId], action, rebasedChangeIds,
       previousStatus: original?.status ?? 'open', wording: original?.proposal, visibleWording: collaborativeReview.visibleWording(changeId) }
   } else {
@@ -176,6 +177,10 @@ export class CollaborativeReviewBinding {
     const decisionIds = Object.fromEntries(changeIds.map((changeId) => [changeId, generatedDecisionId()]))
     const currentSource = projectCollaborationPortableSource(this.document)
     const current = parseReviewMarkup(currentSource)
+    if (request.expectedWording !== undefined
+      && (changeIds.length !== 1 || current.changes.find((change) => change.id === changeIds[0])?.proposal !== request.expectedWording)) {
+      throw new Error('This suggestion has changed. Review its latest wording before deciding.')
+    }
     const result = decideReviewChanges(current, {
       changeIds,
       action: request.action,

@@ -31,6 +31,7 @@ export interface CollaborativeEditorBinding {
   awareness: Awareness
   user?: CollaborativeEditorUser
   publishPortableSource?: (source: string) => string | void
+  flushPendingUpdates?: () => void
   /** Portable updates from providers with an authoritative rich-text fragment are projections. */
   portableSourceIsProjection?: boolean
   review?: CollaborativeReviewBinding

@@ -103,6 +103,48 @@ describe('authenticated Hocuspocus transport', () => {
     } finally { server.destroy() }
   })
 
+  it.each([100, 1000])('preserves a coauthor’s latest wording when a stale review decision arrives (reviewer clock %s)', reviewerClientId => {
+    const reviewer = { id: 'alice', name: 'Alice' }, author = { id: 'bea', name: 'Bea' }
+    const original = '# Study\n\n9) We found dry soil today.\n10) We found dry soil today.\n'
+    const start = original.lastIndexOf('dry')
+    const { change, document } = createReviewChange(original, {
+      start, end: start + 'dry'.length, kind: 'replace', proposal: 'c', author,
+    })
+    const room = new CollaborativeDocument()
+    try {
+      room.doc.clientID = 50
+      room.reconcilePortableSource(document.source)
+      const delayedDecision = updateFrom(room.doc, candidate => {
+        candidate.clientID = reviewerClientId
+        const local = new CollaborativeDocument(candidate)
+        new CollaborativeReviewBinding(local).decide({ changeIds: [change.id], action: 'accepted', author: reviewer })
+        local.awareness.destroy()
+      })
+      const amended = updateFrom(room.doc, candidate => {
+        candidate.clientID = reviewerClientId === 100 ? 1000 : 100
+        const local = new CollaborativeDocument(candidate)
+        local.putProposal({ ...local.snapshot().proposals[0], proposal: 'cold clay' })
+        local.awareness.destroy()
+      })
+      expect(editorUpdateDiagnostic(room.doc, amended, author.id)).toBeNull()
+      Y.applyUpdate(room.doc, amended)
+      expect(editorUpdateDiagnostic(room.doc, delayedDecision, reviewer.id)).toBe('review-record-invalid')
+      expect(room.source).toBe(original)
+      expect(room.snapshot().proposals).toMatchObject([{ id: change.id, proposal: 'cold clay', authorId: author.id, status: 'open' }])
+      expect(room.snapshot().decisions).toHaveLength(0)
+
+      const refreshedDecision = updateFrom(room.doc, candidate => {
+        const local = new CollaborativeDocument(candidate)
+        new CollaborativeReviewBinding(local).decide({ changeIds: [change.id], action: 'accepted', author: reviewer })
+        local.awareness.destroy()
+      })
+      expect(editorUpdateDiagnostic(room.doc, refreshedDecision, reviewer.id)).toBeNull()
+      Y.applyUpdate(room.doc, refreshedDecision)
+      expect(room.source).toBe(original.slice(0, start) + 'cold clay' + original.slice(start + 'dry'.length))
+      expect(room.snapshot().decisions).toMatchObject([{ changeId: change.id, authorId: reviewer.id, action: 'accepted' }])
+    } finally { room.destroy() }
+  })
+
   it('uses a strict tenant-scoped document name', () => {
     expect(collaborationDocumentName({ workspaceId: 'forest', projectId: 'paper' })).toBe('forest:paper')
     expect(parseCollaborationDocumentName('forest:paper')).toEqual({ workspaceId: 'forest', projectId: 'paper' })
