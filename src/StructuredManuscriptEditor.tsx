@@ -10,7 +10,7 @@ import { r } from '@codemirror/legacy-modes/mode/r'
 import { setBlockType, toggleMark, wrapIn } from 'prosemirror-commands'
 import { closeHistory, history, isHistoryTransaction, redoNoScroll as historyRedo, undo as historyUndo } from 'prosemirror-history'
 import { keymap } from 'prosemirror-keymap'
-import { liftListItem, splitListItem, wrapInList } from 'prosemirror-schema-list'
+import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { Fragment, Slice, type Mark as ProseMirrorMark, type Node as ProseMirrorNode } from 'prosemirror-model'
 import { EditorState, NodeSelection, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
@@ -25,6 +25,8 @@ import { inferPublishedValueLanguage } from './publishedValueHints'
 import { computedValueNodeView, type ComputedValueMenu, type SelectComputedValue } from './computedValueNodeView'
 import { renderEquation } from './equationRenderer'
 import { manuscriptSchema } from './manuscriptSchema'
+import { splitManuscriptListItem, taskCheckboxDecorations } from './manuscriptTaskLists'
+import { markdownImageOnEnter, markdownTextInput } from './manuscriptMarkdownInput'
 import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewProposalTarget } from './reviewMarkup'
 import type { ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
 import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection } from './reviewHistory'
@@ -338,6 +340,34 @@ function outlineFor(document: ProseMirrorNode): StructuredOutlineItem[] {
 function randomId(prefix: string) {
   const uuid = globalThis.crypto?.randomUUID?.()
   return `${prefix}-${uuid ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`
+}
+
+function markdownClipboardSlice(source: string) {
+  const { document, metadata } = parseStructuredManuscript(source)
+  if (metadata.frontmatter || metadata.reviewSection) return undefined
+
+  let formatted = false
+  let containsDocumentMetadata = false
+  document.descendants((node) => {
+    if (node.type === manuscriptSchema.nodes.output_block || node.type === manuscriptSchema.nodes.review_anchor) {
+      containsDocumentMetadata = true
+    }
+    if (node.isText ? node.marks.length > 0 : node.type !== manuscriptSchema.nodes.paragraph) formatted = true
+  })
+  if (!formatted || containsDocumentMetadata) return undefined
+
+  // Parsed IDs are based on the source, so pasting a snippet twice would reuse them.
+  const identify = (node: ProseMirrorNode): ProseMirrorNode => {
+    if (node.isText) return node
+    const children: ProseMirrorNode[] = []
+    node.forEach((child) => children.push(identify(child)))
+    const attrs = node.attrs.id ? { ...node.attrs, id: randomId(node.type.name) } : node.attrs
+    return node.type.createChecked(attrs, children, node.marks)
+  }
+  const content = identify(document).content
+  const openStart = content.firstChild?.type === manuscriptSchema.nodes.paragraph ? 1 : 0
+  const openEnd = content.lastChild?.type === manuscriptSchema.nodes.paragraph ? 1 : 0
+  return new Slice(content, openStart, openEnd)
 }
 
 function citationNode(items: CitationItem[], rendered?: string) {
@@ -3423,6 +3453,8 @@ function imageNodeView(
   const image = document.createElement('img')
   image.loading = 'lazy'
   image.decoding = 'async'
+  const externalImageNotice = document.createElement('p')
+  externalImageNotice.className = 'structured-figure-external-notice'
   const numberline = document.createElement('figcaption')
   numberline.className = 'structured-figure-numberline'
 
@@ -3539,9 +3571,19 @@ function imageNodeView(
     updateObjectReferenceButton(references, view, figureLabel, descriptor.textContent)
     edit.disabled = !isEditable()
     edit.setAttribute('aria-label', figureLabel ? `Edit figure ${figureLabel}` : 'Edit figure')
-    const resolvedSource = resolveAssetUrl(sourcePath)
-    if (image.getAttribute('src') !== resolvedSource) image.src = resolvedSource
-    image.alt = String(node.attrs.alt ?? '')
+    const url = URL.canParse(sourcePath, image.baseURI) ? new URL(sourcePath, image.baseURI) : undefined
+    const external = Boolean(url && /^https?:$/.test(url.protocol) && url.origin !== image.ownerDocument.location.origin)
+    const altText = String(node.attrs.alt ?? '')
+    externalImageNotice.hidden = !external
+    if (external) {
+      externalImageNotice.textContent = `${altText ? `${altText} · ` : ''}External image. Add a copy to the project with Insert → Figure or drop the image file into the manuscript.`
+      image.removeAttribute('src')
+    } else {
+      const resolvedSource = resolveAssetUrl(sourcePath)
+      if (image.getAttribute('src') !== resolvedSource) image.src = resolvedSource
+    }
+    image.hidden = external
+    image.alt = altText
     if (imageTitle) image.title = imageTitle
     else image.removeAttribute('title')
     numberline.textContent = numbered?.number ? `Figure ${numbered.number}.` : ''
@@ -3660,7 +3702,7 @@ function imageNodeView(
     }
   })
 
-  dom.append(header, image, numberline, editor)
+  dom.append(header, image, externalImageNotice, numberline, editor)
   updateDom()
   const stopSemanticRefresh = registerSemanticRefresh(view, updateDom)
   return {
@@ -3921,7 +3963,7 @@ function editorState(document: ProseMirrorNode, collaboration?: Plugin, search?:
         'Mod-b': toggleMark(manuscriptSchema.marks.strong),
         'Mod-i': toggleMark(manuscriptSchema.marks.emphasis),
       }),
-      keymap({ Enter: chainCommands(splitListItem(manuscriptSchema.nodes.list_item), liftListItem(manuscriptSchema.nodes.list_item)) }),
+      keymap({ Enter: chainCommands(splitManuscriptListItem, liftListItem(manuscriptSchema.nodes.list_item)) }),
       keymap(baseKeymap),
       tableEditing(),
     ],
@@ -5147,6 +5189,13 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       }
     }
     let decorationCache: { inputs: readonly unknown[]; set: DecorationSet } | undefined
+    const typeMarkdown = (editor: EditorView, from: number, to: number, input: string) => {
+      if (readOnlyRef.current || suggestionModeRef.current || editor.composing || !/[ *_`)]$/.test(input)) return false
+      const transaction = markdownTextInput(editor.state, from, to, input, randomId)
+      if (!transaction) return false
+      editor.dispatch(transaction.scrollIntoView())
+      return true
+    }
     const fragment = collaboration && initializeSharedManuscript(collaboration.document, parsed.document)
     const sharedPlugin = fragment && collaboration ? projectedCollaborationPlugin(fragment, manuscriptSchema, collaboration.awareness,
       (view, canonical, selection, undoRedo) => {
@@ -5197,6 +5246,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             && (!authorFilter || authorFilter === author)
             ? pendingTextDecorations(pending.acceptedState.doc, state.doc, markup) : []),
           ...publicationBylineDecorations(state.doc, byline),
+          ...taskCheckboxDecorations(state.doc, () => !readOnlyRef.current && !suggestionModeRef.current),
           ...reviewDecorations(
             state.doc,
             reviewIndex,
@@ -5234,6 +5284,32 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             event.preventDefault()
             performHistory(event.inputType === 'historyRedo')
             return true
+          }
+          if (event.inputType === 'insertText' && event.data && event.cancelable && !event.isComposing
+            && !readOnlyRef.current && !suggestionModeRef.current && !editorView.composing) {
+            const range = event.getTargetRanges?.()[0]
+            if (range?.collapsed && editorView.dom.contains(range.startContainer)) {
+              const from = editorView.posAtDOM(range.startContainer, range.startOffset)
+              const { state } = editorView
+              if (from >= 0 && from <= state.doc.content.size) {
+                if (typeMarkdown(editorView, from, from, event.data)) {
+                  event.preventDefault()
+                  return true
+                }
+                const caret = state.doc.resolve(from)
+                const link = manuscriptSchema.marks.link
+                const previousLink = link.isInSet(caret.nodeBefore?.marks ?? [])
+                const nextLink = link.isInSet(caret.nodeAfter?.marks ?? [])
+                // Chromium can put text between the link and its details button,
+                // outside the MarkView's editable content.
+                if (previousLink && (!nextLink || !previousLink.eq(nextLink)) && caret.parent.inlineContent) {
+                  const transaction = state.tr.insertText(event.data, from, from)
+                  event.preventDefault()
+                  editorView.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, from + event.data.length)))
+                  return true
+                }
+              }
+            }
           }
           if (!suggestionModeRef.current || readOnlyRef.current || event.isComposing) return false
           if (event.inputType === 'deleteContentBackward' && event.cancelable && restoreTrailingWordingCaret(editorView)) {
@@ -5326,21 +5402,27 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return true
         },
       },
-      handleTextInput: (editor, from, to, input) => {
-        if (input !== ' ' || from !== to || readOnlyRef.current || suggestionModeRef.current || editor.composing) return false
-        const $from = editor.state.doc.resolve(from)
-        if ($from.depth !== 1 || $from.parent.type !== manuscriptSchema.nodes.paragraph
-          || $from.parentOffset !== $from.parent.content.size) return false
-        const prefix = /^(\d{1,9})\.$/.exec($from.parent.textContent)
-        if (!prefix) return false
-        const { ordered_list, list_item, paragraph } = manuscriptSchema.nodes
-        const list = ordered_list.createChecked({ order: Number(prefix[1]) }, list_item.createChecked(null, paragraph.createChecked($from.parent.attrs)))
-        const start = $from.before()
-        const transaction = editor.state.tr.replaceWith(start, $from.after(), list)
-        editor.dispatch(transaction.setSelection(TextSelection.near(transaction.doc.resolve(start + 3))).scrollIntoView())
+      handlePaste: (editor, event) => {
+        if (readOnlyRef.current || suggestionModeRef.current || editor.state.selection.$from.parent.type.spec.code) return false
+        const clipboard = event.clipboardData
+        const source = clipboard?.getData('text/plain')
+        if (!source?.trim() || clipboard?.getData('text/html')) return false
+        const slice = markdownClipboardSlice(source)
+        if (!slice) return false
+        editor.dispatch(editor.state.tr.replaceSelection(slice).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
         return true
       },
+      handleTextInput: typeMarkdown,
       handleKeyDown: (editorView, event) => {
+        const enter = event.key === 'Enter' && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey
+        const tracking = suggestionModeRef.current && !readOnlyRef.current
+        if (enter && !event.shiftKey && !tracking && !readOnlyRef.current && !editorView.composing) {
+          const transaction = markdownImageOnEnter(editorView.state, randomId)
+          if (transaction) {
+            editorView.dispatch(transaction.scrollIntoView())
+            return true
+          }
+        }
         const removing = !event.isComposing && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
           && (event.key === 'Backspace' || event.key === 'Delete') && suggestionModeRef.current && !readOnlyRef.current
         if (removing) {

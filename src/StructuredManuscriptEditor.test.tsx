@@ -78,6 +78,14 @@ function figureTransferEvent(type: 'drop' | 'dragover' | 'paste', files: File[])
   return event
 }
 
+function textPasteEvent(text: string, html = '') {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: (type: string) => type === 'text/plain' ? text : type === 'text/html' ? html : '' },
+  })
+  return event
+}
+
 describe('portable block reordering', () => {
   const reorderSource = `# Study
 
@@ -795,6 +803,71 @@ print("result")
     await act(async () => { editor.dispatchEvent(figureTransferEvent('paste', [image])) })
     expect(importer).toHaveBeenCalledWith([image])
     expect(changed.at(-1)).toContain('![Pasted figure](figures/pasted.png){#fig-pasted-figure}')
+  })
+
+  it('pastes Markdown as manuscript blocks and inline formatting, preserving nearby text', async () => {
+    const changed: string[] = []
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(
+      <StructuredManuscriptEditor source={shortSource} onChange={(next) => changed.push(next)} />,
+    ))
+    const view = setProps.mock.contexts[0] as EditorView
+    const position = view.state.doc.firstChild!.nodeSize + 1 + 'Place '.length
+    await act(async () => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position))))
+    await act(async () => view.dom.dispatchEvent(textPasteEvent(
+      '## Methods\n\n- First\n- Second\n\n[DraftMatter](https://app.draftmatter.eu/) and **bold**, *italic* words.\n\n![Growth](figures/growth.svg)',
+    )))
+
+    expect(container.querySelector('h2')?.textContent).toContain('Methods')
+    expect([...container.querySelectorAll('ul > li')].map((item) => item.textContent)).toEqual(['First', 'Second'])
+    expect(container.querySelector('a[href="https://app.draftmatter.eu/"]')?.textContent).toBe('DraftMatter')
+    expect(container.querySelector('strong')?.textContent).toBe('bold')
+    expect(container.querySelector('em')?.textContent).toBe('italic')
+    expect(container.querySelector('img[alt="Growth"]')?.getAttribute('src')).toBe('figures/growth.svg')
+    expect(changed.at(-1)).toMatch(/Place\s+\n## Methods\n\n- First\n- Second/)
+    expect(changed.at(-1)).toContain('![Growth](figures/growth.svg)\n\ncontent here.')
+  })
+
+  it('pastes plain prose into the current paragraph and gives rich clipboard content precedence', async () => {
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(
+      <StructuredManuscriptEditor source={shortSource} onChange={vi.fn()} />,
+    ))
+    const view = setProps.mock.contexts[0] as EditorView
+    const position = view.state.doc.content.size - 1
+    await act(async () => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position))))
+    await act(async () => view.dom.dispatchEvent(textPasteEvent(' One line\nAnother line')))
+    expect(view.state.doc.child(1).textContent).toBe('Place content here. One line')
+    expect(view.state.doc.child(2).textContent).toBe('Another line')
+
+    await act(async () => view.dom.dispatchEvent(textPasteEvent('## Unused clipboard copy', '<p><em>Rich text</em></p>')))
+    expect(container.querySelector('em')?.textContent).toBe('Rich text')
+    expect(container.querySelector('h2')).toBeNull()
+  })
+
+  it('toggles Markdown tasks and disables them while reading or tracking changes', async () => {
+    const original = '# Tasks\n\n- [ ] Review methods\n- Ordinary item\n'
+    const changes: string[] = []
+    const change = (next: string) => changes.push(next)
+    const checkbox = () => container.querySelector<HTMLInputElement>('input[aria-label="Task: Review methods"]')!
+    await act(async () => root.render(<StructuredManuscriptEditor source={original} onChange={change} />))
+    expect(checkbox().checked).toBe(false)
+    expect(container.querySelectorAll('input.structured-task-checkbox')).toHaveLength(1)
+    await act(async () => {
+      checkbox().focus()
+      checkbox().click()
+    })
+    expect(checkbox().checked).toBe(true)
+    expect(document.activeElement).toBe(checkbox())
+    const checkedSource = changes.at(-1)!
+    expect(checkedSource).toContain('- [x] Review methods')
+
+    await act(async () => root.render(<StructuredManuscriptEditor source={checkedSource} onChange={change} readOnly />))
+    expect(checkbox().disabled).toBe(true)
+    await act(async () => root.render(<StructuredManuscriptEditor source={checkedSource} onChange={change} suggestionMode />))
+    expect(checkbox().disabled).toBe(true)
+    await act(async () => checkbox().click())
+    expect(changes).toEqual([checkedSource])
   })
 
   it('offers keyboard-accessible move handles and moves a whole section', async () => {

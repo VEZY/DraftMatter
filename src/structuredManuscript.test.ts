@@ -124,6 +124,27 @@ describe('generic structured manuscript bridge', () => {
     expect(nodeTypes(parseStructuredManuscript(editedParagraph).document)).toContain('hard_break')
   })
 
+  it('preserves task state alongside nested and ordinary list items after editing', () => {
+    const source = '# Paper\n\n- [ ] Review **methods**\n  - [X] Revise protocol\n- Ordinary item\n'
+    const parsed = parseStructuredManuscript(source)
+    const list = parsed.document.child(1)
+    const task = list.child(0)
+    expect(task.attrs.checked).toBe(false)
+    expect(task.child(0).textContent).toBe('Review methods')
+    expect(task.child(1).firstChild?.attrs.checked).toBe(true)
+    expect(list.child(1).attrs.checked).toBeNull()
+    expect(serializeStructuredManuscript(parsed.document, parsed.metadata)).toBe(source)
+
+    const transaction = EditorState.create({ doc: parsed.document }).tr
+    transaction.setNodeMarkup(parsed.document.firstChild!.nodeSize + 1, undefined, { ...task.attrs, checked: true })
+    const saved = serializeStructuredManuscript(transaction.doc, parsed.metadata)
+    expect(saved).toContain('- [x] Review **methods**')
+    expect(saved).toContain('  - [x] Revise protocol\n- Ordinary item')
+    const reopened = parseStructuredManuscript(saved).document.child(1)
+    expect(reopened.firstChild?.attrs.checked).toBe(true)
+    expect(reopened.firstChild?.lastChild?.firstChild?.attrs.checked).toBe(true)
+  })
+
   it('retains every unchanged portable block after editing another part of each fixture', () => {
     for (const [path, source] of Object.entries(portableFixtures)) {
       const parsed = parseStructuredManuscript(source)

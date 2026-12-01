@@ -366,7 +366,9 @@ function parseBlocks(
         const itemId = id('list-item', lines[index].raw)
         const contentIndent = baseIndent + item[2].length + item[3].length
         const firstEnding = lines[index].raw.slice(lines[index].content.length)
-        const itemLines: SourceLine[] = [{ content: item[4], raw: `${item[4]}${firstEnding}` }]
+        const task = /^\[([ \txX])\](?:[ \t]+|$)/.exec(item[4])
+        const firstContent = task ? item[4].slice(task[0].length) : item[4]
+        const itemLines: SourceLine[] = [{ content: firstContent, raw: `${firstContent}${firstEnding}` }]
         index += 1
         while (index < lines.length) {
           const line = lines[index]
@@ -389,7 +391,7 @@ function parseBlocks(
         }
         const children = parseBlocks(itemLines, diagnostics, ordinalRef, publishedValues, publishedValueLanguages)
         if (children[0]?.type !== manuscriptSchema.nodes.paragraph) children.unshift(paragraph(`${itemId}-paragraph`, '', publishedValues, publishedValueLanguages))
-        items.push(manuscriptSchema.nodes.list_item.createChecked({ id: itemId }, children))
+        items.push(manuscriptSchema.nodes.list_item.createChecked({ id: itemId, checked: task ? task[1].toLowerCase() === 'x' : null }, children))
       }
       const listType = ordered ? manuscriptSchema.nodes.ordered_list : manuscriptSchema.nodes.bullet_list
       blocks.push(listType.createChecked(ordered ? { id: id('list', String(order)), order } : { id: id('list', '-') }, items))
@@ -668,7 +670,8 @@ export function serializeBlock(node: ProseMirrorNode, ending: string, index = 0)
       const children: string[] = []
       item.forEach((child, _childOffset, childIndex) => children.push(serializeBlock(child, ending, childIndex)))
       const content = children.join(`${ending}${ending}`).split(/\r\n|\r|\n/)
-      items.push(`${prefix} ${content[0]}${content.slice(1).map((line) => `${ending}${' '.repeat(prefix.length + 1)}${line}`).join('')}`)
+      const task = typeof item.attrs.checked === 'boolean' ? `[${item.attrs.checked ? 'x' : ' '}]${content[0] ? ' ' : ''}` : ''
+      items.push(`${prefix} ${task}${content[0]}${content.slice(1).map((line) => `${ending}${' '.repeat(prefix.length + 1)}${line}`).join('')}`)
     })
     return items.join(ending)
   }

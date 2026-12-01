@@ -93,7 +93,19 @@ const nodes: Record<string, NodeSpec> = {
   },
   bullet_list: { ...bulletList, attrs: identified, content: 'list_item+', group: 'block' },
   ordered_list: { ...orderedList, attrs: { ...identified, order: { default: 1, validate: 'number' } }, content: 'list_item+', group: 'block' },
-  list_item: { ...listItem, attrs: identified, content: 'paragraph block*' },
+  list_item: {
+    ...listItem,
+    attrs: { ...identified, checked: { default: null, validate: 'boolean|null' } },
+    content: 'paragraph block*',
+    parseDOM: [{
+      tag: 'li',
+      getAttrs: (element) => {
+        const checked = (element as HTMLElement).getAttribute('data-task-checked')
+        return { checked: checked === 'true' ? true : checked === 'false' ? false : null }
+      },
+    }],
+    toDOM: (node) => ['li', typeof node.attrs.checked === 'boolean' ? { 'data-task-checked': String(node.attrs.checked) } : {}, 0],
+  },
   equation_block: {
     attrs: { ...identified, tex: { default: '' }, label: { default: null }, captionMarkdown: { default: '' }, sourceAttributes: { default: null } },
     group: 'block',
