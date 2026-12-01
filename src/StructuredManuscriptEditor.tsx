@@ -40,6 +40,7 @@ import type { CitationItem, DocumentDiagnostic, MarkupView } from './types'
 import { motionAwareScrollBehavior } from './accessibility'
 import { createManuscriptSearchPlugin, EMPTY_MANUSCRIPT_SEARCH, manuscriptInlinePreview, manuscriptSearchKey, navigateManuscriptSearch, replaceManuscriptSearch, setManuscriptSearch, type ManuscriptSearchSettings, type ManuscriptReplacementResult, type ManuscriptSearchOptions, type ManuscriptSearchRegions, type ManuscriptSearchState } from './manuscriptSearch'
 import './manuscriptFind.css'
+import { mountManuscriptLineNumbers } from './manuscriptLineNumbers'
 import type { PublicationByline } from './publicationMetadata'
 import { embeddedExecutionImageFromHtml, executionTableFromHtml, safeEmbeddedImageDataUrl } from './outputRenderer'
 import { isPipeTableSeparator, parseTableCaptionLine } from './tableSyntax'
@@ -5616,6 +5617,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
     })
     viewRef.current = view
+    const unmountLineNumbers = mountManuscriptLineNumbers(host, view.dom)
     const manager = collaborationRef.current ? sharedUndoManager(view)! : undefined
     sharedHistory.current = { undo: [], redo: [] }
     const discardReviewRedo = () => {
@@ -5638,6 +5640,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       host.removeEventListener('contextmenu', openReviewContextMenu, true)
       host.ownerDocument.removeEventListener('selectionchange', readProposalSelection)
       viewRef.current = null
+      unmountLineNumbers()
       view.destroy()
       dropIndicator.remove()
       dropTargetHighlight.remove()
