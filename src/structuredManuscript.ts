@@ -1,6 +1,7 @@
 import { Fragment, type Mark, type Node as ProseMirrorNode } from 'prosemirror-model'
 import { parseCitationCluster, serializeCitationCluster } from './citation'
 import { formatCrossReferenceTarget } from './crossReference'
+import { nextInlineCandidate, reviewParagraphBreaks } from './inlineMarkdownTokens'
 import { parseDisplayEquation } from './displayEquation'
 import { sourceHash } from './document'
 import { extractExecutableCells, type ExecutionLanguage } from './executionCells'
@@ -55,37 +56,6 @@ function text(value: string, marks: readonly Mark[] = []) {
 
 function marked(nodes: ProseMirrorNode[], mark: Mark) {
   return nodes.map((node) => node.mark([...node.marks, mark]))
-}
-
-interface InlineCandidate {
-  index: number
-  raw: string
-  kind: 'escape' | 'hard-break' | 'anchor' | 'published-value' | 'citation' | 'link' | 'strong-emphasis' | 'strong' | 'emphasis' | 'code' | 'math' | 'cross-reference' | 'footnote'
-  match: RegExpMatchArray
-}
-
-const inlinePatterns: Array<[InlineCandidate['kind'], RegExp]> = [
-  ['escape', /\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/],
-  ['hard-break', / {2,}\r?\n|\\\r?\n/],
-  ['anchor', /\[\]\{[^}\r\n]*\.dm-anchor[^}\r\n]*\}/],
-  ['published-value', /\{\{([A-Za-z][A-Za-z0-9_.:-]{0,127})\}\}/],
-  ['citation', /\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\]/],
-  ['link', /\[([^\]\r\n]+)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/],
-  ['strong-emphasis', /\*\*\*([^*\r\n]+)\*\*\*/],
-  ['strong', /\*\*([^*\r\n]+)\*\*|__([^_\r\n]+)__/],
-  ['emphasis', /\*([^*\r\n]+)\*|_([^_\r\n]+)_/],
-  ['code', /`([^`\r\n]+)`/],
-  ['math', /\$([^$\r\n]+)\$/],
-  ['footnote', /\[\^([a-zA-Z0-9_.:-]+)\]/],
-  ['cross-reference', /@((?:fig|tbl|eq|sec)-[a-zA-Z0-9](?:[a-zA-Z0-9_.:-]*[a-zA-Z0-9])?)/],
-]
-
-function nextInlineCandidate(value: string): InlineCandidate | undefined {
-  const candidates = inlinePatterns.flatMap<InlineCandidate>(([kind, pattern]) => {
-    const match = value.match(pattern)
-    return match && match.index !== undefined ? [{ index: match.index, raw: match[0], kind, match }] : []
-  })
-  return candidates.sort((left, right) => left.index - right.index || inlinePatterns.findIndex(([kind]) => kind === left.kind) - inlinePatterns.findIndex(([kind]) => kind === right.kind))[0]
 }
 
 function inlineNodes(
@@ -174,7 +144,15 @@ function paragraph(id: string, value: string, publishedValues: Record<string, Re
 
 /** A proposal is inline Markdown and its surrounding spaces belong to the manuscript. */
 export function parseInlineReviewWording(source: string, id: string) {
-  return inlineNodes(source, id, {}, {})
+  const nodes: ProseMirrorNode[] = []
+  let start = 0
+  for (const match of source.matchAll(reviewParagraphBreaks)) {
+    nodes.push(...inlineNodes(source.slice(start, match.index), id + '-' + start, {}, {}))
+    nodes.push(manuscriptSchema.nodes.hard_break.create({ paragraph: true }))
+    start = match.index + match[0].length
+  }
+  nodes.push(...inlineNodes(source.slice(start), start ? id + '-' + start : id, {}, {}))
+  return nodes
 }
 
 export function inlineReviewTargetRange(content: Fragment, target: ReviewProposalTarget) {
@@ -593,7 +571,7 @@ function serializeTextNode(node: ProseMirrorNode) {
 function serializeInline(node: ProseMirrorNode) {
   if (node.type === manuscriptSchema.nodes.review_wording) return ''
   if (node.isText) return serializeTextNode(node)
-  if (node.type === manuscriptSchema.nodes.hard_break) return '  \n'
+  if (node.type === manuscriptSchema.nodes.hard_break) return node.attrs.paragraph ? '\n\n' : '  \n'
   if (node.type === manuscriptSchema.nodes.equation_inline) return `$${node.attrs.tex}$`
   if (node.type === manuscriptSchema.nodes.published_value) return `{{${node.attrs.name}}}`
   if (node.type === manuscriptSchema.nodes.citation) {
@@ -713,6 +691,24 @@ export function serializeBlock(node: ProseMirrorNode, ending: string, index = 0)
   return node.textContent
 }
 
+// A prose edit inside one list item should preserve the original marker on
+// every line. Otherwise the serializer's canonical '-' or '1.' becomes part
+// of the tracked replacement, sometimes spanning several unrelated items.
+function preserveListMarkers(raw: string, previous: ProseMirrorNode, next: string, ending: string) {
+  const original = raw.split(ending), before = serializeBlock(previous, ending).split(ending), after = next.split(ending)
+  if (before.length !== original.length || before.length !== after.length) return next
+  const lines: string[] = []
+  for (const [i, line] of after.entries()) {
+    if (line === before[i]) { lines.push(original[i]); continue }
+    if (before[i] === original[i]) { lines.push(line); continue }
+    const marker = /^[\t ]*(?:[-+*]|\d+[.)])[\t ]+/
+    const old = before[i].match(marker)?.[0], saved = original[i].match(marker)?.[0]
+    if (!old || !saved || !line.startsWith(old) || original[i].slice(saved.length) !== before[i].slice(old.length)) return next
+    lines.push(saved + line.slice(old.length))
+  }
+  return lines.join(ending)
+}
+
 export function serializeStructuredManuscript(document: ProseMirrorNode, metadata: StructuredManuscriptMetadata) {
   document = withoutReviewWording(document)
   const sourceSemanticJson = (value: unknown): unknown => {
@@ -739,9 +735,13 @@ export function serializeStructuredManuscript(document: ProseMirrorNode, metadat
   const originals = new Map(metadata.originalBlocks?.filter((block) => block.id).map((block) => [block.id, block]))
   document.forEach((node, _offset, index) => {
     const original = originals.get(node.attrs.id)
-    blocks.push(original?.source && JSON.stringify(sourceSemanticJson(node.toJSON())) === JSON.stringify(sourceSemanticJson(original.documentJson))
-      ? original.source.replace(/(?:\r\n|\r|\n)+$/, '')
-      : serializeBlock(node, ending, index))
+    const raw = original?.source.replace(/(?:\r\n|\r|\n)+$/, '')
+    if (original && raw && JSON.stringify(sourceSemanticJson(node.toJSON())) === JSON.stringify(sourceSemanticJson(original.documentJson))) blocks.push(raw)
+    else {
+      const serialized = serializeBlock(node, ending, index)
+      const isList = node.type === manuscriptSchema.nodes.ordered_list || node.type === manuscriptSchema.nodes.bullet_list
+      blocks.push(raw && original && isList ? preserveListMarkers(raw, manuscriptSchema.nodeFromJSON(original.documentJson), serialized, ending) : serialized)
+    }
   })
   const body = blocks.filter((block) => block !== '').join(`${ending}${ending}`)
   const pieces = [metadata.frontmatter?.replace(/(?:\r\n|\r|\n)+$/, ''), body, metadata.reviewSection?.replace(/(?:\r\n|\r|\n)+$/, '')].filter((piece): piece is string => Boolean(piece))

@@ -68,6 +68,44 @@ test('tracks a paragraph join without changing the earlier proposed paragraph', 
   await expect(wording).toHaveText('New text')
 })
 
+for (const suggestedText of ['Suggested text', '']) {
+  test(`Backspace before the next paragraph removes tracked blank lines ${suggestedText ? 'after suggested text' : 'in an empty suggestion'}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nEarlier paragraph.\n\nWe measured growth.\n')
+      localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+    })
+    await page.goto('/draft')
+    await setTrackChanges(page)
+    const earlier = page.locator('.structured-editor-content > p').filter({ hasText: 'Earlier paragraph.' })
+    await selectRenderedTextWithMouse(page, earlier, 'Earlier paragraph.')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    if (suggestedText) await page.keyboard.type(suggestedText)
+    for (let line = 0; line < 3; line++) await page.keyboard.press('Enter')
+    const wording = earlier.locator('.dm-review-wording')
+    const breaks = wording.locator('br:not(.ProseMirror-trailingBreak)')
+    await expect(breaks).toHaveCount(3)
+
+    const next = page.locator('.structured-editor-content > p').filter({ hasText: 'We measured growth.' })
+    await selectRenderedTextWithMouse(page, next, 'We measured growth.')
+    await page.keyboard.press('ArrowLeft')
+    for (let remaining = 2; remaining >= 0; remaining--) {
+      await page.keyboard.press('Backspace')
+      await expect(breaks).toHaveCount(remaining)
+      await expect.poll(() => next.evaluate(element => element.contains(document.getSelection()?.focusNode ?? null))).toBe(true)
+    }
+    if (suggestedText) {
+      await expect(wording).toHaveText(suggestedText)
+      await waitForChangeCount(page, 1)
+    } else {
+      await page.keyboard.press('Backspace')
+      await expect(wording).toHaveCount(0)
+      await waitForChangeCount(page, 0)
+    }
+    await expect(next).toHaveText('We measured growth.')
+  })
+}
+
 test('previews a tracked equation change as math and accepts or rejects it intact', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nA short introduction with $y = 4$.\n\n$$\nx = 1\n$$ {#eq-fit}\n: Fitted response.\n\nSee @eq-fit.\n')
@@ -268,8 +306,16 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
     await expect.poll(savedSource).toContain('***date***')
     await expect.poll(savedSource).toContain('dm-proposal-target')
     await page.getByRole('button', { name: 'Accept and go to next change' }).click()
-    await expect(passage.locator('strong em, em strong')).toHaveText('date')
+    const formatted = passage.locator('strong em, em strong')
+    await expect.poll(() => formatted.evaluate(element => {
+      const copy = element.cloneNode(true) as Element
+      copy.querySelectorAll('button').forEach(button => button.remove())
+      return copy.textContent
+    })).toBe('date')
     await expect(balloon).toBeVisible()
+    await balloon.getByText('Please check these letters.').click()
+    await expect(passage.locator('.dm-review-thread.dm-review-active')).toHaveText('at')
+    await expect.poll(savedSource).not.toContain('dm-proposal-target')
   })
 
   test('highlights a tracked insertion inside an ordinary comment range', async ({ page }) => {

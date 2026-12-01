@@ -208,6 +208,7 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (node) => ['pre', { 'data-dm-node': 'raw', 'data-dm-id': node.attrs.id ?? '', 'data-format': node.attrs.format ?? '' }, ['code', node.attrs.raw]],
   },
   hard_break: {
+    attrs: { paragraph: { default: false } },
     inline: true,
     group: 'inline',
     selectable: false,

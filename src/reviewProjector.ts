@@ -1,4 +1,5 @@
-import { nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, updateReviewRecordAnchorContext, type ReviewChange, type ReviewMarkupDocument } from './reviewMarkup'
+import { acceptedProposalCommentRange } from './proposalCommentAnchor'
+import { nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, reviewProposalTargetSpan, updateReviewRecordAnchorContext, type ReviewChange, type ReviewMarkupDocument } from './reviewMarkup'
 import { buildReviewConflictGraph } from './reviewConflicts'
 import type { DocumentDiagnostic } from './types'
 
@@ -101,11 +102,18 @@ function nestedPlacements(document: ReviewMarkupDocument, change: ReviewChange, 
 
 function placeNestedMarkers(document: ReviewMarkupDocument, change: ReviewChange, replacement: string, moved: Set<string>) {
   const patches: Patch[] = []
-  for (const { child, start, end } of nestedPlacements(document, change, replacement)) {
-    moved.add(child.anchorId)
-    const marker = (edge: 'start' | 'end' | 'point') => `[]{#${child.anchorId}-${edge} .dm-anchor data-anchor="${child.anchorId}" data-edge="${edge}" data-affinity="${edge === 'end' ? 'before' : 'after'}"}`
+  const place = (anchorId: string, start: number, end: number) => {
+    moved.add(anchorId)
+    const marker = (edge: 'start' | 'end' | 'point') => `[]{#${anchorId}-${edge} .dm-anchor data-anchor="${anchorId}" data-edge="${edge}" data-affinity="${edge === 'end' ? 'before' : 'after'}"}`
     if (start === end) patches.push({ start, end, replacement: marker('point') })
     else patches.push({ start, end: start, replacement: marker('start') }, { start: end, end, replacement: marker('end') })
+  }
+  for (const { child, start, end } of nestedPlacements(document, change, replacement)) place(child.anchorId, start, end)
+  for (const thread of document.threads) {
+    if (thread.proposalTarget?.changeId !== change.id) continue
+    const range = acceptedProposalCommentRange(replacement, thread.proposalTarget)
+    // An edited-away or ambiguous quote stays a point comment at the end of the accepted wording.
+    place(thread.anchorId, range?.start ?? replacement.length, range?.end ?? replacement.length)
   }
   return applyPatches(replacement, patches)
 }
@@ -147,6 +155,12 @@ export function materializeResolvedSuggestions(document: ReviewMarkupDocument): 
       edits.push({ start: anchor.start, end: anchor.end, replacement: '' })
     }
   }
+  for (const thread of document.threads) {
+    if (thread.proposalTarget && ids.has(thread.proposalTarget.changeId)) {
+      const span = reviewProposalTargetSpan(thread)
+      if (span) edits.push({ ...span, replacement: '' })
+    }
+  }
   const retiredRecords = [...decided, ...document.decisions.filter((decision) => ids.has(decision.changeId))]
   const { sectionStart, sectionEnd } = document
   const remove = (span: { start: number; end: number }): Patch => ({ start: span.start, end: span.end, replacement: '' })
@@ -167,7 +181,7 @@ export function materializeResolvedSuggestions(document: ReviewMarkupDocument): 
   }
   let updated = parseReviewMarkup(source)
   const stripMarkers = (value: string) => value.replace(/\[\]\{[^}\r\n]*\.dm-anchor\b[^}\r\n]*\}/g, '')
-  const records = [...document.threads.filter((thread) => thread.anchorContext && movedAnchors.has(thread.anchorId)),
+  const records = [...document.threads.filter((thread) => thread.anchorContext && (movedAnchors.has(thread.anchorId) || promoted.has(thread.anchorId))),
     ...document.changes.filter((change) => promoted.has(change.anchorId))]
   for (const record of records) {
     const range = updated.ranges.find((range) => range.anchorId === record.anchorId && range.complete)

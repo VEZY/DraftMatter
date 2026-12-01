@@ -136,6 +136,19 @@ describe('portable review thread operations', () => {
     expect(created.document.source).not.toMatch(/(?<!\r)\n/)
   })
 
+  it('permits a complete output deletion and protects its contents and producing code', () => {
+    const cell = '```{python}\nprint("canopy")\n```'
+    const output = '<!-- dm-output:start cell="canopy" -->\n![Canopy](canopy.svg)\n<!-- dm-output:end -->\n'
+    const manuscript = cell + '\n\n' + output + '\nDiscussion.\n'
+    const start = manuscript.indexOf(output) - 1
+    const end = start + 1 + output.length
+    expect(createReviewChange(manuscript, { start, end, author, kind: 'delete' }).change.changeKind).toBe('delete')
+    for (const [from, to] of [[start + 2, end], [start, end - 2], [0, end]]) {
+      expect(() => createReviewChange(manuscript, { start: from, end: to, author, kind: 'delete' }))
+        .toThrowError(expect.objectContaining({ code: 'review-range-reserved' }))
+    }
+  })
+
   it('fails closed for invalid ranges, empty messages, and conflicting author identities', () => {
     expect(() => createReviewThread(source, {
       start: -1,

@@ -25,8 +25,10 @@ function relation(left: ReviewAnchorRange, right: ReviewAnchorRange): ReviewConf
   const leftPoint = left.start === left.end
   const rightPoint = right.start === right.end
   if (leftPoint && rightPoint) return undefined
-  if (leftPoint) return right.start <= left.start && left.start <= right.end ? 'nested' : undefined
-  if (rightPoint) return left.start <= right.start && right.start <= left.end ? 'nested' : undefined
+  // A point at either edge can coexist with the adjacent replacement.
+  // A point strictly inside its selected text competes with that revision.
+  if (leftPoint) return right.start < left.start && left.start < right.end ? 'nested' : undefined
+  if (rightPoint) return left.start < right.start && right.start < left.end ? 'nested' : undefined
   if (left.end <= right.start || right.end <= left.start) return undefined
   const nested = (left.start <= right.start && left.end >= right.end)
     || (right.start <= left.start && right.end >= left.end)
@@ -46,16 +48,6 @@ function anchorFreeOffset(document: ReviewMarkupDocument, offset: number) {
 
 export function buildReviewConflictGraph(document: ReviewMarkupDocument): ReviewConflictGraph {
   const changes = activeChanges(document)
-  const rawRanges = new Map(document.ranges.map(range => [range.anchorId, range]))
-  const joinsBesidePoint = (join: ReviewChange, point: ReviewAnchorRange) => {
-    if (join.changeKind !== 'structural' || join.proposal !== ' '
-      || !/^(?:[ \t]*(?:\r\n|\r|\n)){2,}[ \t]*$/.test(join.anchorContext?.quote ?? '')
-      || point.start !== point.end) return false
-    const originalJoin = rawRanges.get(join.anchorId)
-    const originalPoint = rawRanges.get(point.anchorId)
-    // An insertion immediately before or after a deleted separator still has a home.
-    return originalJoin && originalPoint && (originalPoint.end <= originalJoin.start || originalPoint.start >= originalJoin.end)
-  }
   const rangeByAnchor = new Map(document.ranges.filter((range) => range.complete).map((range) => [range.anchorId, {
     ...range,
     start: anchorFreeOffset(document, range.start),
@@ -71,7 +63,6 @@ export function buildReviewConflictGraph(document: ReviewMarkupDocument): Review
       const rightRange = rangeByAnchor.get(right.anchorId)
       if (!rightRange) continue
       const overlap = relation(leftRange, rightRange)
-      if (overlap === 'nested' && (joinsBesidePoint(left, rightRange) || joinsBesidePoint(right, leftRange))) continue
       if (overlap) edges.push({ leftChangeId: left.id, rightChangeId: right.id, relation: overlap })
     }
   }

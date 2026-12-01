@@ -31,7 +31,9 @@ import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseRevie
 import type { ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
 import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection } from './reviewHistory'
 import { reviewEquation, reviewProposalText } from './reviewPresentation'
-import { nestedWordingPosition, proposalParagraphPrefix, renderInlineReviewWording, type NestedWordingPatch, type ProposalCommentHighlight } from './reviewWordingEditor'
+import { proposalParagraphPrefix } from './inlineMarkdownTokens'
+import { nestedWordingPosition, renderInlineReviewWording, type NestedWordingPatch, type ProposalCommentHighlight } from './reviewWordingEditor'
+import { captureCrossBoundaryEdit } from './crossBoundaryReview'
 import { manuscriptView, reanchorPortableReviews } from './reviewReanchor'
 import { createReviewChange, decideReviewChange, materializeResolvedSuggestions } from './reviewOperations'
 import { captureNestedReviewSuggestion, captureReviewSuggestion, reviewTransformationDiff, type ReviewSuggestionIntent } from './reviewSuggestionCapture'
@@ -498,9 +500,9 @@ function restoreTrailingWordingCaret(view: EditorView) {
   const position = view.state.doc.resolve(view.posAtDOM(native.focusNode, native.focusOffset))
   const wording = position.nodeBefore
   // WebKit can put the caret on the parent paragraph's filler BR, immediately
-  // outside the block-styled suggestion that owns the actual empty line.
+  // outside the suggestion that owns the actual empty line.
   if (position.parentOffset !== position.parent.content.size || wording?.type !== manuscriptSchema.nodes.review_wording
-    || !wording.attrs.prefix || wording.lastChild?.type !== manuscriptSchema.nodes.hard_break) return false
+    || wording.lastChild?.type !== manuscriptSchema.nodes.hard_break) return false
   const inside = position.pos - 1
   if (!view.state.selection.empty || view.state.selection.head !== inside) {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, inside)))
@@ -549,6 +551,8 @@ interface ReviewDecorationRecord {
 }
 
 interface ReviewDecorationIndex {
+  byId: Map<string, ReviewDecorationRecord>
+  authors: Map<string, string>
   records: Map<string, ReviewDecorationRecord[]>
   anchors: Map<string, { start?: number; end?: number; points: number[] }>
   proposalThreads: Map<string, ReviewDecorationRecord[]>
@@ -587,7 +591,9 @@ function reviewDecorationIndex(source: string, document?: ProseMirrorNode): Revi
   }
   const anchors = new Map<string, { start?: number; end?: number; points: number[] }>()
   let removed = 0
-  if (!records.size) return { records, anchors, proposalThreads, openProposalIds, pendingNested }
+  const index = { records, anchors, proposalThreads, openProposalIds, pendingNested,
+    byId: new Map(items.map(item => [item.id, item])), authors: new Map(parsed.authors.map(author => [author.id, author.name])) }
+  if (!records.size) return index
   const anchoredDocument = document ?? parseStructuredManuscript(source).document
   anchoredDocument.descendants((node, position) => {
     if (node.type !== manuscriptSchema.nodes.review_anchor) return true
@@ -601,7 +607,7 @@ function reviewDecorationIndex(source: string, document?: ProseMirrorNode): Revi
     removed += node.nodeSize
     return true
   })
-  return { records, anchors, proposalThreads, openProposalIds, pendingNested }
+  return index
 }
 
 function sharedTrackDiff(view: EditorView, transaction: Transaction, metadata: StructuredManuscriptMetadata, accepted: string, intent: ReviewSuggestionIntent) {
@@ -688,18 +694,18 @@ function proposalCommentHighlight(index: ReviewDecorationIndex, changeId: string
   return thread?.proposalTarget ? { target: thread.proposalTarget, anchorId: thread.anchorId } : undefined
 }
 
-function wordingPatches(index: ReviewDecorationIndex, parent: ReviewDecorationRecord, activeId?: string, authorId?: string, depth = 0): NestedWordingPatch[] {
+function wordingPatches(index: ReviewDecorationIndex, parent: ReviewDecorationRecord, activeId?: string, visibleIds?: Set<string>, depth = 0): NestedWordingPatch[] {
   const wording = parent.proposal
   if (wording === undefined || depth >= 20) return []
   const children = (index.pendingNested.get(parent.id) ?? []).flatMap((child) => {
-    if (child.proposal === undefined || (authorId && child.authorId !== authorId)) return []
+    if (child.proposal === undefined || (visibleIds && !visibleIds.has(child.id))) return []
     const range = nestedReviewRange(wording, child.nestedTarget!)
     if (!range) return []
     const from = nestedWordingPosition(wording, parent.id, range.start)
     const to = nestedWordingPosition(wording, parent.id, range.end)
     return from === undefined || to === undefined ? [] : [{
       id: child.id, anchorId: child.anchorId, from, to, proposal: child.proposal,
-      children: wordingPatches(index, child, activeId, authorId, depth + 1),
+      children: wordingPatches(index, child, activeId, visibleIds, depth + 1),
       highlight: proposalCommentHighlight(index, child.id, activeId),
     }]
   })
@@ -794,7 +800,13 @@ function sharedReviewProjection(canonical: ProseMirrorNode, parsed: ProseMirrorN
   return withReviewWording(projected.doc, index)
 }
 
-function displayEquationBetween(document: ProseMirrorNode, start?: number, end?: number) {
+function trackedObject(node: ProseMirrorNode) {
+  const { equation_block, figure, table, output_block } = manuscriptSchema.nodes
+  return node.type === equation_block || node.type === figure || node.type === table
+    || (node.type === output_block && ['image', 'table'].includes(node.attrs.kind))
+}
+
+function reviewBlockBetween(document: ProseMirrorNode, start?: number, end?: number) {
   if (start === undefined || end === undefined || end <= start) return
   const left = document.resolve(start)
   const right = document.resolve(end)
@@ -802,10 +814,10 @@ function displayEquationBetween(document: ProseMirrorNode, start?: number, end?:
   const to = right.depth ? right.before(1) : end
   if (from >= to) return
   const node = document.nodeAt(from)
-  if (node?.type !== manuscriptSchema.nodes.equation_block || from + node.nodeSize !== to) return
+  if (!node || !trackedObject(node) || from + node.nodeSize !== to) return
   const leafText = (leaf: ProseMirrorNode) => leaf.type === manuscriptSchema.nodes.review_anchor ? '' : '\uFFFC'
   if (document.textBetween(start, from, '', leafText).trim() || document.textBetween(to, end, '', leafText).trim()) return
-  return { from, to }
+  return { from, to, node }
 }
 
 function reviewDecorations(
@@ -843,9 +855,25 @@ function reviewDecorations(
   const nestedEdits = new Map<string, NestedWordingPatch[]>()
   const activeThread = index.records.get(activeAnchorId ?? '')?.find((record) => record.id === activeReviewId && record.kind === 'thread')
   const activeThreadRange = activeThread && anchors.get(activeThread.anchorId)
+  // Include ancestor wording as context when the filtered author edited a nested suggestion.
+  const visibleIds = authorId ? new Set<string>() : undefined
+  if (visibleIds) {
+    for (const item of index.byId.values()) {
+      if (item.authorId !== authorId) continue
+      let record: ReviewDecorationRecord | undefined = item
+      while (record && !visibleIds.has(record.id)) {
+        visibleIds.add(record.id)
+        record = record.nestedTarget && index.byId.get(record.nestedTarget.parentId)
+      }
+    }
+  }
+  const attribution = (record?: ReviewDecorationRecord): Record<string, string> => {
+    const name = record && index.authors.get(record.authorId)
+    return name && record?.kind === 'change' ? { title: `Suggested by ${name}` } : {}
+  }
   for (const [anchorId, anchor] of showMarkup ? anchors : []) {
     const visibleRecords = (index.records.get(anchorId) ?? []).filter((record) => !record.nestedTarget && record.status !== 'deleted'
-      && (!authorId || record.authorId === authorId || index.pendingNested.get(record.id)?.some((child) => child.authorId === authorId)))
+      && (!visibleIds || visibleIds.has(record.id)))
     if (!visibleRecords.length) continue
     const record = visibleRecords.find((candidate) => candidate.id === activeReviewId)
       ?? visibleRecords.find((candidate) => candidate.status === 'open' || candidate.status === 'needs-rebase')
@@ -861,13 +889,19 @@ function reviewDecorations(
       active ? 'dm-review-active' : '',
     ].filter(Boolean).join(' ')
     const equation = record.changeKind === 'structural' && record.proposal ? reviewEquation(record.proposal) : undefined
-    const equationBlock = equation?.display ? displayEquationBetween(document, anchor.start, anchor.end) : undefined
+    const block = equation?.display || record.changeKind === 'delete' ? reviewBlockBetween(document, anchor.start, anchor.end) : undefined
+    const equationBlock = equation?.display && block?.node.type === manuscriptSchema.nodes.equation_block ? block : undefined
+    if (block && record.changeKind === 'delete') {
+      decorations.push(Decoration.node(block.from, block.to, { class: 'dm-review-object-deletion', 'data-review-anchor': anchorId, ...attribution(record) }))
+    }
     if (equationBlock && equation && record.status === 'open'
         && (!equationPreviews.has(equationBlock.from) || record.id === activeReviewId)) {
       equationPreviews.set(equationBlock.from, { to: equationBlock.to, tex: equation.tex, anchorId })
     }
     if (!equationBlock && anchor.start !== undefined && anchor.end !== undefined && anchor.start < anchor.end) {
-      decorations.push(Decoration.inline(anchor.start, anchor.end, { class: classes, 'data-review-anchor': anchorId }))
+      decorations.push(Decoration.inline(anchor.start, anchor.end, { class: classes, 'data-review-anchor': anchorId, ...attribution(record) }, {
+        supersededWording: record.status === 'open' && (record.changeKind === 'replace' || record.changeKind === 'delete'),
+      }))
     }
     const isInsertion = record.kind === 'change' && record.changeKind === 'insert'
     // The inserted wording itself is the interactive anchor, even for a single letter.
@@ -918,7 +952,7 @@ function reviewDecorations(
     }
     const proposalPosition = anchor.end ?? anchor.points[0]
     const highlight = proposalCommentHighlight(index, record.id, activeReviewId)
-    const patches = wordingPatches(index, record, activeReviewId, authorId)
+    const patches = wordingPatches(index, record, activeReviewId, visibleIds)
     const spansActiveThread = !activeThread?.proposalTarget && proposalPosition !== undefined
       && activeThreadRange?.start !== undefined && activeThreadRange.end !== undefined
       && activeThreadRange.start <= proposalPosition && proposalPosition <= activeThreadRange.end
@@ -953,6 +987,7 @@ function reviewDecorations(
         })
         marker.className = `dm-review-proposal dm-review-${record.status}${isInsertion ? ' dm-review-insertion' : ''}${active ? ' dm-review-active' : ''}${commentClass}${paragraphClass}`
         marker.dataset.reviewAnchor = anchorId
+        Object.assign(marker, attribution(record))
         if (record.status === 'open' && (isInsertion || record.changeKind === 'replace')) marker.dataset.proposalId = record.id
         marker.setAttribute('aria-label', `Open ${record.changeKind ?? 'text'} suggestion: ${proposal}`)
         if (equation) marker.innerHTML = renderEquation(equation.tex, false).html
@@ -968,10 +1003,11 @@ function reviewDecorations(
   }
   for (const [id, { position, node }] of wordings) {
     if (!shown.has(id)) {
-      decorations.push(Decoration.node(position, position + node.nodeSize, { class: 'dm-review-wording-hidden' }))
+      decorations.push(Decoration.node(position, position + node.nodeSize, { class: 'dm-review-wording-hidden' }, { supersededWording: true }))
       continue
     }
     decorations.push(Decoration.node(position, position + node.nodeSize, {
+      ...attribution(index.byId.get(id)),
       class: 'dm-review-proposal dm-review-wording dm-review-open'
         + (node.attrs.insertion ? ' dm-review-insertion' : '')
         + (node.attrs.nested ? ' dm-review-nested-insertion' : '')
@@ -992,14 +1028,14 @@ function reviewDecorations(
     let removed = 0
     node.forEach((child, offset) => {
       if (child.type === manuscriptSchema.nodes.review_wording) { removed += child.nodeSize; return }
-      const decorate = (start: number, end: number, className: string, anchor: string) => {
+      const decorate = (start: number, end: number, className: string, anchor: string, owner?: ReviewDecorationRecord) => {
         const from = Math.max(offset, start + removed), to = Math.min(offset + child.nodeSize, end + removed)
         if (from < to) decorations.push(Decoration.inline(position + 1 + from, position + 1 + to, {
-          class: className, 'data-review-anchor': anchor,
-        }))
+          class: className, 'data-review-anchor': anchor, ...attribution(owner),
+        }, { supersededWording: className === 'dm-review-nested-deletion' }))
       }
       if (range) decorate(range.from, range.to, 'dm-review-thread dm-review-active dm-review-proposal-comment', highlight!.anchorId)
-      for (const patch of deleted) decorate(patch.from, patch.to, 'dm-review-nested-deletion', patch.anchorId)
+      for (const patch of deleted) decorate(patch.from, patch.to, 'dm-review-nested-deletion', patch.anchorId, index.byId.get(patch.id))
     })
   }
   return decorations
@@ -1081,7 +1117,6 @@ function blockHandleDecorations(
     handle.dataset.blockKind = isSection ? 'section' : 'block'
     handle.setAttribute('aria-label', `Move ${isSection ? 'section' : 'block'} ${label}`)
     handle.title = 'Drag to reorder · Alt+Up/Down also moves this item'
-    handle.textContent = '⋮⋮'
     handle.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return
       event.preventDefault()
@@ -2016,6 +2051,20 @@ function crossReferenceNodeView(initialNode: ProseMirrorNode, view: EditorView, 
   }
 }
 
+// Read-only rendered surfaces still belong to the enclosing editable manuscript.
+// Give the object a native editor selection so Delete, Backspace and undo work.
+function selectObjectOnClick(view: EditorView, getPos: () => number | undefined, ...surfaces: HTMLElement[]) {
+  for (const surface of surfaces) surface.addEventListener('click', event => {
+    if (!view.editable || event.detail > 1 || event.shiftKey || event.metaKey || event.ctrlKey) return
+    const position = getPos()
+    if (position === undefined) return
+    const resolved = view.state.doc.resolve(position)
+    const start = resolved.parent.type === manuscriptSchema.nodes.figure ? resolved.before() : position
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, start)))
+    view.focus()
+  })
+}
+
 function equationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () => number | undefined, displayMode: boolean,
   isEditable: () => boolean, saveEquation: (position: number, current: ProseMirrorNode, edit: Transaction) => boolean,
   initialDecorations: readonly Decoration[] = []): NodeView {
@@ -2257,6 +2306,7 @@ function equationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
   captionInput.addEventListener('keydown', handleEditorKeydown)
   numbering.select.addEventListener('keydown', handleEditorKeydown)
 
+  if (displayMode) selectObjectOnClick(view, getPos, label, rendered)
   if (displayMode) dom.append(header, rendered, number, error, captionPreview, editor)
   else dom.append(rendered, error, edit, editor)
   updateDom()
@@ -2851,6 +2901,7 @@ function outputNodeView(
     const htmlImage = markdownImage ? undefined : embeddedExecutionImageFromHtml(markdown)
     if (kind === 'image' && (markdownImage || htmlImage)) {
       const element = document.createElement('img')
+      selectObjectOnClick(view, getPos, element)
       element.alt = markdownImage?.alt ?? htmlImage?.alt ?? 'Generated image output'
       element.decoding = 'async'
       renderedImage = { element, source: markdownImage?.source ?? htmlImage!.source }
@@ -3041,6 +3092,7 @@ function outputNodeView(
       saveEditor()
     }
   })
+  selectObjectOnClick(view, getPos, descriptor)
   dom.append(header, content, captionPreview, editor)
   dom.addEventListener('dm-code-presentation-change', updateDom)
   updateDom()
@@ -3537,6 +3589,7 @@ function imageNodeView(
   header.append(descriptor, reference.trigger, edit)
 
   const image = document.createElement('img')
+  selectObjectOnClick(view, getPos, descriptor, image)
   image.loading = 'lazy'
   image.decoding = 'async'
   const externalImageNotice = document.createElement('p')
@@ -3818,6 +3871,7 @@ function tableNodeView(
   header.contentEditable = 'false'
   const descriptor = document.createElement('span')
   descriptor.className = 'structured-table-label'
+  selectObjectOnClick(view, getPos, descriptor)
   const references = document.createElement('button')
   references.type = 'button'
   references.className = 'semantic-object-references'
@@ -5209,7 +5263,6 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       const {$from, empty } = editor.state.selection
       if (!empty || $from.depth !== 1 || $from.parent.type !== manuscriptSchema.nodes.paragraph
         || $from.parentOffset !== $from.parent.content.size || !$from.parent.textContent.trim()) return false
-      finishPendingSuggestion(editor)
       const source = sourceRef.current
       const accepted = manuscriptView(source)
       const marker = randomId('dmParagraphPosition').replace(/[^A-Za-z0-9]/g, '')
@@ -5250,6 +5303,41 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       if (left?.type !== paragraph || right?.type !== paragraph) return false
       const source = sourceRef.current
       const metadata = metadataRef.current!
+      if (!forward) {
+        // A projected paragraph can end in several suggested line breaks.
+        // Remove those before proposing a join of the accepted paragraphs.
+        let trailing: ProseMirrorNode | undefined
+        let trailingOffset = 0
+        left.forEach((node, offset) => {
+          if (node.type !== manuscriptSchema.nodes.review_anchor) {
+            trailing = node
+            trailingOffset = offset
+          }
+        })
+        if (trailing?.type === manuscriptSchema.nodes.review_wording) {
+          const element = editor.nodeDOM($from.before() - left.nodeSize + 1 + trailingOffset)
+          const hasBreak = trailing.lastChild?.type === manuscriptSchema.nodes.hard_break
+          const emptyParagraph = Boolean(trailing.attrs.prefix) && trailing.content.size === 0
+          if (element instanceof HTMLElement && element.matches('.dm-review-wording') && (hasBreak || emptyParagraph)) {
+            const reviews = parseReviewMarkup(source)
+            const record = reviews.changes.find(change => change.id === trailing!.attrs.changeId)
+            if (record?.status === 'open' && record.authorId === suggestionAuthorRef.current.id) {
+              try {
+                const updated = hasBreak
+                  ? amendReviewProposal(reviews, record.id, record.authorId, trailing.attrs.prefix
+                    + serializeInlineContent(trailing.cut(0, trailing.content.size - 1), metadata.lineEnding))
+                  : materializeResolvedSuggestions(decideReviewChange(reviews, {
+                      changeId: record.id, action: 'rejected', authorId: record.authorId,
+                    }).document)
+                publishReviewEdit(editor, source, updated)
+              } catch (error) {
+                onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The suggested break could not be removed.', true)
+              }
+              return true
+            }
+          }
+        }
+      }
       const start = originalBlockRange(source, metadata, left.attrs.id)?.end
       const end = originalBlockRange(source, metadata, right.attrs.id)?.start
       if (start === undefined || end === undefined || !/^(?:[ \t]*(?:\r\n|\r|\n)){2,}[ \t]*$/.test(source.slice(start, end))) return false
@@ -5273,6 +5361,37 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The paragraph break could not be tracked.', true)
         return true
       }
+    }
+    const replaceAcrossWording = (editor: EditorView, text: string | Fragment) => {
+      if (!suggestionModeRef.current || readOnlyRef.current) return false
+      const source = sourceRef.current
+      try {
+        let state = editor.state
+        const native = editor.dom.ownerDocument.getSelection()
+        if (native?.anchorNode && native.focusNode && editor.dom.contains(native.anchorNode) && editor.dom.contains(native.focusNode)) {
+          if (native.isCollapsed) return false
+          const anchor = state.doc.resolve(editor.posAtDOM(native.anchorNode, native.anchorOffset))
+          const head = state.doc.resolve(editor.posAtDOM(native.focusNode, native.focusOffset))
+          if (anchor.parent.inlineContent && head.parent.inlineContent && (anchor.pos !== state.selection.anchor || head.pos !== state.selection.head)) {
+            state = state.apply(state.tr.setSelection(new TextSelection(anchor, head)))
+          }
+        }
+        if (state.selection.empty) return false
+        const decorations = editor.props.decorations?.(state)
+        const superseded = decorations instanceof DecorationSet
+          ? decorations.find(state.selection.from, state.selection.to, spec => spec.supersededWording) : []
+        let parsed: StructuredManuscript | undefined
+        const result = captureCrossBoundaryEdit(state, source, suggestionAuthorRef.current, text, superseded,
+          metadataRef.current!.lineEnding, (index) => {
+            parsed ??= parseStructuredManuscript(source)
+            return originalBlockRange(source, parsed.metadata, parsed.document.child(index).attrs.id)
+          })
+        if (!result) return false
+        publishReviewEdit(editor, source, result.source, result.target)
+      } catch (error) {
+        onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The selected text could not be revised.', true)
+      }
+      return true
     }
     let decorationCache: { inputs: readonly unknown[]; set: DecorationSet } | undefined
     const typeMarkdown = (editor: EditorView, from: number, to: number, input: string) => {
@@ -5409,6 +5528,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           if (!restoreTrailingWordingCaret(editorView) && !editorView.state.selection.empty) {
             syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
           }
+          if (event.data && event.cancelable && replaceAcrossWording(editorView, event.data)) {
+            event.preventDefault()
+            return true
+          }
           if (event.data !== ' ' || !event.cancelable || !reviewWordingAt(editorView.state)) return false
           event.preventDefault()
           editorView.dispatch(editorView.state.tr.insertText(' '))
@@ -5489,17 +5612,34 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return true
         },
       },
-      handlePaste: (editor, event) => {
+      handlePaste: (editor, event, slice) => {
+        const plain = event.clipboardData?.getData('text/plain')
+        // Keep pasted paragraphs inside the editable suggestion so the normal
+        // wording transaction preserves authorship, history, and the caret.
+        if (suggestionModeRef.current && !readOnlyRef.current
+          && slice.content.childCount > 1 && slice.content.content.every(node => node.type === manuscriptSchema.nodes.paragraph)) {
+          let content = Fragment.empty
+          slice.content.forEach((paragraph, _, index) => {
+            if (index) content = content.append(Fragment.from(manuscriptSchema.nodes.hard_break.create({ paragraph: true })))
+            content = content.append(paragraph.content)
+          })
+          if (replaceAcrossWording(editor, content)) return true
+          if (reviewWordingAt(editor.state)) {
+            editor.dispatch(editor.state.tr.replaceSelection(new Slice(content, 0, 0)).setMeta('paste', true).scrollIntoView())
+            return true
+          }
+        }
+        if (plain && !/[\r\n]/.test(plain) && replaceAcrossWording(editor, plain)) return true
         if (readOnlyRef.current || suggestionModeRef.current || editor.state.selection.$from.parent.type.spec.code) return false
         const clipboard = event.clipboardData
         const source = clipboard?.getData('text/plain')
         if (!source?.trim() || clipboard?.getData('text/html')) return false
-        const slice = markdownClipboardSlice(source)
-        if (!slice) return false
-        editor.dispatch(editor.state.tr.replaceSelection(slice).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
+        const markdown = markdownClipboardSlice(source)
+        if (!markdown) return false
+        editor.dispatch(editor.state.tr.replaceSelection(markdown).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
         return true
       },
-      handleTextInput: typeMarkdown,
+      handleTextInput: (editor, from, to, text) => (from !== to && replaceAcrossWording(editor, text)) || typeMarkdown(editor, from, to, text),
       handleKeyDown: (editorView, event) => {
         const enter = event.key === 'Enter' && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey
         if (enter && !event.shiftKey && navigation.placeAtSelection(editorView)) return true
@@ -5511,11 +5651,45 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             return true
           }
         }
+        // Use the same wording and caret whether Enter comes before or after the typing pause.
+        if (enter && tracking) finishPendingSuggestion(editorView, true)
         const removing = !event.isComposing && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
-          && (event.key === 'Backspace' || event.key === 'Delete') && suggestionModeRef.current && !readOnlyRef.current
+          && (event.key === 'Backspace' || event.key === 'Delete') && tracking
+        const objectSelection = editorView.state.selection
+        if (removing && objectSelection instanceof NodeSelection && objectSelection.$from.depth === 0 && trackedObject(objectSelection.node)) {
+          try {
+            const source = sourceRef.current
+            const parsed = parseStructuredManuscript(source)
+            const block = parsed.document.maybeChild(objectSelection.$from.index(0))
+            const range = block?.type === objectSelection.node.type && originalBlockRange(source, parsed.metadata, block.attrs.id)
+            if (!range) throw Error('This object could not be located in the manuscript.')
+            const ending = parsed.metadata.lineEnding
+            // Portable markers must sit outside the object, on separate lines.
+            const prefix = range.start === 0 ? ending : ''
+            const suffix = range.end === source.length ? ending : ''
+            const previousBreak = source.slice(0, range.start).match(/(?:\r\n|\r|\n)$/)?.[0] ?? prefix
+            const nextBreak = source.slice(range.end).match(/^(?:\r\n|\r|\n)/)?.[0] ?? suffix
+            if (!previousBreak || !nextBreak) throw Error('A tracked object needs a line break on each side.')
+            const start = prefix.length + range.start - previousBreak.length
+            const end = prefix.length + range.end + nextBreak.length
+            const reviews = parseReviewMarkup(source)
+            const existing = reviews.ranges.find(anchor => anchor.start === start && anchor.end === end
+              && reviews.changes.some(change => change.anchorId === anchor.anchorId && change.changeKind === 'delete' && change.status === 'open'))
+            if (existing) { onReviewAnchorSelectRef.current?.(existing.anchorId); return true }
+            const updated = createReviewChange(prefix + source + suffix, {
+              start, end, kind: 'delete', author: suggestionAuthorRef.current,
+            })
+            publishReviewEdit(editorView, source, updated.document.source)
+            onReviewAnchorSelectRef.current?.(updated.change.anchorId, updated.change.id)
+          } catch (error) {
+            onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The object deletion could not be tracked.', true)
+          }
+          return true
+        }
         if (removing) {
           if (event.key === 'Backspace') restoreTrailingWordingCaret(editorView)
           if (!reviewWordingAt(editorView.state)) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
+          if (replaceAcrossWording(editorView, '')) return true
         }
         const selectWording = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a'
         if (selectWording && !event.isComposing) {
@@ -5546,8 +5720,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
               return true
             }
           }
-          if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-            if (suggestionModeRef.current && !readOnlyRef.current) {
+          if (enter) {
+            if (tracking) {
               editorView.dispatch(editorView.state.tr.replaceSelectionWith(manuscriptSchema.nodes.hard_break.create()))
             }
             return true
@@ -5560,8 +5734,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           }
         }
         if (removing && removeParagraphBreak(editorView, event.key === 'Delete')) return true
-        if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
-          && !event.isComposing && suggestionModeRef.current && !readOnlyRef.current && proposeParagraph(editorView)) return true
+        if (enter && !event.shiftKey && tracking && proposeParagraph(editorView)) return true
         const key = event.key.toLowerCase()
         if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === 'z' || key === 'y')) {
           // Handle shortcuts while a card is active using the same command as

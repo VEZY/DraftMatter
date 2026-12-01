@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { setTrackChanges } from './writing-tools'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { createDecoder, readVarString, readVarUint } from 'lib0/decoding'
+import { createDecoder, readVarString, readVarUint, readVarUint8Array } from 'lib0/decoding'
 import { startSharedManuscript } from './shared-manuscript'
 import { selectRenderedTextWithMouse } from './rendered-selection'
 
@@ -185,6 +186,40 @@ test('accepting immediately after typing includes the latest shared wording', as
   }
 })
 
+test('collaborators see remote cursors and only publish their own presence', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# One\n\nWe write here.\n')
+  const outgoingUsers: string[] = []
+  try {
+    const owner = await shared.open('owner')
+    const editor = await shared.open('editor', (page) => page.on('websocket', (socket) => {
+      socket.on('framesent', ({ payload }) => {
+        if (!Buffer.isBuffer(payload)) return
+        const frame = createDecoder(payload)
+        readVarString(frame) // document routing key
+        if (readVarUint(frame) !== 1) return // Hocuspocus awareness
+        const states = createDecoder(readVarUint8Array(frame))
+        const count = readVarUint(states)
+        for (let i = 0; i < count; i++) {
+          readVarUint(states) // Yjs client ID
+          readVarUint(states) // awareness clock
+          const state = JSON.parse(readVarString(states))
+          if (state?.user?.id) outgoingUsers.push(state.user.id)
+        }
+      })
+    }))
+    // The remote caret includes the display name in the middle of the paragraph's DOM text.
+    const passage = (page: Page) => page.locator('.structured-editor-content > p')
+    await passage(owner).click()
+    await owner.keyboard.press('ArrowLeft')
+    await expect(passage(editor).locator('.ProseMirror-yjs-cursor')).toHaveCount(1)
+    await passage(editor).click()
+    await expect.poll(() => outgoingUsers.filter((id) => id === 'bea').length).toBeGreaterThan(1)
+    expect(new Set(outgoingUsers)).toEqual(new Set(['bea']))
+  } finally {
+    await shared.close()
+  }
+})
+
 test('editing another author’s suggestion tracks only the nested words through both decisions', async ({ browser, baseURL }) => {
   const shared = await startSharedManuscript(browser, baseURL!, '# Measurements\n\nWe reported some findings.\n')
   try {
@@ -246,6 +281,52 @@ test('editing another author’s suggestion tracks only the nested words through
   }
 })
 
+test('a delayed nested edit reaches the room after another author accepts its parent', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# One\n\nWe write here.\n')
+  let paused = false
+  const outgoing: Array<() => void> = [], incoming: Array<() => void> = []
+  try {
+    const owner = await shared.open('owner')
+    const editor = await shared.open('editor', page => page.routeWebSocket(url => url.host !== new URL(baseURL!).host, socket => {
+      const peer = socket.connectToServer()
+      socket.onMessage(message => {
+        if (paused) outgoing.push(() => peer.send(message))
+        else peer.send(message)
+      })
+      peer.onMessage(message => {
+        if (paused) incoming.push(() => socket.send(message))
+        else socket.send(message)
+      })
+    }))
+    const passage = (page: Page) => page.locator('.structured-editor-content > p')
+    await owner.bringToFront()
+    await setTrackChanges(owner)
+    await selectRenderedTextWithMouse(owner, passage(owner), 'write')
+    await owner.keyboard.type('publish')
+    await expect(passage(editor).locator('.dm-review-wording')).toHaveText('publish')
+    await editor.bringToFront()
+    await setTrackChanges(editor)
+    paused = true
+    await selectRenderedTextWithMouse(editor, passage(editor).locator('.dm-review-wording'), 'lish')
+    await editor.keyboard.press('Backspace')
+    await expect(passage(editor).locator('.dm-review-nested-deletion')).toHaveText('lish')
+    await owner.bringToFront()
+    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    const viewer = await shared.open('viewer')
+    await expect.poll(() => manuscriptText(passage(viewer))).toBe('We publish here.')
+    await expect(viewer.locator('[data-review-balloon]')).toHaveCount(0)
+    paused = false
+    for (const deliver of [...outgoing, ...incoming]) deliver()
+    const child = owner.locator('[data-review-balloon]').filter({ hasText: 'Bea Stone' })
+    await expect(child.locator('del')).toHaveText('lish')
+    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    for (const page of [owner, editor, viewer]) {
+      await expect.poll(() => manuscriptText(passage(page))).toBe('We pub here.')
+      await expect(page.locator('[data-review-balloon]')).toHaveCount(0)
+    }
+  } finally { await shared.close() }
+})
+
 test('shares a comment on the exact wording of another author’s pending suggestion', async ({ browser, baseURL }) => {
   const shared = await startSharedManuscript(browser, baseURL!, '# Measurements\n\nWe recorded one mark.\n')
   try {
@@ -267,7 +348,255 @@ test('shares a comment on the exact wording of another author’s pending sugges
     const balloon = owner.locator('[data-review-balloon]').filter({ hasText: 'Please check the middle letters.' })
     await balloon.getByText('Please check the middle letters.').click()
     await expect(owner.locator('.dm-review-wording .dm-review-proposal-comment.dm-review-active')).toHaveText('at')
+    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await editor.bringToFront()
+    await expect(editor.locator('.dm-review-wording')).toHaveCount(0)
+    await editor.locator('[data-review-balloon]').getByText('Please check the middle letters.').click()
+    await expect(editor.locator('.structured-editor-content .dm-review-thread.dm-review-active')).toHaveText('at')
   } finally {
     await shared.close()
   }
+})
+
+test('three authors revise across nested wording and ordinary prose in the complete example', async ({ browser, baseURL }) => {
+  test.setTimeout(120_000)
+  const shared = await startSharedManuscript(browser, baseURL!, await readFile('src/fixtures/projects/alpha-article/paper.qmd', 'utf8'))
+  try {
+    const alice = await shared.open('owner')
+    const bea = await shared.open('editor')
+    const jo = await shared.open('coauthor')
+    const passage = (page: Page) => page.locator('.structured-editor-content > p').filter({ hasText: 'Drought phenotyping is a useful demonstration' })
+    await alice.bringToFront()
+    await setTrackChanges(alice)
+    await selectRenderedTextWithMouse(alice, passage(alice), 'publication')
+    await alice.keyboard.type('research')
+    await expect(passage(alice).locator('.dm-review-wording')).toHaveText('research')
+
+    await bea.bringToFront()
+    await setTrackChanges(bea)
+    await selectRenderedTextWithMouse(bea, passage(bea).locator('.dm-review-wording'), 'research')
+    await bea.keyboard.type('field study')
+    await expect(passage(bea).locator('.dm-review-nested-insertion')).toHaveText('field study')
+
+    await jo.bringToFront()
+    await setTrackChanges(jo)
+    await selectRenderedTextWithMouse(jo, passage(jo), 'study object')
+    await jo.keyboard.type('notes')
+    const cards = (page: Page, name: string) => page.locator('[data-review-balloon]').filter({ has: page.locator('.proposal-author strong', { hasText: name }) })
+    await expect(cards(alice, 'Jo Moss').filter({ has: alice.locator('ins', { hasText: 'notes' }) })).toHaveCount(1)
+    for (const [author, count] of [['Alice Green', 1], ['Bea Stone', 1], ['Jo Moss', 2]] as const) {
+      await expect(cards(alice, author)).toHaveCount(count)
+      await expect(cards(jo, author)).toHaveCount(count)
+    }
+    await jo.getByRole('button', { name: 'Review options', exact: true }).click()
+    const options = jo.getByRole('dialog', { name: 'Review options' })
+    await options.getByLabel('Filter changes and comments by author').selectOption({ label: 'Jo Moss' })
+    await expect(passage(jo).locator('.dm-review-wording[title="Suggested by Jo Moss"]')).toHaveText('notes')
+    await expect(passage(jo).locator('.dm-review-wording[title="Suggested by Bea Stone"]')).toBeVisible()
+    await expect(passage(jo).locator('.dm-review-wording[title="Suggested by Alice Green"]')).toBeVisible()
+    await options.getByRole('button', { name: 'Close review options' }).click()
+    await alice.bringToFront()
+    for (const author of ['Alice Green', 'Bea Stone', 'Jo Moss', 'Jo Moss']) {
+      const card = cards(alice, author).first()
+      await card.locator('.proposal-option').click()
+      await card.getByRole('button', { name: 'Accept', exact: true }).click()
+    }
+    const reader = await shared.open('viewer')
+    for (const page of [alice, bea, jo, reader]) {
+      await expect.poll(() => manuscriptText(passage(page))).toContain('several kinds of field notes. It also makes')
+      await expect(passage(page).locator('.dm-review-proposal')).toHaveCount(0)
+    }
+  } finally { await shared.close() }
+})
+
+test('deleting from original prose into proposed wording leaves both revisions independently reviewable', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# Field study\n\nWe found data today.\n')
+  try {
+    const owner = await shared.open('owner')
+    const editor = await shared.open('editor')
+    const paragraph = (page: Page) => page.locator('.structured-editor-content > p')
+    await owner.bringToFront()
+    await setTrackChanges(owner)
+    await selectRenderedTextWithMouse(owner, paragraph(owner), 'data')
+    await owner.keyboard.type('water cycle')
+    await selectRenderedTextWithMouse(owner, paragraph(owner), 'today')
+    await owner.keyboard.press('ArrowRight')
+    await editor.bringToFront()
+    await setTrackChanges(editor)
+    await expect(paragraph(editor).locator('.dm-review-wording')).toHaveText('water cycle')
+    await selectRenderedTextWithMouse(editor, paragraph(editor), 'found datawater')
+    await editor.keyboard.press('Backspace')
+    const revisions = owner.locator('[data-review-balloon]').filter({ hasText: 'Bea Stone' })
+    await expect(revisions).toHaveCount(2)
+    await expect.poll(async () => (await revisions.locator('del').allTextContents()).sort()).toEqual(['found ', 'water'])
+    await owner.bringToFront()
+    for (let count = 2; count; count--) {
+      const current = revisions.first()
+      await current.locator('.proposal-option').click()
+      await current.getByRole('button', { name: 'Reject', exact: true }).click()
+      await expect(revisions).toHaveCount(count - 1)
+    }
+    await owner.keyboard.press('ControlOrMeta+z')
+    await expect(revisions).toHaveCount(1)
+    await owner.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(revisions).toHaveCount(0)
+    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await expect.poll(() => manuscriptText(paragraph(editor))).toBe('We found water cycle today.')
+  } finally { await shared.close() }
+})
+
+for (const [kind, selector, markdown] of [
+  ['heading', 'h2', '## We found dry soil today. {#results}'],
+  ['list item', 'li > p', '* We found dry soil today.\n* We found dry soil today.'],
+  ['numbered list item', 'li > p', '9) We found dry soil today.\n10) We found dry soil today.'],
+]) {
+  test(`two authors revise across suggested and original words in a ${kind}`, async ({ browser, baseURL }) => {
+    const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\n' + markdown + '\n')
+    try {
+      const owner = await shared.open('owner'), editor = await shared.open('editor')
+      const blocks = (page: Page) => page.locator('.structured-editor-content ' + selector)
+      const cards = (name: string) => owner.locator('[data-review-balloon]').filter({ hasText: name })
+      await owner.bringToFront()
+      await setTrackChanges(owner)
+      await selectRenderedTextWithMouse(owner, blocks(owner).last(), 'dry')
+      await owner.keyboard.type('very wet')
+      await editor.bringToFront()
+      await setTrackChanges(editor)
+      await expect(blocks(editor).last().locator('.dm-review-wording')).toHaveText('very wet')
+      await selectRenderedTextWithMouse(editor, blocks(editor).last(), 'wet soil')
+      await editor.keyboard.type('cold clay')
+      await expect(cards('Alice Green')).toHaveCount(1)
+      await expect(cards('Bea Stone')).toHaveCount(2)
+      for (const author of ['Alice Green', 'Bea Stone', 'Bea Stone']) {
+        const card = cards(author).first()
+        await card.locator('.proposal-option').click()
+        await card.getByRole('button', { name: 'Accept', exact: true }).click()
+      }
+      const reader = await shared.open('viewer')
+      await expect.poll(() => manuscriptText(blocks(reader).last())).toBe('We found very cold clay today.')
+      if (kind === 'heading') await expect(blocks(reader)).toHaveAttribute('id', 'results')
+      else await expect.poll(() => manuscriptText(blocks(reader).first())).toBe('We found dry soil today.')
+      if (kind === 'numbered list item') await expect(reader.locator('.structured-editor-content ol')).toHaveAttribute('start', '9')
+    } finally { await shared.close() }
+  })
+}
+
+for (const sameWord of [false, true]) {
+  test(`authors concurrently replacing ${sameWord ? 'the same word' : 'different words'} keep both proposals and both names`, async ({ browser, baseURL }) => {
+    const shared = await startSharedManuscript(browser, baseURL!, '# Observations\n\nWater rose.\n\nRoots grew.\n')
+    try {
+      const owner = await shared.open('owner')
+      const editor = await shared.open('editor')
+      for (const [page, text] of [[owner, 'rose'], [editor, sameWord ? 'rose' : 'grew']] as const) {
+        await page.bringToFront()
+        await setTrackChanges(page)
+        await selectRenderedTextWithMouse(page, page.locator('.structured-editor-content > p').filter({ hasText: text }), text)
+      }
+      const second = sameWord ? 'increased' : 'spread'
+      await Promise.all([owner.keyboard.type('fell'), editor.keyboard.type(second)])
+      const late = await shared.open('viewer')
+      for (const page of [owner, editor, late]) {
+        const cards = page.locator('[data-review-balloon]')
+        await expect(cards.filter({ hasText: 'Alice Green' }).locator('ins')).toHaveText('fell')
+        await expect(cards.filter({ hasText: 'Bea Stone' }).locator('ins')).toHaveText(second)
+      }
+    } finally { await shared.close() }
+  })
+}
+
+test('pasting paragraphs across another author’s wording and normal prose keeps the paragraph boundary', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\nWe found dry soil today.\n')
+  try {
+    const owner = await shared.open('owner')
+    const editor = await shared.open('editor')
+    const paragraph = (page: Page) => page.locator('.structured-editor-content > p').filter({ hasText: 'We found' })
+    await owner.bringToFront()
+    await setTrackChanges(owner)
+    await selectRenderedTextWithMouse(owner, paragraph(owner), 'dry')
+    await owner.keyboard.type('very wet')
+    await editor.bringToFront()
+    await setTrackChanges(editor)
+    await expect(paragraph(editor).locator('.dm-review-wording')).toHaveText('very wet')
+    await selectRenderedTextWithMouse(editor, paragraph(editor), 'wet soil')
+    await paragraph(editor).evaluate(element => {
+      const data = new DataTransfer()
+      data.setData('text/plain', 'cold water.\nIt rained')
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+    await expect(paragraph(editor).locator('.dm-review-nested-insertion br')).toHaveCount(1)
+    await owner.bringToFront()
+    for (const author of ['Alice Green', 'Bea Stone', 'Bea Stone']) {
+      const card = owner.locator('[data-review-balloon]').filter({ hasText: author }).first()
+      await card.locator('.proposal-option').click()
+      await card.getByRole('button', { name: 'Accept', exact: true }).click()
+    }
+    const late = await shared.open('viewer')
+    await expect.poll(() => manuscriptText(paragraph(late))).toBe('We found very cold water.')
+    await expect(late.locator('.structured-editor-content > p').filter({ hasText: 'It rained today.' })).toHaveCount(1)
+  } finally { await shared.close() }
+})
+
+test('replacing a range from another author’s suggestion into the next paragraph merges the paragraphs on acceptance', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\nWe found dry soil.\n\nWet roots grew.\n')
+  try {
+    const owner = await shared.open('owner')
+    const editor = await shared.open('editor')
+    const paragraphs = (page: Page) => page.locator('.structured-editor-content > p')
+    await owner.bringToFront()
+    await setTrackChanges(owner)
+    await selectRenderedTextWithMouse(owner, paragraphs(owner).first(), 'dry')
+    await owner.keyboard.type('very rich')
+    await editor.bringToFront()
+    await setTrackChanges(editor)
+    await expect(paragraphs(editor).first().locator('.dm-review-wording')).toHaveText('very rich')
+    await selectRenderedTextWithMouse(editor, paragraphs(editor).first().locator('.dm-review-wording'), 'rich')
+    // Extend the selection to the word at the start of the next paragraph.
+    const selection = () => editor.evaluate(() => getSelection()?.toString().replace(/\s+/g, ' '))
+    for (let index = 0; index < 24 && await selection() !== 'rich soil. Wet'; index++) {
+      await editor.keyboard.press('Shift+ArrowRight')
+    }
+    await expect.poll(selection).toBe('rich soil. Wet')
+    await editor.keyboard.type('long')
+    const bea = owner.locator('[data-review-balloon]').filter({ hasText: 'Bea Stone' })
+    await expect(bea).toHaveCount(2)
+    await owner.bringToFront()
+    for (const author of ['Alice Green', 'Bea Stone', 'Bea Stone']) {
+      const card = owner.locator('[data-review-balloon]').filter({ hasText: author }).first()
+      await card.locator('.proposal-option').click()
+      await card.getByRole('button', { name: 'Accept', exact: true }).click()
+    }
+    const late = await shared.open('viewer')
+    await expect(paragraphs(late)).toHaveCount(1)
+    await expect.poll(() => manuscriptText(paragraphs(late))).toBe('We found very long roots grew.')
+  } finally { await shared.close() }
+})
+
+test('accepting a change spanning bold prose and another author’s insertion preserves bold exactly once', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\nWe found **before** today.\n')
+  try {
+    const owner = await shared.open('owner')
+    const editor = await shared.open('editor')
+    const passage = (page: Page) => page.locator('.structured-editor-content > p')
+    await owner.bringToFront()
+    await setTrackChanges(owner)
+    await selectRenderedTextWithMouse(owner, passage(owner), 'today')
+    await owner.keyboard.press('ArrowLeft')
+    await owner.keyboard.type('more ')
+    await expect(passage(owner).locator('.dm-review-wording')).toHaveText('more')
+    await selectRenderedTextWithMouse(owner, passage(owner), 'today')
+    await owner.keyboard.press('ArrowRight')
+    await editor.bringToFront()
+    await setTrackChanges(editor)
+    await selectRenderedTextWithMouse(editor, passage(editor), 'fore mo')
+    await editor.keyboard.type('X')
+    await owner.bringToFront()
+    for (const author of ['Alice Green', 'Bea Stone', 'Bea Stone']) {
+      const card = owner.locator('[data-review-balloon]').filter({ hasText: author }).first()
+      await card.locator('.proposal-option').click()
+      await card.getByRole('button', { name: 'Accept', exact: true }).click()
+    }
+    const reader = await shared.open('viewer')
+    await expect.poll(() => manuscriptText(passage(reader))).toBe('We found beXre today.')
+    await expect(passage(reader).locator('strong')).toHaveText('beX')
+  } finally { await shared.close() }
 })

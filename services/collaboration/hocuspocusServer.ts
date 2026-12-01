@@ -732,9 +732,17 @@ function editorMapsAllowed(before: Y.Doc, after: Y.Doc, userId: string) {
       const parent = afterProposals.get(target.parentId) as Record<string, unknown> | undefined
       const childAnchor = anchorBounds(after, afterAnchors.get(String(proposal.anchorId)))
       const parentAnchor = anchorBounds(after, afterAnchors.get(String(parent?.anchorId)))
-      if (target.parentId === proposalId || parent?.status !== 'open' || typeof parent.proposal !== 'string'
+      if (target.parentId === proposalId || typeof parent?.proposal !== 'string'
         || !nestedReviewRange(parent.proposal, target) || beforeAnchors.has(String(proposal.anchorId))
         || !parentAnchor || childAnchor?.start !== parentAnchor.start || childAnchor?.end !== parentAnchor.start) return false
+      if (parent.status !== 'open') {
+        // A coauthor may have written this child before receiving the parent's
+        // acceptance. Require its exact wording in the already accepted run.
+        if (parent.status !== 'accepted' && parent.status !== 'applied') return false
+        const view = documentReviewText(before)
+        const run = view.acceptedProposalRange(target.parentId)
+        if (!run || !nestedReviewRange(view.source.slice(run.start, run.end), target)) return false
+      }
     }
   }
   for (const threadId of newThreadIds) {

@@ -197,11 +197,14 @@ function validatePayload(value: string, label: string) {
   }
 }
 
-function assertCommentableRange(source: string, start: number, end: number) {
+function assertCommentableRange(source: string, start: number, end: number, deleting = false) {
   const portable = parseLosslessPortableSource(source)
   const reservedKinds = new Set(['frontmatter', 'executable-fence', 'raw-block', 'output', 'review-section', 'unknown'])
   const overlaps = portable.nodes.some((node) => {
     if (!reservedKinds.has(node.kind)) return false
+    // An entire generated result can be removed while its producing cell stays intact.
+    if (deleting && node.kind === 'output' && start <= node.start && end === node.end
+      && !source.slice(start, node.start).trim() && node.raw.trimEnd().endsWith('<!-- dm-output:end -->')) return false
     return start === end
       ? start > node.start && start < node.end
       : start < node.end && end > node.start
@@ -468,7 +471,7 @@ export function createReviewChange(source: string, request: CreateReviewChangeRe
   if (!validBoundary(source, request.start) || !validBoundary(source, request.end) || request.start > request.end) {
     throw new ReviewOperationError('review-range-invalid', 'The suggestion range is outside the portable source or splits a character.')
   }
-  assertCommentableRange(source, request.start, request.end)
+  assertCommentableRange(source, request.start, request.end, request.kind === 'delete')
   if (request.kind === 'insert' && request.start !== request.end) {
     throw new ReviewOperationError('review-change-range-invalid', 'Insertions require a point selection.')
   }

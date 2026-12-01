@@ -4,9 +4,9 @@ import nestedSource from './fixtures/portable/26-review-nested.qmd?raw'
 import crossingSource from './fixtures/portable/27-review-crossing.qmd?raw'
 import aliceFinalGolden from './fixtures/golden/review-identical.alice-final.md?raw'
 import originalGolden from './fixtures/golden/review-identical.original.md?raw'
-import { parseReviewMarkup } from './reviewMarkup'
+import { amendReviewProposal, parseReviewMarkup } from './reviewMarkup'
 import { materializeResolvedSuggestions, projectPortableAcceptedBase, projectPortableReviewSource } from './reviewProjector'
-import { createReviewChange, createReviewThread, decideReviewChange } from './reviewOperations'
+import { appendReviewThreadMessage, createReviewChange, createReviewThread, createReviewThreadOnProposal, decideReviewChange } from './reviewOperations'
 
 describe('portable review projector', () => {
   const author = { id: 'dm-author', name: 'Ada' }
@@ -45,6 +45,31 @@ describe('portable review projector', () => {
     expect(remaining.threads[0]).toMatchObject({ id: withComment.thread.id, messages: ['Check the description.'], anchorContext: { quote: 'canopy' } })
     expect(projectPortableReviewSource(clean, { view: 'original' }).source).toContain('The canopy retained water.')
     expect(projectPortableReviewSource(clean, { view: 'final' }).source).toContain('The canopy retained rain.')
+  })
+
+  it.each(['accepted', 'rejected', 'edited-away'] as const)('keeps replies and locates a comment on formatted wording when %s', outcome => {
+    const source = '# Canopy study\n\nThe trial ended.\n'
+    const at = source.indexOf('ended')
+    const proposal = '***grew*** tall and '
+    const captured = createReviewChange(source, { start: at, end: at, kind: 'insert', proposal, author })
+    const target = { changeId: captured.change.id, quote: 'ew ta', from: 2, to: 7 }
+    const comment = createReviewThreadOnProposal(captured.document.source, target, author, 'Check this phrase.')
+    const reply = appendReviewThreadMessage(comment.document, comment.thread.id, { authorId: author.id, message: 'Checked.' })
+    const reviewed = outcome === 'edited-away'
+      ? parseReviewMarkup(amendReviewProposal(reply.document, captured.change.id, author.id, 'became tall and '))
+      : reply.document
+    const decided = decideReviewChange(reviewed, { changeId: captured.change.id, authorId: author.id, action: outcome === 'rejected' ? 'rejected' : 'accepted' })
+    const materialized = parseReviewMarkup(materializeResolvedSuggestions(decided.document))
+    const thread = materialized.threads[0]
+    expect(thread.proposalTarget).toBeUndefined()
+    expect(thread.messages).toEqual(['Check this phrase.', 'Checked.'])
+    const range = materialized.ranges.find(anchor => anchor.anchorId === thread.anchorId)!
+    expect(range.complete).toBe(true)
+    const expectedQuote = outcome === 'accepted' ? 'ew*** ta' : ''
+    expect(materialized.source.slice(range.start, range.end)).toBe(expectedQuote)
+    expect(thread.anchorContext?.quote).toBe(expectedQuote)
+    expect(projectPortableReviewSource(materialized.source, { view: 'original' }).source?.trimEnd())
+      .toBe(source.replace('ended', (outcome === 'accepted' ? proposal : outcome === 'edited-away' ? 'became tall and ' : '') + 'ended').trimEnd())
   })
 
   it('keeps ambiguous or unsupported legacy review records available for inspection', () => {

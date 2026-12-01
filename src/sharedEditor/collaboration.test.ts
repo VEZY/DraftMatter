@@ -194,6 +194,13 @@ describe('Yjs collaboration document', () => {
       { content: 'Alice retained the confidence interval.', authorId: 'dm-a01', timestamp: '2026-07-16T09:00:00.000Z', index: 1 },
       { content: 'Marcus checked the reported uncertainty.', authorId: 'dm-a02', timestamp: '2026-07-16T09:00:01.000Z', index: 2 },
     ])
+    // The exported message positions are sequential, although both offline
+    // replies were authored at position 1. Editing the projected manuscript
+    // must not append a second copy of the other participant's reply.
+    const edited = leftCheckpoint.source.replace('Biomass increased', 'Measured biomass increased')
+    expect(edited).not.toBe(leftCheckpoint.source)
+    left.reconcilePortableSource(edited)
+    expect(left.snapshot().threads[0].messages).toEqual(right.snapshot().threads[0].messages)
     left.destroy()
     right.destroy()
   })

@@ -1,4 +1,5 @@
 import { parseStructuredManuscript } from './structuredManuscript'
+import { retainedOutputPresentation } from './retainedOutputPresentation'
 import { parseDisplayEquation } from './displayEquation'
 
 export function reviewEquation(source: string) {
@@ -13,6 +14,16 @@ export function reviewEquation(source: string) {
   if (inline) return { tex: inline[1], display: false }
 }
 
+export function deletedObjectLabel(source: string) {
+  const text = source.trim()
+  if (text.startsWith('<!-- dm-output:start') && text.endsWith('<!-- dm-output:end -->')) {
+    const output = retainedOutputPresentation(text)
+    const kind = output.kind === 'image' ? 'Figure' : output.kind === 'table' ? 'Table' : 'Output'
+    const title = output.caption || output.alt || output.label
+    return title ? `${kind} · ${title}` : kind
+  }
+  if (text.startsWith('$$') && reviewEquation(text)?.display) return 'Display equation'
+}
 function readableFallback(source: string) {
   return source
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')

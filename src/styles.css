@@ -5081,6 +5081,8 @@ kbd {
   z-index: 4;
 }
 
+.structured-block-drag-handle::before { content: '⋮⋮'; }
+
 .structured-block-drag-handle:hover,
 .structured-block-drag-handle:focus-visible,
 .structured-block-drag-handle[data-dragging="true"],
@@ -8432,10 +8434,15 @@ kbd {
   margin-block: .65em;
   min-height: 1lh;
 }
-/* The block-styled suggestion already owns its final visual line. The
-   enclosing paragraph's editor filler would create a second, uneditable line. */
-.structured-editor-content .dm-review-paragraph + br.ProseMirror-trailingBreak:last-child {
+/* A suggestion owns its final visual line, including its own caret filler
+   after a soft break. The enclosing paragraph does not need another one. */
+.structured-editor-content :is(.dm-review-wording, .dm-review-paragraph) + br.ProseMirror-trailingBreak:last-child {
   display: none;
+}
+/* A saved paragraph suggestion can start immediately after a review anchor.
+   Its invisible separator must not occupy a line before the block. */
+.structured-editor-content img.ProseMirror-separator:has(+ [data-dm-node="review-anchor"] + .dm-review-paragraph) {
+  display: none !important;
 }
 .structured-editor-content .dm-review-paragraph .dm-review-wording:empty {
   display: inline-block;
@@ -9385,4 +9392,9 @@ textarea:focus,
 
 @media (pointer: coarse) {
   .review-margin .portable-comment-reopen { min-height: 38px; }
+}
+
+.structured-editor-content .dm-review-object-deletion {
+  outline: 2px dashed var(--review-delete, #a54f3d);
+  outline-offset: -2px;
 }

@@ -18,7 +18,7 @@ import { buildReviewQueue, navigateReviewQueue, type ReviewQueueItem } from './r
 import { placePortableReviewAtQuote, placePortableReviewCandidate, reanchorPortableReviews } from './reviewReanchor'
 import { DEFAULT_USER_SETTINGS, type LocalAuthorIdentity } from './userSettings'
 import { ReviewTimestamp } from './ReviewTimestamp'
-import { reviewEquation, reviewProposalText } from './reviewPresentation'
+import { deletedObjectLabel, reviewEquation, reviewProposalText } from './reviewPresentation'
 import { renderEquation } from './equationRenderer'
 import {
   decidePortableSuggestion,
@@ -377,9 +377,11 @@ export function PortableReviewItems({
         const active = item.id === activeId
         if (item.kind === 'change' || item.kind === 'unplaced-change') {
           const change = document.changes.find((candidate) => candidate.id === item.id)!
+          const deletionLabel = change.changeKind === 'delete' && !change.nestedTarget
+            ? deletedObjectLabel(change.anchorContext?.quote ?? '') : undefined
           const locationDetail = item.waitingForParent ? 'Awaiting the parent suggestion'
             : item.kind === 'unplaced-change' ? 'Location needs attention'
-            : change.changeKind === 'insert' ? undefined : item.excerpt
+            : change.changeKind === 'insert' || deletionLabel ? undefined : item.excerpt
           const hasAlternative = item.conflictId && document.changes.some((candidate) =>
             candidate.id !== change.id && candidate.anchorId === change.anchorId && candidate.status === 'open')
           let label = item.kind === 'unplaced-change' ? 'Unplaced suggestion' : 'Suggestion'
@@ -399,7 +401,7 @@ export function PortableReviewItems({
                 <span className="proposal-copy">
                   {change.changeKind !== 'insert' && <del>{change.changeKind === 'structural'
                     ? structuralReviewPreview(change.anchorContext?.quote || item.excerpt)
-                    : change.nestedTarget?.quote ?? (change.anchorContext?.quote || item.excerpt)}</del>}
+                    : deletionLabel ?? change.nestedTarget?.quote ?? (change.anchorContext?.quote || item.excerpt)}</del>}
                   {change.proposal && <ins>{change.changeKind === 'structural' ? structuralReviewPreview(change.proposal) : reviewProposalText(change.proposal)}</ins>}
                 </span>
               </button>

@@ -1,7 +1,8 @@
 import { EditorState } from 'prosemirror-state'
 import { describe, expect, it } from 'vitest'
+import { proposalParagraphPrefix } from './inlineMarkdownTokens'
 import { manuscriptSchema } from './manuscriptSchema'
-import { parseStructuredManuscript, serializeStructuredManuscript, structuredCitationClusters } from './structuredManuscript'
+import { parseInlineReviewWording, serializeInlineContent, parseStructuredManuscript, serializeStructuredManuscript, structuredCitationClusters } from './structuredManuscript'
 
 const portableFixtures = import.meta.glob<string>('./fixtures/portable/*.{md,qmd}', {
   eager: true,
@@ -86,6 +87,14 @@ function replaceFirstText(document: ReturnType<typeof parseStructuredManuscript>
 }
 
 describe('generic structured manuscript bridge', () => {
+  it.each(['\n', '\r\n', '\r'])('round-trips pasted tracked paragraphs with %j line endings', ending => {
+    expect(proposalParagraphPrefix(ending + 'Word')).toBe('')
+    expect(proposalParagraphPrefix(ending + ending + 'Word')).toBe(ending + ending)
+    const source = 'One.' + ending + ending + 'Two.'
+    const wording = manuscriptSchema.nodes.review_wording.create({ changeId: 'edit', anchorId: 'anchor' }, parseInlineReviewWording(source, 'edit'))
+    expect(serializeInlineContent(wording, ending)).toBe(source)
+  })
+
   it('keeps literal backslashes stable through repeated edits and reopen cycles', () => {
     let source = '# Paper\n\nRead C:\\data\\results and \\*literal\\* text.\n'
     for (let index = 0; index < 4; index += 1) {
@@ -122,6 +131,12 @@ describe('generic structured manuscript bridge', () => {
     const editedParagraph = serializeStructuredManuscript(replaceFirstText(reopened.document, 'Line one', 'Line revised'), reopened.metadata)
     expect(editedParagraph).toContain('Line revised  \r\nline two.')
     expect(nodeTypes(parseStructuredManuscript(editedParagraph).document)).toContain('hard_break')
+  })
+
+  it.each(['* First\n+ Second\n', '9) First\n10) Second\n'])('keeps the original list markers when tracking edits in one item', source => {
+    const parsed = parseStructuredManuscript(source)
+    const edited = replaceFirstText(parsed.document, 'Second', 'Revised')
+    expect(serializeStructuredManuscript(edited, parsed.metadata)).toBe(source.replace('Second', 'Revised'))
   })
 
   it('preserves task state alongside nested and ordinary list items after editing', () => {

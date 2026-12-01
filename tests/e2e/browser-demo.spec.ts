@@ -38,6 +38,32 @@ test('accepting a tracked edit in the example abstract leaves ordinary editable 
   await expect(abstract).toContainText('a complete, simulated drought-phenotyping study')
 })
 
+test('choosing an accented input-method candidate after a pause records only the committed word', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'This test drives the Chromium input method.')
+  await page.goto('/demo')
+  const paragraph = page.locator('.ProseMirror p').filter({ hasText: 'We created a complete' })
+  await setTrackChanges(page)
+  await selectRenderedTextWithMouse(page, paragraph, 'synthetic')
+  const ime = await context.newCDPSession(page)
+  try {
+    await ime.send('Input.imeSetComposition', { text: 'modele', selectionStart: 6, selectionEnd: 6 })
+    // Choosing an accent can take longer than the ordinary tracked-typing debounce.
+    await page.waitForTimeout(700)
+    await ime.send('Input.insertText', { text: 'modélisé' })
+    const wording = paragraph.locator('.dm-review-wording')
+    await expect(wording).toHaveText('modélisé')
+    await expectManuscriptCaretIn(wording)
+    const card = page.locator('[data-review-balloon]').filter({ hasText: 'modélisé' })
+    await expect(card).toHaveCount(1)
+    await card.locator('.proposal-option').click()
+    await card.getByRole('button', { name: 'Accept', exact: true }).click()
+    await expect(paragraph).toContainText('a complete, modélisé drought-phenotyping study')
+    await expect(paragraph.locator('.dm-review-wording')).toHaveCount(0)
+  } finally {
+    await ime.detach()
+  }
+})
+
 test('capturing a tracked edit near the end keeps the paper in place and lets the next click move the caret', async ({ page }) => {
   await page.goto('/demo')
   const editor = page.getByRole('textbox', { name: 'Rendered manuscript editor', exact: true })
@@ -313,4 +339,94 @@ test('Backspace on a clicked blank line returns to the preceding line of the sam
   await expect.poll(changes).toBe(1)
   await expect(page.getByRole('button', { name: 'Open point suggestion', exact: true })).toHaveCount(0)
   await expect(page.locator('.structured-editor-content > p').last()).toHaveText('The paragraph after the suggestion.')
+})
+
+for (const timing of ['immediately', 'after the suggestion is saved'] as const) {
+  test(`continues an end-of-paragraph suggestion on the next line ${timing}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nThe experiment ends here.\n\nThe following paragraph is unchanged.\n')
+      localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+    })
+    await page.goto('/draft')
+    const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'The experiment ends here.' })
+    const following = page.locator('.structured-editor-content > p').last()
+    const wording = paragraph.locator('.dm-review-wording')
+    await setTrackChanges(page)
+    await selectRenderedTextWithMouse(page, paragraph, 'ends here.')
+    await page.keyboard.press('ArrowRight')
+    const lineHeight = await paragraph.evaluate(element => parseFloat(getComputedStyle(element).lineHeight))
+    await page.keyboard.insertText(' Yes please')
+    if (timing !== 'immediately') await expect(wording).toHaveText('Yes please')
+    await page.keyboard.press('Enter')
+    await expectManuscriptCaretIn(wording)
+    await expect(wording.locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
+    await expect(paragraph.locator(':scope > br.ProseMirror-trailingBreak')).toHaveCSS('display', 'none')
+    const id = await wording.getAttribute('data-proposal-id')
+    const blank = await wording.locator('br.ProseMirror-trailingBreak').evaluate(element => {
+      const { x, y, height } = element.getBoundingClientRect()
+      return { x: x + 3, y: y + height / 2 }
+    })
+    await page.mouse.click(blank.x, blank.y)
+    await page.keyboard.press('Backspace')
+    await expectManuscriptCaretIn(wording)
+    await expect(wording.locator('br')).toHaveCount(0)
+    await expect(wording).toHaveText('Yes please')
+
+    await page.keyboard.press('Enter')
+    await page.keyboard.insertText("No way I'm not sure")
+    await expect(wording).toHaveAttribute('data-proposal-id', id!)
+    await expect(page.locator('.dm-review-wording')).toHaveCount(1)
+    await expect.poll(async () => Math.round((await paragraph.boundingBox())!.height / lineHeight)).toBe(2)
+    await expect(wording).toContainText("No way I'm not sure")
+    await expect(following).toHaveText('The following paragraph is unchanged.')
+
+    const nextLineStart = await wording.evaluate(element => {
+      const range = document.createRange()
+      range.setStart(element.lastChild!, 0)
+      range.collapse(true)
+      const { x, y, height } = range.getBoundingClientRect()
+      return { x: x + 1, y: y + height / 2 }
+    })
+    await page.mouse.click(nextLineStart.x, nextLineStart.y)
+    await page.keyboard.press('Backspace')
+    await expect(wording.locator('br')).toHaveCount(0)
+    await expect(wording).toHaveText("Yes pleaseNo way I'm not sure")
+    await page.keyboard.press('Enter')
+    await expect(wording.locator('br')).toHaveCount(1)
+
+    const decision = timing === 'immediately' ? 'Accept' : 'Reject'
+    const card = page.locator(`[data-review-balloon="${id}"]`)
+    await card.locator('.proposal-option').click()
+    await card.getByRole('button', { name: decision, exact: true }).click()
+    await expect(wording).toHaveCount(0)
+    await expect(paragraph.locator('br')).toHaveCount(decision === 'Accept' ? 1 : 0)
+    await expect(paragraph).toHaveText(decision === 'Accept'
+      ? "The experiment ends here. Yes pleaseNo way I'm not sure" : 'The experiment ends here.')
+    await expect(following).toHaveText('The following paragraph is unchanged.')
+  })
+}
+
+test('hides the empty line above an existing suggestion saved at the start of the next paragraph', async ({ page }) => {
+  const source = '# Study\n\nThe experiment ends here.\n\nThe following paragraph is unchanged.\n'
+  const author = { id: 'dm-local-author', name: 'Local author' }
+  const atEnd = source.indexOf('\n\nThe following')
+  const first = createReviewChange(source, { start: atEnd, end: atEnd, kind: 'insert', proposal: ' Yes please', author })
+  const atStart = first.document.source.indexOf('The following')
+  const second = createReviewChange(first.document.source, {
+    start: atStart, end: atStart, kind: 'insert', proposal: "\n\nNo way I'm not sure", author,
+  })
+  await page.addInitScript(source => {
+    localStorage.setItem('draftmatter.structured-source.v1', source)
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  }, second.document.source)
+  await page.goto('/draft')
+  const paragraph = page.locator('.structured-editor-content > p').last()
+  const wording = paragraph.locator('.dm-review-wording')
+  await expect(wording).toHaveText("No way I'm not sure")
+  await expect(paragraph.locator('img.ProseMirror-separator')).toHaveCSS('display', 'none')
+  expect(await wording.evaluate(element => {
+    const paragraph = element.parentElement!
+    return (element.getBoundingClientRect().top - paragraph.getBoundingClientRect().top) / parseFloat(getComputedStyle(paragraph).lineHeight)
+  })).toBeLessThan(1)
+  await expect(paragraph).toContainText('The following paragraph is unchanged.')
 })

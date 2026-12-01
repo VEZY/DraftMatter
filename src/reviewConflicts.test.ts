@@ -87,6 +87,16 @@ describe('review conflict graph', () => {
     ])
   })
 
+  it('allows insertions right before and after a replacement and flags an insertion within it', () => {
+    const document = intervalDocument([
+      { changeId: 'replacement', anchorId: 'range', start: 5, end: 9 },
+      ...[5, 6, 9].map(offset => ({ changeId: 'point-' + offset, anchorId: 'anchor-' + offset, start: offset, end: offset })),
+    ])
+    expect(buildReviewConflictGraph(document).edges).toEqual([
+      { leftChangeId: 'replacement', rightChangeId: 'point-6', relation: 'nested' },
+    ])
+  })
+
   it('keeps disjoint suggestions in independent singleton components and ignores rejected alternatives', () => {
     const disjoint = identicalSource
       .replace('data-anchor="dm-r-identical" data-kind="replace" data-author="dm-a02"', 'data-anchor="dm-r-other" data-kind="replace" data-author="dm-a02"')

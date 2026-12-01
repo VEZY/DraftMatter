@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,8 +6,10 @@ import * as Y from 'yjs'
 import { AuthenticatedWorkspaceService } from '../../src/collaboration/workspaceService'
 import { parseReviewMarkup } from '../../src/reviewMarkup'
 import { appendReviewThreadMessage, createReviewChange, createReviewThread } from '../../src/reviewOperations'
+import { captureNestedReviewSuggestion } from '../../src/reviewSuggestionCapture'
 import { PROJECT_RESOURCES_ROOT, sharedImage } from '../../src/sharedEditor/projectResources'
 import { CollaborativeDocument } from '../../src/sharedEditor/collaboration'
+import { createCollaborationCheckpoint } from '../../src/sharedEditor/collaborationCheckpoint'
 import { collaborationSocketCredential } from '../../src/sharedEditor/collaborationProtocol'
 import { CollaborativeReviewBinding } from '../../src/sharedEditor/collaborativeReview'
 import { FileCollaborationStore } from './fileStore'
@@ -63,6 +65,44 @@ function portableUpdate(document: Y.Doc, source: string) {
 }
 
 describe('authenticated Hocuspocus transport', () => {
+  it('lets a new coauthor edit a complete paper containing imported review threads', async () => {
+    const completePaper = await readFile('src/fixtures/projects/alpha-article/paper.qmd', 'utf8')
+    const shared = CollaborativeDocument.fromPortableSource(completePaper)
+    try {
+      const thread = shared.snapshot().threads.find(item => item.id === 'dm-alpha-thread')
+      const source = createCollaborationCheckpoint(shared).source
+      const start = source.indexOf('publication object')
+      expect(start).toBeGreaterThan(0)
+      const edit = createReviewChange(source, {
+        start, end: start + 'publication'.length, kind: 'replace', proposal: 'research',
+        author: { id: 'alice', name: 'Alice Green' },
+      })
+      const update = portableUpdate(shared.doc, edit.document.source)
+      expect(editorUpdateDiagnostic(shared.doc, update, 'alice')).toBeNull()
+      Y.applyUpdate(shared.doc, update)
+      expect(shared.snapshot().threads.find(item => item.id === 'dm-alpha-thread')).toEqual(thread)
+      expect(shared.snapshot().proposals.find(item => item.id === edit.change.id)?.authorId).toBe('alice')
+    } finally { shared.destroy() }
+  })
+  it.each(['accepted', 'rejected'] as const)('validates a late nested edit against a parent already %s by a peer', action => {
+    const alice = { id: 'alice', name: 'Alice' }, bea = { id: 'bea', name: 'Bea' }
+    const parent = createReviewChange('Before today.\n', { start: 7, end: 7, kind: 'insert', proposal: 'more ', author: alice })
+    const server = CollaborativeDocument.fromPortableSource(parent.document.source)
+    try {
+      const child = captureNestedReviewSuggestion(parent.document, parent.change, 're ', bea)!
+      const delayed = portableUpdate(server.doc, child.document.source)
+      new CollaborativeReviewBinding(server).decide({ changeIds: [parent.change.id], action, author: alice })
+      expect(editorUpdateDiagnostic(server.doc, delayed, 'bea')).toBe(action === 'accepted' ? null : 'review-record-invalid')
+      if (action === 'accepted') {
+        Y.applyUpdate(server.doc, delayed)
+        const range = server.resolveAnchor(child.change.anchorId)!
+        expect(server.source.slice(range.start, range.end)).toBe('mo')
+        new CollaborativeReviewBinding(server).decide({ changeIds: [child.change.id], action, author: alice })
+        expect(server.source).toBe('Before re today.\n')
+      }
+    } finally { server.destroy() }
+  })
+
   it('uses a strict tenant-scoped document name', () => {
     expect(collaborationDocumentName({ workspaceId: 'forest', projectId: 'paper' })).toBe('forest:paper')
     expect(parseCollaborationDocumentName('forest:paper')).toEqual({ workspaceId: 'forest', projectId: 'paper' })

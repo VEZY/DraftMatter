@@ -182,14 +182,16 @@ describe('full structured manuscript editor', () => {
     let start = -1
     for (let count = 0; count <= occurrence; count += 1) start = rendered.indexOf(quote, start + 1)
     expect(start).toBeGreaterThanOrEqual(0)
-    const boundary = (offset: number) => {
+    const boundary = (offset: number, edge: 'start' | 'end') => {
       for (const node of nodes) {
-        if (offset <= node.length) return { node, offset }
+        // At a shared offset, start inside the following text node and end
+        // inside the preceding one. They may belong to different paragraphs.
+        if (offset < node.length || (edge === 'end' && offset === node.length)) return { node, offset }
         offset -= node.length
       }
       throw new Error('Rendered selection exceeds text nodes.')
     }
-    const from = boundary(start), to = boundary(start + quote.length)
+    const from = boundary(start, 'start'), to = boundary(start + quote.length, 'end')
     await act(async () => {
       content.focus()
       const range = document.createRange()

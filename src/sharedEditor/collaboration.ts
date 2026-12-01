@@ -6,6 +6,7 @@ import {
   removeAwarenessStates,
 } from 'y-protocols/awareness'
 import { nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewAnchorContext, type ReviewMarkupDocument, type ReviewProposalTarget, type ReviewThreadMessage } from '../reviewMarkup'
+import { acceptedProposalCommentRange } from '../proposalCommentAnchor'
 import { proposalDecisionState } from './reviewDecisions'
 import { ReviewText } from './reviewText'
 
@@ -201,6 +202,28 @@ function sortedThreadMessages(messages: CollaborativeThreadMessage[]) {
     || left.id.localeCompare(right.id))
 }
 
+// Portable checkpoints number replies in display order. Two disconnected
+// authors can originally have used the same index, so identify those replies
+// by their immutable contents when reconciling a renumbered checkpoint.
+function newPortableMessages(incoming: CollaborativeThreadMessage[], known: Map<string, CollaborativeThreadMessage>) {
+  const missing = incoming.filter(message => !known.delete(message.id))
+  if (!missing.length || !known.size) return missing
+  const keyOf = (message: CollaborativeThreadMessage) =>
+    JSON.stringify([message.threadId, message.authorId, message.timestamp, message.content])
+  const counts = new Map<string, number>()
+  for (const message of known.values()) {
+    const key = keyOf(message)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return missing.filter(message => {
+    const key = keyOf(message)
+    const count = counts.get(key) ?? 0
+    if (!count) return true
+    counts.set(key, count - 1)
+    return false
+  })
+}
+
 function mergedThreadMessages(thread: CollaborativeThread, stored: CollaborativeThreadMessage[]) {
   const byId = new Map<string, CollaborativeThreadMessage>()
   thread.messages.forEach((message, index) => {
@@ -305,7 +328,7 @@ export class CollaborativeDocument {
         return {
           id: range.anchorId,
           start: existing && position?.start === start ? existing.start : this.relativePosition(start, written),
-          end: existing && position?.end === end ? existing.end : this.relativePosition(end, written),
+          end: existing && position?.end === end ? existing.end : this.relativePosition(end, written, start === end ? 0 : -1),
           ...(record?.anchorContext ? { context: record.anchorContext } : {}),
         }
       })
@@ -326,15 +349,21 @@ export class CollaborativeDocument {
         ...(change.nestedTarget === undefined ? {} : { nestedTarget: change.nestedTarget }),
         ...(change.attributes['data-base-revision'] ? { baseRevision: change.attributes['data-base-revision'] } : {}),
       }))
-      const threads = review.threads.map<CollaborativeThread>((thread) => ({
-        id: thread.id,
-        anchorId: thread.anchorId,
-        authorId: thread.authorId,
-        status: thread.status,
-        messages: [],
-        ...(thread.proposalTarget ? { proposalTarget: thread.proposalTarget } : {}),
-        ...(this.threads.get(thread.id)?.context || thread.anchorContext ? { context: this.threads.get(thread.id)?.context ?? thread.anchorContext } : {}),
-      }))
+      const threads = review.threads.map<CollaborativeThread>((thread) => {
+        const existing = this.threads.get(thread.id)
+        // Checkpoints supply display context even for historical threads that
+        // never stored it. Preserve the thread's original immutable metadata.
+        if (existing) return { ...existing, status: thread.status }
+        return {
+          id: thread.id,
+          anchorId: thread.anchorId,
+          authorId: thread.authorId,
+          status: thread.status,
+          messages: [],
+          ...(thread.proposalTarget ? { proposalTarget: thread.proposalTarget } : {}),
+          ...(thread.anchorContext ? { context: thread.anchorContext } : {}),
+        }
+      })
       const threadMessages = review.threads.flatMap((thread) => storedThreadMessages({
         id: thread.id,
         anchorId: thread.anchorId,
@@ -358,7 +387,11 @@ export class CollaborativeDocument {
       upsertMap(this.anchors, anchors)
       upsertMap(this.proposals, proposals)
       upsertMap(this.threads, threads)
-      upsertMap(this.threadMessages, threadMessages)
+      const knownMessages = new Map(this.threadMessages.entries())
+      for (const thread of this.threads.values()) {
+        for (const message of storedThreadMessages(thread)) knownMessages.set(message.id, message)
+      }
+      upsertMap(this.threadMessages, newPortableMessages(threadMessages, knownMessages))
       upsertMap(this.threadStatuses, threadStatuses)
       upsertMap(this.decisions, decisions.filter((decision) => !this.decisions.has(decision.id)))
     }, origin)
@@ -376,6 +409,20 @@ export class CollaborativeDocument {
     const view = this.reviewText()
     const range = this.resolveAnchor(proposal.anchorId, view)
     if (!range) throw new Error('The suggestion no longer has a valid manuscript location.')
+    if (proposal.nestedTarget?.quote && range.start === range.end) {
+      throw new Error('The words selected by this nested suggestion have changed. Review the passage again.')
+    }
+    // Older releases attached both ends to the following character. Migrate
+    // adjacent range ends only when an acceptance would extend their quote.
+    if (proposal.proposal && !legacy) {
+      for (const anchor of this.anchors.values()) {
+        if (anchor.id === proposal.anchorId || anchor.start === anchor.end || Y.decodeRelativePosition(hexToBytes(anchor.end)).assoc < 0) continue
+        const adjacent = this.resolveAnchor(anchor.id, view)
+        if (adjacent && adjacent.start < adjacent.end && adjacent.end === range.end) {
+          this.putAnchor({ ...anchor, end: this.relativePosition(adjacent.end, view, -1) })
+        }
+      }
+    }
     view.accept(id, token, range.start, range.end, proposal.kind === 'delete' ? '' : proposal.proposal ?? '', proposal.nestedTarget?.parentId)
     if (legacy && range.start === range.end) view.markLegacyInsertion(id, range.start)
     return range.start
@@ -385,19 +432,25 @@ export class CollaborativeDocument {
     const parent = this.proposals.get(parentId)
     const view = this.reviewText()
     if (parent?.proposal === undefined || view.source.slice(start, start + parent.proposal.length) !== parent.proposal) return
-    for (const child of this.proposals.values()) {
-      const target = child.nestedTarget
-      if (child.status !== 'open' || target?.parentId !== parentId) continue
-      const range = nestedReviewRange(parent.proposal, target)
-      if (!range) continue
+    const place = (id: string, range: { start: number; end: number }) => {
       const from = start + range.start, to = start + range.end
       this.putAnchor({
-        id: child.anchorId, start: this.relativePosition(from, view), end: this.relativePosition(to, view),
+        id, start: this.relativePosition(from, view), end: this.relativePosition(to, view, from === to ? 0 : -1),
         context: {
           quote: view.source.slice(from, to), prefix: view.source.slice(Math.max(0, from - 48), from),
           suffix: view.source.slice(to, to + 48),
         },
       })
+    }
+    for (const child of this.proposals.values()) {
+      if (child.status !== 'open' || child.nestedTarget?.parentId !== parentId) continue
+      const range = nestedReviewRange(parent.proposal, child.nestedTarget)
+      if (range) place(child.anchorId, range)
+    }
+    for (const thread of this.threads.values()) {
+      if (thread.proposalTarget?.changeId !== parentId) continue
+      const range = acceptedProposalCommentRange(parent.proposal, thread.proposalTarget)
+      place(thread.anchorId, range ?? { start: parent.proposal.length, end: parent.proposal.length })
     }
   }
 
@@ -447,9 +500,12 @@ export class CollaborativeDocument {
     this.decisions.set(safeId(decision.id, 'Decision ID'), portableValue(decision))
   }
 
-  relativePosition(index: number, view = this.reviewText()) {
+  relativePosition(index: number, view = this.reviewText(), association = 0) {
     if (!Number.isSafeInteger(index) || index < 0 || index > view.source.length) throw new Error('Anchor position is outside the document.')
-    return bytesToHex(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(this.text, view.rawOffset(index))))
+    // A range ends at its last selected character, even if a neighboring
+    // suggestion inserts a new run at exactly that boundary.
+    const raw = association < 0 && index > 0 ? view.rawOffset(index - 1) + 1 : view.rawOffset(index)
+    return bytesToHex(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(this.text, raw, association)))
   }
 
   resolveAnchor(anchorId: string, view = this.reviewText()) {
@@ -458,7 +514,22 @@ export class CollaborativeDocument {
     const start = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(hexToBytes(anchor.start)), this.doc)
     const end = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(hexToBytes(anchor.end)), this.doc)
     if (!start || !end || start.type !== this.text || end.type !== this.text) return null
-    return { start: view.visibleOffset(start.index), end: view.visibleOffset(end.index) }
+    const range = { start: view.visibleOffset(start.index), end: view.visibleOffset(end.index) }
+    // A reviewer can create a child on a disconnected replica while the parent
+    // is accepted elsewhere. Its initial point then missed placeNestedReviewAnchors.
+    // Resolve against the parent's actual accepted Y.Text run on every replica.
+    if (range.start === range.end && view.represented.size) {
+      const nested = [...this.proposals.values()].find(record => record.anchorId === anchorId)?.nestedTarget
+      const comment = !nested && [...this.threads.values()].find(record => record.anchorId === anchorId)?.proposalTarget
+      const parentId = nested?.parentId || (comment && comment.changeId)
+      const parent = parentId && view.acceptedProposalRange(parentId)
+      if (parent) {
+        const wording = view.source.slice(parent.start, parent.end)
+        const placement = nested ? nestedReviewRange(wording, nested) : comment ? acceptedProposalCommentRange(wording, comment) : undefined
+        if (placement) return { start: parent.start + placement.start, end: parent.start + placement.end, promoted: true }
+      }
+    }
+    return range
   }
 
   snapshot(): CollaborationSnapshot {

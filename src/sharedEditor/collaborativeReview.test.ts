@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import identicalReviewSource from '../fixtures/portable/25-review-identical.qmd?raw'
+import { manuscriptView } from '../reviewReanchor'
 import { parseReviewMarkup } from '../reviewMarkup'
-import { createReviewChange, decideReviewChange } from '../reviewOperations'
+import { createReviewChange, createReviewThreadOnProposal, decideReviewChange } from '../reviewOperations'
+import { captureNestedReviewSuggestion } from '../reviewSuggestionCapture'
 import { CollaborativeDocument, syncCollaborativeDocuments } from './collaboration'
 import { createCollaborationCheckpoint, projectCollaborationPortableSource } from './collaborationCheckpoint'
 import { COLLABORATIVE_REVIEW_ORIGIN, CollaborativeReviewBinding } from './collaborativeReview'
@@ -138,6 +140,46 @@ describe('rendered collaborative review binding', () => {
     } finally { left.destroy(); right.destroy(); rejoined.destroy() }
   })
 
+  it('promotes a nested deletion received after its parent was accepted on another replica', () => {
+    const alice = { id: 'alice', name: 'Alice' }, bea = { id: 'bea', name: 'Bea' }
+    const parent = createReviewChange('Before today.\n', { start: 7, end: 7, kind: 'insert', proposal: 'more ', author: alice })
+    const left = CollaborativeDocument.fromPortableSource(parent.document.source), right = new CollaborativeDocument()
+    try {
+      right.applyUpdate(left.encodeUpdate())
+      const child = captureNestedReviewSuggestion(parent.document, parent.change, 're ', bea)!
+      right.reconcilePortableSource(child.document.source)
+      const decisions = new CollaborativeReviewBinding(left)
+      decisions.decide({ changeIds: [parent.change.id], action: 'accepted', author: alice })
+      syncCollaborativeDocuments(left, right)
+      for (const replica of [left, right]) {
+        const range = replica.resolveAnchor(child.change.anchorId)!
+        expect(replica.source.slice(range.start, range.end)).toBe('mo')
+        expect(parseReviewMarkup(projectCollaborationPortableSource(replica)).changes.find(item => item.id === child.change.id)?.anchorContext?.quote).toBe('mo')
+      }
+      decisions.decide({ changeIds: [child.change.id], action: 'accepted', author: alice })
+      syncCollaborativeDocuments(left, right)
+      for (const replica of [left, right]) expect(replica.source).toBe('Before re today.\n')
+    } finally { left.destroy(); right.destroy() }
+  })
+
+  it('keeps an offline comment on the exact words when a peer accepts the replacement first', () => {
+    const alice = { id: 'alice', name: 'Alice' }, bea = { id: 'bea', name: 'Bea' }
+    const parent = createReviewChange('A bald hill.\n', { start: 2, end: 6, kind: 'replace', proposal: 'tall grassy', author: alice })
+    const left = CollaborativeDocument.fromPortableSource(parent.document.source), right = new CollaborativeDocument()
+    try {
+      right.applyUpdate(left.encodeUpdate())
+      const comment = createReviewThreadOnProposal(parent.document.source, { changeId: parent.change.id, from: 5, to: 11, quote: 'grassy' }, bea, 'Check this.')
+      right.reconcilePortableSource(comment.document.source)
+      new CollaborativeReviewBinding(left).decide({ changeIds: [parent.change.id], action: 'accepted', author: alice })
+      syncCollaborativeDocuments(left, right)
+      for (const replica of [left, right]) {
+        const range = replica.resolveAnchor(comment.thread.anchorId)!
+        expect(replica.source.slice(range.start, range.end)).toBe('grassy')
+        expect(parseReviewMarkup(projectCollaborationPortableSource(replica)).threads[0].anchorContext?.quote).toBe('grassy')
+      }
+    } finally { left.destroy(); right.destroy() }
+  })
+
   it('can remove the last character of an accepted insertion without reviving it on reopen', () => {
     const author = { id: 'alice', name: 'Alice' }
     const change = createReviewChange('A.\n', { start: 1, end: 1, kind: 'insert', author, proposal: 'B' })
@@ -182,6 +224,26 @@ describe('rendered collaborative review binding', () => {
       const checkpoint = createCollaborationCheckpoint(peer)
       expect(parseReviewMarkup(checkpoint.source).changes[0].status).toBe('applied')
     } finally { doc.destroy(); peer.destroy() }
+  })
+
+  it('preserves older anchors on ordinary synchronization and keeps them outside newly accepted neighboring text', () => {
+    const author = { id: 'alice', name: 'Alice' }
+    const first = createReviewChange('old soil.\n', { author, start: 0, end: 3, kind: 'replace', proposal: 'new' })
+    const boundary = manuscriptView(first.document.source).toOriginal(3, 1)
+    const second = createReviewChange(first.document.source, { author, start: boundary, end: boundary, kind: 'insert', proposal: ' wet' })
+    const doc = CollaborativeDocument.fromPortableSource(second.document.source)
+    try {
+      const firstAnchor = doc.snapshot().anchors.find(anchor => anchor.id === first.change.anchorId)!
+      const legacy = { ...firstAnchor, end: doc.relativePosition(3) }
+      doc.putAnchor(legacy)
+      doc.reconcilePortableSource(projectCollaborationPortableSource(doc))
+      expect(doc.snapshot().anchors.find(anchor => anchor.id === firstAnchor.id)).toEqual(legacy)
+      const binding = new CollaborativeReviewBinding(doc)
+      binding.decide({ author, changeIds: [second.change.id], action: 'accepted' })
+      expect(doc.resolveAnchor(firstAnchor.id)).toMatchObject({ start: 0, end: 3 })
+      binding.decide({ author, changeIds: [first.change.id], action: 'accepted' })
+      expect(doc.source.trim()).toBe('new wet soil.')
+    } finally { doc.destroy() }
   })
 
   it('commits a batch as one shared update with one base revision', () => {

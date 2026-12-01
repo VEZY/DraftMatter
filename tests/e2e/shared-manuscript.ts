@@ -15,6 +15,7 @@ export async function startSharedManuscript(browser: Browser, baseURL: string, s
   const accounts = {
     owner: { userId: 'alice', displayName: 'Alice Green' },
     editor: { userId: 'bea', displayName: 'Bea Stone' },
+    coauthor: { userId: 'jo', displayName: 'Jo Moss' },
     viewer: { userId: 'sam', displayName: 'Sam Lee' },
   }
   const persistence = new FileCollaborationStore({ root })
@@ -27,11 +28,11 @@ export async function startSharedManuscript(browser: Browser, baseURL: string, s
   }
   const session = (userId: string) => authorization.createSessionForVerifiedIdentity({ userId, sessionId: userId + '-browser' })
   try {
-    const tokens = { owner: await session('alice'), editor: await session('bea'), viewer: await session('sam') }
+    const tokens = { owner: await session('alice'), editor: await session('bea'), coauthor: await session('jo'), viewer: await session('sam') }
     const workspace = await authorization.createWorkspace(tokens.owner, { id: workspaceId, name: 'Field study' })
     await authorization.createProject(tokens.owner, workspaceId, { id: projectId, name: 'Water in the canopy' })
-    for (const role of ['editor', 'viewer'] as const) {
-      const invitation = await authorization.createInvitation(tokens.owner, workspaceId, { role })
+    for (const role of ['editor', 'coauthor', 'viewer'] as const) {
+      const invitation = await authorization.createInvitation(tokens.owner, workspaceId, { role: role === 'coauthor' ? 'editor' : role })
       await authorization.acceptInvitation(tokens[role], invitation.token)
     }
     const document = CollaborativeDocument.fromPortableSource(source)
@@ -50,7 +51,7 @@ export async function startSharedManuscript(browser: Browser, baseURL: string, s
       const context = await browser.newContext({ baseURL })
       contexts.push(context)
       const page = await context.newPage()
-      observePage?.(page)
+      await observePage?.(page)
       await page.addInitScript((value) => Object.assign(window, { sharedReviewLaunch: value }), launch)
       await page.route('**/api/workspaces/forest/projects', (route) => route.fulfill({ json: { projects } }))
       // Only the authenticated collaboration socket should affect this editing session.

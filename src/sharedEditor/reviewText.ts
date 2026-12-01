@@ -66,6 +66,16 @@ export class ReviewText {
       .map((run) => run.value).join('')
   }
 
+  acceptedProposalRange(changeId: string) {
+    let range: { start: number; end: number } | undefined
+    for (const run of this.runs) {
+      if (!run.shown || !(proposed + changeId in run.attributes)) continue
+      if (range && range.end !== run.visible) return
+      range = { start: range?.start ?? run.visible, end: run.visible + run.value.length }
+    }
+    return range
+  }
+
   rawOffset(index: number) {
     const run = this.runs.find((run) => run.shown && index < run.visible + run.value.length)
     return run ? run.raw + index - run.visible : this.text.length

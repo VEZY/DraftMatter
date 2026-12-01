@@ -114,7 +114,7 @@ function materializeMissingAnchors(document: CollaborativeDocument, snapshot: Co
     if (!range || range.start < 0 || range.end < range.start || range.end > source.length) {
       throw new CollaborationCheckpointError('anchor-unresolved', `Collaboration anchor ${anchor.id} no longer resolves in the manuscript.`)
     }
-    contexts.set(anchor.id, anchor.context ?? fallbackContext(source, range.start, range.end))
+    contexts.set(anchor.id, !('promoted' in range) && anchor.context ? anchor.context : fallbackContext(source, range.start, range.end))
     if (complete.has(anchor.id)) continue
     const ids = range.start === range.end ? [`${anchor.id}-point`] : [`${anchor.id}-start`, `${anchor.id}-end`]
     if (ids.some((id) => markerIds.has(id))) throw new CollaborationCheckpointError('marker-conflict', `Checkpoint marker for ${anchor.id} conflicts with an existing marker identifier.`)

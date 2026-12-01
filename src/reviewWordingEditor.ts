@@ -1,3 +1,4 @@
+import { proposalParagraphPrefix } from './inlineMarkdownTokens'
 import { DOMSerializer, Fragment } from 'prosemirror-model'
 import type { ReviewProposalTarget } from './reviewMarkup'
 import { manuscriptSchema as schema } from './manuscriptSchema'
@@ -74,10 +75,6 @@ export function renderInlineReviewWording(source: string, id: string, owner: Doc
   result.append(marked)
   if (range) result.append(render(content.cut(range.to)))
   return result
-}
-
-export function proposalParagraphPrefix(source: string) {
-  return source.match(/^(?:\r\n|\r|\n){2}/)?.[0] ?? ''
 }
 
 /** Translate source boundaries, preserving inline Markdown marks and atoms. */

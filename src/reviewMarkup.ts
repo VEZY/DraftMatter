@@ -104,6 +104,11 @@ export function isReviewProposalTarget(value: unknown): value is ReviewProposalT
     && Object.keys(value).every((key) => ['changeId', 'from', 'to', 'quote'].includes(key))
 }
 
+export function reviewProposalTargetSpan(thread: ReviewThread) {
+  const block = literalBlocks(thread.raw).find(item => item.className === 'dm-proposal-target')
+  return block && { start: thread.start + block.start, end: thread.start + block.end }
+}
+
 function readReviewProposalTarget(source?: string) {
   if (!source || source.length > 130_000) return undefined
   try {

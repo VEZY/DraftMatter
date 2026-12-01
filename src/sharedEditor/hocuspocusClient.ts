@@ -47,6 +47,20 @@ export interface CollaborationClientOptions {
 const SAFE_ID = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/
 const LOCAL_ORIGIN = 'draftmatter-local-portable-source'
 
+// Peers receive each other's cursors from the server. Echoing those updates
+// after its batching delay can republish a cursor after its owner has left.
+class AuthenticatedPresenceProvider extends HocuspocusProvider {
+  override awarenessUpdateHandler(changes: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) {
+    const ownId = this.document.clientID
+    for (const kind of ['added', 'updated', 'removed'] as const) {
+      if (changes[kind].includes(ownId)) {
+        super.awarenessUpdateHandler({ added: [], updated: [], removed: [], [kind]: [ownId] }, origin)
+        return
+      }
+    }
+  }
+}
+
 export function validateCollaborationServiceUrl(value: string) {
   let url: URL
   try {
@@ -226,7 +240,7 @@ export class HocuspocusCollaborationClient {
         }
       },
     } as ConstructorParameters<typeof HocuspocusProvider>[0]
-    const provider = new HocuspocusProvider(providerOptions)
+    const provider = new AuthenticatedPresenceProvider(providerOptions)
     const client = new HocuspocusCollaborationClient(collaboration, provider, options)
     client.recovery = recovery
     client.beforeUnload = (event) => {
