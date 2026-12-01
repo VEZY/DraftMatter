@@ -4940,7 +4940,11 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   useLayoutEffect(() => {
     if (!hostRef.current) return
     const host = hostRef.current
-    const parsed = parseStructuredManuscript(sourceRef.current)
+    // A room binding and its portable source can arrive in the same render.
+    // Use that source to initialize rooms that still have no rich-text fragment.
+    const parsed = parseStructuredManuscript(source)
+    if (source !== loadedSourceRef.current) reviewDecorationRef.current = reviewDecorationIndex(source, parsed.document)
+    sourceRef.current = source
     metadataRef.current = metadataForEditor(parsed)
     onDiagnosticsRef.current?.(parsed.diagnostics)
     onOutlineRef.current?.(outlineFor(parsed.document))

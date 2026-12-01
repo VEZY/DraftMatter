@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { TextSelection } from 'prosemirror-state'
+import { EditorView } from 'prosemirror-view'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseReviewMarkup } from './reviewMarkup'
 import { StructuredManuscriptEditor } from './StructuredManuscriptEditor'
@@ -62,6 +64,7 @@ it('publishes actual rendered text input to the portable Y.Text and the remote s
 })
 
 it('keeps proposed wording out of both accepted manuscripts and lets its author revise the same suggestion', async () => {
+  const setProps = vi.spyOn(EditorView.prototype, 'setProps')
   const binding = (doc: CollaborativeDocument): CollaborativeEditorBinding => ({
     document: doc.doc, awareness: doc.awareness,
     publishPortableSource: (source) => { doc.reconcilePortableSource(source); return projectCollaborationPortableSource(doc) },
@@ -78,6 +81,7 @@ it('keeps proposed wording out of both accepted manuscripts and lets its author 
   await act(async () => root.render(<Peers />))
   const local = container.querySelector<HTMLElement>('[aria-label="Local manuscript"]')!
   const other = container.querySelector<HTMLElement>('[aria-label="Remote manuscript"]')!
+  const view = setProps.mock.contexts.find(context => context instanceof EditorView && context.dom === local) as EditorView
   const paragraph = [...local.querySelectorAll('p')].find((node) => node.textContent?.startsWith('Write locally'))!
   const acceptedUpdates: string[] = []
   disconnect.push(right.onUpdate(() => acceptedUpdates.push(right.source)))
@@ -86,25 +90,25 @@ it('keeps proposed wording out of both accepted manuscripts and lets its author 
     local.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'offline' }))
     await new Promise((resolve) => setTimeout(resolve, 30))
   })
-  const field = local.querySelector<HTMLElement>('[aria-label="Edit suggested wording"]')!
+  const field = local.querySelector<HTMLElement>('.dm-review-wording')!
   expect(field?.textContent).toBe('offline')
   expect(other.querySelector('.dm-review-proposal')?.textContent).toBe('offline')
   const id = field.dataset.proposalId
-  const wording = field.querySelector('span')!.firstChild as Text
+  const wording = field.firstChild as Text
   await act(async () => {
+    view.focus()
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(wording, 0))))
     wording.data = 'together'
-    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'together' }))
+    window.getSelection()!.collapse(wording, wording.length)
+    local.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'together' }))
     await new Promise((resolve) => setTimeout(resolve, 220))
   })
-  expect(local.querySelector('[aria-label="Edit suggested wording"]')).toBe(field)
+  expect(local.querySelector('.dm-review-wording')).toBe(field)
   expect(other.querySelector('.dm-review-proposal')?.textContent).toBe('together')
   expect(parseReviewMarkup(projectCollaborationPortableSource(right)).changes).toMatchObject([{ id, proposal: 'together' }])
   await act(async () => {
-    field.focus()
-    window.getSelection()!.collapse(wording, 0)
-    document.dispatchEvent(new Event('selectionchange'))
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft' }))
+    const marked = local.querySelector<HTMLElement>('.dm-review-change')!
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(marked.firstChild!, 0))))
   })
   expect(document.activeElement).toBe(local)
   await act(async () => {
