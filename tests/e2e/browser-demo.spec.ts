@@ -269,6 +269,7 @@ test('Backspace on a clicked blank line returns to the preceding line of the sam
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
   const wording = paragraph.locator('.dm-review-wording.dm-review-paragraph')
+  const paragraphFiller = paragraph.locator(':scope > br.ProseMirror-trailingBreak')
   for (const line of ['Proposed first line.', 'Proposed second line.', 'Proposed third line.']) {
     await page.keyboard.type(line)
     await page.keyboard.press('Enter')
@@ -276,8 +277,7 @@ test('Backspace on a clicked blank line returns to the preceding line of the sam
   const clickBlankLine = async () => {
     await expect(wording.locator('br.ProseMirror-trailingBreak')).toHaveCount(1)
     await wording.scrollIntoViewIfNeeded()
-    // At this edge WebKit places the caret on the paragraph's own filler BR.
-    const blank = await paragraph.locator(':scope > br.ProseMirror-trailingBreak').evaluate((element) => {
+    const blank = await wording.locator('br.ProseMirror-trailingBreak').evaluate((element) => {
       const line = element.getBoundingClientRect()
       return { x: line.x + 5, y: line.y + line.height / 2 }
     })
@@ -295,6 +295,9 @@ test('Backspace on a clicked blank line returns to the preceding line of the sam
   await expectManuscriptCaretIn(wording)
   await expect(wording.locator('br')).toHaveCount(2)
   await expect(wording).toHaveText(originalWording)
+  // The host paragraph also has a ProseMirror filler. It must not appear
+  // as another empty line after the last visible line of the suggestion.
+  await expect(paragraphFiller).toHaveCSS('display', 'none')
 
   await page.keyboard.press('Enter')
   await clickBlankLine()

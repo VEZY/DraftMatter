@@ -8426,6 +8426,11 @@ kbd {
   margin-block: .65em;
   min-height: 1lh;
 }
+/* The block-styled suggestion already owns its final visual line. The
+   enclosing paragraph's editor filler would create a second, uneditable line. */
+.structured-editor-content .dm-review-paragraph + br.ProseMirror-trailingBreak:last-child {
+  display: none;
+}
 .structured-editor-content .dm-review-paragraph .dm-review-wording:empty {
   display: inline-block;
   min-width: 1ch;
