@@ -469,7 +469,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | cookie-signature | 1.2.2 | MIT | required |
 | npm | cors | 2.8.6 | MIT | required |
 | npm | crelt | 1.0.7 | MIT | required |
-| npm | cross-spawn | 7.0.6 | MIT | required |
+| npm | cross-spawn | 7.1.2 | MIT | required |
 | npm | crossws | 0.4.10 | MIT | required |
 | npm | css-tree | 3.2.1 | MIT | development |
 | npm | csstype | 3.2.3 | MIT | development |
