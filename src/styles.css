@@ -5795,8 +5795,8 @@ textarea.structured-output-input { min-height: 58px; }
 
 /* A collapsed computation and its retained result read as one manuscript object. */
 .structured-code-cell[data-expanded="false"]:is(
-  :has(+ .structured-output:not(.values-only, .structured-output-image)),
-  :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))
+  :has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)),
+  :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))
 ) {
   border: 0;
   box-shadow: none;
@@ -5808,8 +5808,8 @@ textarea.structured-output-input { min-height: 58px; }
   z-index: 12;
 }
 .structured-code-cell[data-expanded="false"]:is(
-  :has(+ .structured-output:not(.values-only, .structured-output-image)),
-  :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))
+  :has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)),
+  :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))
 ) .structured-code-cell-header {
   backdrop-filter: none;
   background: transparent;
@@ -5829,32 +5829,32 @@ textarea.structured-output-input { min-height: 58px; }
   transition: opacity .14s ease, transform .14s ease;
   width: max-content;
 }
-.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))) .structured-code-cell-header strong {
+.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))) .structured-code-cell-header strong {
   display: none;
 }
-.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))) .structured-language,
-.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))) .structured-cell-status {
+.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))) .structured-language,
+.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))) .structured-cell-status {
   white-space: nowrap;
 }
-.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))):hover .structured-code-cell-header,
-.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))):focus-within .structured-code-cell-header,
-.structured-code-cell[data-expanded="false"]:has(+ .structured-output:not(.values-only, .structured-output-image):hover) .structured-code-cell-header,
-.structured-code-cell[data-expanded="false"]:has(+ .structured-output:not(.values-only, .structured-output-image):focus-within) .structured-code-cell-header,
-.structured-code-cell[data-expanded="false"]:has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image):hover) .structured-code-cell-header,
-.structured-code-cell[data-expanded="false"]:has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image):focus-within) .structured-code-cell-header {
+.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))):hover .structured-code-cell-header,
+.structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))):focus-within .structured-code-cell-header,
+.structured-code-cell[data-expanded="false"]:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only):hover) .structured-code-cell-header,
+.structured-code-cell[data-expanded="false"]:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only):focus-within) .structured-code-cell-header,
+.structured-code-cell[data-expanded="false"]:has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only):hover) .structured-code-cell-header,
+.structured-code-cell[data-expanded="false"]:has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only):focus-within) .structured-code-cell-header {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0);
 }
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image),
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) {
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only),
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) {
   margin-top: 1.7em;
   min-height: 72px;
   padding: 0;
   position: relative;
 }
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-header {
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header {
   backdrop-filter: blur(10px);
   background: color-mix(in srgb, var(--paper) 92%, transparent);
   border: 1px solid var(--line-strong);
@@ -5876,37 +5876,37 @@ textarea.structured-output-input { min-height: 58px; }
   width: auto;
   z-index: 11;
 }
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) .structured-output-reference,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-reference {
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-reference,
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-reference {
   margin-left: 0;
   white-space: nowrap;
 }
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) .structured-output-label,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-label {
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-label,
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-label {
   flex: 0 0 auto;
 }
-.structured-code-cell[data-expanded="false"]:hover + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-.structured-code-cell[data-expanded="false"]:focus-within + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-.structured-code-cell[data-expanded="false"]:hover + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-.structured-code-cell[data-expanded="false"]:focus-within + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image):hover .structured-output-header,
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image):focus-within .structured-output-header,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image):hover .structured-output-header,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image):focus-within .structured-output-header {
+.structured-code-cell[data-expanded="false"]:hover + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+.structured-code-cell[data-expanded="false"]:focus-within + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+.structured-code-cell[data-expanded="false"]:hover + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+.structured-code-cell[data-expanded="false"]:focus-within + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only):hover .structured-output-header,
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only):focus-within .structured-output-header,
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only):hover .structured-output-header,
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only):focus-within .structured-output-header {
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0);
 }
-.structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) > img,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) > img {
+.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) > img,
+.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) > img {
   margin: 0 auto;
   max-height: 640px;
   max-width: 100%;
 }
 @container (max-width: 760px) {
   .structured-code-cell[data-expanded="false"]:is(
-    :has(+ .structured-output:not(.values-only, .structured-output-image)),
-    :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))
+    :has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)),
+    :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))
   ) .structured-code-cell-header {
     justify-content: flex-end;
     left: 21px;
@@ -5915,28 +5915,28 @@ textarea.structured-output-input { min-height: 58px; }
     top: 25px;
     width: auto;
   }
-  .structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-header {
+  .structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header {
     align-items: flex-end;
     min-height: 74px;
     padding: 40px 8px 4px;
   }
 }
 @media (hover: none) {
-  .structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))) .structured-code-cell-header,
-  .structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-header {
+  .structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))) .structured-code-cell-header,
+  .structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header {
     opacity: 1;
     pointer-events: auto;
     transform: none;
   }
 }
 @media (max-width: 680px) {
-  .structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))) {
+  .structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))) {
     height: auto;
     margin: .3em 0 0;
   }
-  .structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output:not(.values-only, .structured-output-image)), :has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image))) .structured-code-cell-header {
+  .structured-code-cell[data-expanded="false"]:is(:has(+ .structured-output[data-output-kind="markdown"]:not(.values-only)), :has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only))) .structured-code-cell-header {
     border-radius: 8px 8px 0 0;
     max-width: none;
     opacity: 1;
@@ -5945,18 +5945,18 @@ textarea.structured-output-input { min-height: 58px; }
     transform: none;
     width: 100%;
   }
-  .structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image),
-  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) {
+  .structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only),
+  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) {
     border-radius: 0 0 10px 10px;
     margin-top: 0;
   }
-  .structured-code-cell[data-expanded="false"] + .structured-output:not(.values-only, .structured-output-image) .structured-output-header,
-  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image) .structured-output-header {
+  .structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header,
+  .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-header {
     display: none;
   }
 }
 
-.structured-code-cell[data-expanded="false"]:has(+ .structured-block-drag-handle + .structured-output:not(.values-only, .structured-output-image)) + .structured-block-drag-handle {
+.structured-code-cell[data-expanded="false"]:has(+ .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only)) + .structured-block-drag-handle {
   display: none;
 }
 

@@ -1,4 +1,5 @@
 import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
+import { ReviewMargin } from './ReviewMargin'
 import { BrowserDemoNotice } from './BrowserDemoNotice'
 import { createStoredZip } from './zipArchive'
 import * as Y from 'yjs'
@@ -4472,26 +4473,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setRightPanelOpen(true)
   }
 
-  const readingPosition = useRef<{ id: string; top: number } | undefined>(undefined)
-  useLayoutEffect(() => {
-    const position = readingPosition.current
-    readingPosition.current = undefined
-    const editor = editorAreaRef.current
-    if (!editor || !position) return
-    const block = editor.querySelector<HTMLElement>(`.ProseMirror > [data-dm-id="${CSS.escape(position.id)}"]`)
-    if (block) editor.scrollTop += block.getBoundingClientRect().top - position.top
-  }, [markupView])
-
   const setTrackedChangesDisplay = (display: MarkupView) => {
     if (display === markupView) return
-    const editor = editorAreaRef.current
-    if (editor) {
-      const bounds = editor.getBoundingClientRect()
-      const line = bounds.top + bounds.height / 3
-      const block = [...editor.querySelectorAll<HTMLElement>('.ProseMirror > [data-dm-id]')]
-        .find(element => element.getBoundingClientRect().bottom >= line)
-      if (block?.dataset.dmId) readingPosition.current = { id: block.dataset.dmId, top: block.getBoundingClientRect().top }
-    }
     setMarkupView(display)
     if (display === 'simple') showReviewPanel()
   }
@@ -7325,7 +7308,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </div>
         )}
 
-          <aside className="review-panel review-margin" aria-label="Manuscript comments" hidden={!manuscriptFileActive || !rightPanelOpen || (!reviewQueue.length && !commentComposerOpen)}>
+          <ReviewMargin editorRef={editorAreaRef} display={markupView}
+            visible={manuscriptFileActive && !focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
             <AlignedReviewRail editorRef={editorAreaRef}>
 
@@ -7387,7 +7371,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 canDecide={canDecideReview}
               />
             </AlignedReviewRail>
-          </aside>
+          </ReviewMargin>
       </div>
 
       <SelectionCommentButton

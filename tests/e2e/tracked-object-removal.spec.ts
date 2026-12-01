@@ -5,7 +5,7 @@ import { setTrackChanges } from './writing-tools'
 for (const [object, selector, target] of [
   ['equation', '.structured-equation-display', '.structured-equation-render'],
   ['figure', '.structured-output-image', '.structured-output-content img'],
-  ['table', '.structured-output-table', '.structured-output-label'],
+  ['table', '.structured-output-table', '.structured-output-content th'],
 ]) {
   test(`tracks the removal of one ${object} in the complete example through rejection and acceptance`, async ({ page }) => {
     await page.goto('/draft')

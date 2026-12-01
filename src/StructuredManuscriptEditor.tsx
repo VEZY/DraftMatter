@@ -2917,6 +2917,7 @@ function outputNodeView(
       } : undefined)
       if (tableData) {
         const table = document.createElement('table')
+        selectObjectOnClick(view, getPos, table)
         const head = document.createElement('thead')
         const headRow = document.createElement('tr')
         tableData.headers.forEach((value, index) => {
