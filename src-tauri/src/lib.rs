@@ -712,6 +712,15 @@ fn checked_path(
     relative: &Path,
     allow_internal_links: bool,
 ) -> Result<PathBuf, HostError> {
+    checked_path_with_metadata(root, relative, allow_internal_links, |path| fs::symlink_metadata(path))
+}
+
+fn checked_path_with_metadata(
+    root: &Path,
+    relative: &Path,
+    allow_internal_links: bool,
+    metadata_for: impl Fn(&Path) -> std::io::Result<fs::Metadata>,
+) -> Result<PathBuf, HostError> {
     let mut path = root.to_path_buf();
     for component in relative.components() {
         let Component::Normal(name) = component else {
@@ -721,7 +730,7 @@ fn checked_path(
             )));
         };
         path.push(name);
-        let metadata = match fs::symlink_metadata(&path) {
+        let metadata = match metadata_for(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
@@ -1550,7 +1559,7 @@ fn temporary_path(path: &Path) -> Result<PathBuf, HostError> {
     )))
 }
 
-fn replace_file(temp: &Path, destination: &Path) -> Result<(), HostError> {
+fn replace_file(temp: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(not(target_os = "windows"))]
     {
         fs::rename(temp, destination)?;
@@ -1567,13 +1576,22 @@ fn replace_file(temp: &Path, destination: &Path) -> Result<(), HostError> {
         // One atomic replacement is also required by the cross-process lock:
         // removing its old claim before publishing its new ticket is unsafe.
         if unsafe { MoveFileExW(existing.as_ptr(), replacement.as_ptr(), 0x1 | 0x8) } == 0 {
-            return Err(std::io::Error::last_os_error().into());
+            return Err(std::io::Error::last_os_error());
         }
     }
     Ok(())
 }
 
 fn write_atomic(path: &Path, bytes: &[u8], fail_before_replace: bool) -> Result<(), HostError> {
+    write_atomic_with_replace(path, bytes, fail_before_replace, replace_file)
+}
+
+fn write_atomic_with_replace(
+    path: &Path,
+    bytes: &[u8],
+    fail_before_replace: bool,
+    replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), HostError> {
     let parent = path.parent().ok_or_else(|| {
         HostError::InvalidPath(format!(
             "Cannot write a file without a parent: {}",
@@ -1589,12 +1607,13 @@ fn write_atomic(path: &Path, bytes: &[u8], fail_before_replace: bool) -> Result<
             .open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
         if fail_before_replace {
             return Err(HostError::Io(
                 "Injected failure before atomic replace.".to_string(),
             ));
         }
-        replace_file(&temp, path)?;
+        replace(&temp, path)?;
         #[cfg(unix)]
         File::open(parent)?.sync_all()?;
         Ok(())

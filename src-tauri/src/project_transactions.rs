@@ -1,7 +1,10 @@
 //! Shared local-filesystem transaction/lock protocol with src/projectTransactions.ts.
 //! Bakery claims have unique names: reclaiming a dead claim cannot unlink a new
 //! owner's lock. Never use a timeout to steal a lock from a living process.
-use crate::{checked_path, safe_relative, write_atomic, HostError};
+use crate::{
+    checked_path, checked_path_with_metadata, replace_file, safe_relative, write_atomic,
+    write_atomic_with_replace, HostError,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -83,6 +86,28 @@ struct Claim {
     ticket: u64,
 }
 
+// On Windows a reader can temporarily prevent access to a claim being replaced
+// or removed. Only retry coordination I/O, never replay a manuscript write.
+fn claim_io<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    #[cfg(windows)]
+    for delay_ms in [10, 20, 40, 80, 160, 320] {
+        match operation() {
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33 | 303)) => {
+                thread::sleep(Duration::from_millis(delay_ms));
+            }
+            result => return result,
+        }
+    }
+    operation()
+}
+
+fn publish_claim(path: &Path, claim: &Claim) -> Result<(), HostError> {
+    let bytes = serde_json::to_vec(claim).unwrap();
+    write_atomic_with_replace(path, &bytes, false, |temp, target| {
+        claim_io(|| replace_file(temp, target))
+    })
+}
+
 fn claims(root: &Path, locks: &Path) -> Result<Vec<Claim>, HostError> {
     let mut claims = Vec::new();
     for (count, entry) in fs::read_dir(locks)?.enumerate() {
@@ -101,20 +126,21 @@ fn claims(root: &Path, locks: &Path) -> Result<Vec<Claim>, HostError> {
         let (Ok(pid), Ok(_)) = (pid.parse::<u32>(), Uuid::parse_str(nonce)) else {
             continue;
         };
-        let path = checked_path(
+        let path = checked_path_with_metadata(
             root,
             &Path::new(".draftmatter/write-locks").join(&name),
             false,
+            |path| claim_io(|| fs::symlink_metadata(path)),
         )?;
         if !alive(pid) {
-            match fs::remove_file(&path) {
+            match claim_io(|| fs::remove_file(&path)) {
                 Ok(()) => (),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
                 Err(error) => return Err(error.into()),
             }
             continue;
         }
-        let Some(bytes) = recovery_bytes(&path, 4096)? else {
+        let Some(bytes) = bounded_bytes(claim_io(|| File::open(&path)), 4096)? else {
             continue;
         };
         let claim: Claim = serde_json::from_slice(&bytes).map_err(|_| {
@@ -142,7 +168,7 @@ struct LockOwner {
 }
 impl Drop for LockOwner {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let _ = claim_io(|| fs::remove_file(&self.path));
         if let Some(parent) = self.path.parent() {
             let _ = sync_directory(parent);
         }
@@ -174,7 +200,7 @@ impl ProjectLock {
             choosing: true,
             ticket: 0,
         };
-        write_atomic(&owner.path, &serde_json::to_vec(&claim).unwrap(), false)?;
+        publish_claim(&owner.path, &claim)?;
         let maximum = claims(root, &locks)?
             .iter()
             .map(|claim| claim.ticket)
@@ -187,7 +213,7 @@ impl ProjectLock {
         }
         claim.ticket = maximum + 1;
         claim.choosing = false;
-        write_atomic(&owner.path, &serde_json::to_vec(&claim).unwrap(), false)?;
+        publish_claim(&owner.path, &claim)?;
         let started = Instant::now();
         loop {
             let blocked = claims(root, &locks)?.iter().any(|other| {
@@ -232,7 +258,11 @@ fn hash(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 pub(crate) fn recovery_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, HostError> {
-    let file = match File::open(path) {
+    bounded_bytes(File::open(path), limit)
+}
+
+fn bounded_bytes(file: std::io::Result<File>, limit: u64) -> Result<Option<Vec<u8>>, HostError> {
+    let file = match file {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -685,6 +715,40 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn claim_replacement_and_release_wait_for_a_windows_reader() {
+        use std::os::windows::fs::OpenOptionsExt;
+        fn hold_without_delete_sharing(path: &Path) -> thread::JoinHandle<()> {
+            // FILE_SHARE_READ | FILE_SHARE_WRITE deliberately omits FILE_SHARE_DELETE.
+            let handle = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(path)
+                .unwrap();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                drop(handle);
+            })
+        }
+
+        let project = project();
+        let guard = ProjectLock::acquire(project.path()).unwrap();
+        let path = guard._owner.path.clone();
+        let mut claim: Claim = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        claim.ticket += 1;
+        let reader = hold_without_delete_sharing(&path);
+        publish_claim(&path, &claim).unwrap();
+        reader.join().unwrap();
+        let updated: Claim = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(updated.ticket, claim.ticket);
+
+        let reader = hold_without_delete_sharing(&path);
+        drop(guard);
+        reader.join().unwrap();
+        assert!(!path.exists(), "released claim survived its Windows reader");
+    }
+
+    #[test]
     fn native_expected_hash_is_revalidated_inside_the_shared_lock() {
         let project = project();
         let barrier = Arc::new(Barrier::new(2));
@@ -709,13 +773,17 @@ mod tests {
             .into_iter()
             .map(|thread| thread.join().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results.iter().filter(|result| result.is_ok()).count(),
+            1,
+            "{results:?}"
+        );
         assert_eq!(
             results
                 .iter()
-                .filter(|result| matches!(result, Err(HostError::Conflict(_))))
+                .filter(|result| matches!(result, Err(HostError::Conflict(message)) if message.contains("changed outside DraftMatter")))
                 .count(),
-            1
+            1, "{results:?}"
         );
     }
 }
