@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { EditorState } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror'
 import { Awareness } from 'y-protocols/awareness'
@@ -10,8 +11,11 @@ import { parseStructuredManuscript } from '../structuredManuscript'
 import {
   COLLABORATIVE_PROSEMIRROR_ROOT,
   createCollaborativeProseMirrorState,
+  initializeSharedManuscript,
+  projectedCollaborationPlugin,
   reconcileCollaborativeProseMirrorDocument,
   setCollaborativeEditorPresence,
+  sharedUndoManager,
 } from './prosemirrorCollaboration'
 
 function manuscript(text: string) {
@@ -33,6 +37,53 @@ function view(document: Y.Doc, awareness?: Awareness) {
 }
 
 describe('Yjs ProseMirror collaboration binding', () => {
+  it('undoes only local characters when a peer also edits inside the inserted text', () => {
+    const alice = new Y.Doc(), bob = new Y.Doc()
+    const initial = manuscript('Study.')
+    initializeSharedManuscript(alice, initial)
+    const deliver = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)), 'peer')
+    deliver(alice, bob)
+    const connect = (doc: Y.Doc) => {
+      const awareness = new Awareness(doc)
+      const plugin = projectedCollaborationPlugin(initializeSharedManuscript(doc), manuscriptSchema, awareness, (view, next) => {
+        view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, next.content).setMeta('addToHistory', false))
+      })
+      const view = new EditorView(null, { state: EditorState.create({ doc: initial, plugins: [plugin] }) })
+      return { awareness, view }
+    }
+    const a = connect(alice), b = connect(bob)
+    try {
+      const history = sharedUndoManager(b.view)!
+      const insert = (v: EditorView, offset: number, text: string) => v.dispatch(v.state.tr.insertText(text, 1 + offset))
+      insert(a.view, 0, 'Our ')
+      deliver(alice, bob)
+      expect(history.undo()).toBeNull()
+      insert(b.view, 4, 'field ')
+      deliver(bob, alice)
+      insert(a.view, 5, 'X')
+      deliver(alice, bob)
+      expect(b.view.state.doc.textContent).toBe('Our fXield Study.')
+      expect(history.undo()).not.toBeNull()
+      deliver(bob, alice)
+      expect(a.view.state.doc.textContent).toBe('Our XStudy.')
+      expect(history.undo()).toBeNull()
+      insert(a.view, 0, 'New ')
+      deliver(alice, bob)
+      expect(history.redo()).not.toBeNull()
+      deliver(bob, alice)
+      expect(b.view.state.doc.textContent).toBe('New Our fXield Study.')
+      expect(a.view.state.doc.eq(b.view.state.doc)).toBe(true)
+      expect(history.redo()).toBeNull()
+    } finally {
+      a.view.destroy()
+      b.view.destroy()
+      a.awareness.destroy()
+      b.awareness.destroy()
+      alice.destroy()
+      bob.destroy()
+    }
+  })
+
   it('merges offline edits across two rendered editor views', () => {
     const seed = new Y.Doc()
     const seedView = view(seed)

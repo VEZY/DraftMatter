@@ -10,10 +10,12 @@ import { acceptedProposalCommentRange } from '../proposalCommentAnchor'
 import { proposalDecisionState } from './reviewDecisions'
 import { ReviewText } from './reviewText'
 
+export const COLLABORATIVE_PROPOSALS_ROOT = 'draftmatter:proposals'
+
 const COLLECTION_NAMES = {
   anchors: 'draftmatter:anchors',
   authors: 'draftmatter:authors',
-  proposals: 'draftmatter:proposals',
+  proposals: COLLABORATIVE_PROPOSALS_ROOT,
   threads: 'draftmatter:threads',
   threadMessages: 'draftmatter:thread-messages',
   threadStatuses: 'draftmatter:thread-statuses',

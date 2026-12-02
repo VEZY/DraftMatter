@@ -30,6 +30,7 @@ import { splitManuscriptListItem, taskCheckboxDecorations } from './manuscriptTa
 import { markdownImageOnEnter, markdownTextInput } from './manuscriptMarkdownInput'
 import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewChange, type ReviewProposalTarget } from './reviewMarkup'
 import { decidePortableSuggestion, type ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
+import { captureSuggestionEdits, SuggestionDependencyError, type SharedSuggestionEdit } from './sharedEditor/suggestionHistory'
 import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection, type ReviewSelection } from './reviewHistory'
 import { reviewEquation, reviewProposalText } from './reviewPresentation'
 import { proposalParagraphPrefix } from './inlineMarkdownTokens'
@@ -562,6 +563,11 @@ interface ReviewDecorationIndex {
   openProposalIds: Set<string>
   pendingNested: Map<string, ReviewDecorationRecord[]>
 }
+
+type SharedReviewHistoryEntry = { depth: number } & (
+  { kind: 'decision'; entry: ReviewDecisionUndo } |
+  { kind: 'typing'; edits: SharedSuggestionEdit[]; time: number }
+)
 
 function reviewDecorationIndex(source: string, document?: ProseMirrorNode): ReviewDecorationIndex {
   const parsed = parseReviewMarkup(source)
@@ -4229,9 +4235,9 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const onCopyReferenceRef = useRef(onCopyReference)
   const renderOutputSourceRef = useRef(renderOutputSource)
   const objectReferenceNavigationRef = useRef<ObjectReferenceNavigation | undefined>(undefined)
-  // Ordinary shared text edits have Yjs inverses. Review decisions instead
-  // append an attributed reversal, ordered between the same native undo groups.
-  const sharedHistory = useRef<{ undo: { entry: ReviewDecisionUndo; depth: number }[]; redo: { entry: ReviewDecisionUndo; depth: number }[] }>({ undo: [], redo: [] })
+  // Review records live outside the Yjs rich-text fragment. Interleave this
+  // editor's proposal and decision history with its native text undo groups.
+  const sharedHistory = useRef<{ undo: SharedReviewHistoryEntry[]; redo: SharedReviewHistoryEntry[] }>({ undo: [], redo: [] })
   const pendingSharedWording = useRef<{ id: string; original: string; wording: string; timer: number } | undefined>(undefined)
   const pendingSuggestionRef = useRef<{ acceptedState: EditorState; acceptedSource: string; draft: EditorState; mapping: Mapping; timeout: number } | undefined>(undefined)
   const reviewSelectionSignatureRef = useRef('')
@@ -4473,11 +4479,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         && after.node.attrs.prefix === proposalParagraphPrefix(value)
         && after.node.content.eq(Fragment.fromArray(parseInlineReviewWording(value.slice(after.node.attrs.prefix.length), record.id)))) {
         const shared = collaborationRef.current
-        const canonical = shared?.publishPortableSource?.(updated) ?? updated
-        if (shared) {
-          sharedHistory.current.redo = []
-          sharedUndoManager(view)?.clear(false, true)
-        }
+        const canonical = shared ? publishSharedSource(view, updated, false) : updated
         if (canonical !== updated || view.state.doc !== transaction.before) {
           replaceEditorSource(view, canonical, target)
         } else {
@@ -4513,12 +4515,36 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     return true
   }
 
-  const publishSharedReview = (view: EditorView, source: string, historyOperation = false, target?: ReviewSelection) => {
-    const canonical = collaborationRef.current?.publishPortableSource?.(source) ?? source
-    if (!historyOperation) {
-      sharedHistory.current.redo = []
-      sharedUndoManager(view)?.clear(false, true)
+  const publishSharedSource = (view: EditorView, source: string, historyOperation: boolean) => {
+    const shared = collaborationRef.current!
+    const publish = () => shared.publishPortableSource?.(source) ?? source
+    if (historyOperation || !shared.review) return publish()
+    const { result, edits } = captureSuggestionEdits(shared.document, suggestionAuthorRef.current.id, publish)
+    if (!edits.length) return result
+    const manager = sharedUndoManager(view)!
+    const history = sharedHistory.current
+    const previous = history.undo.at(-1)
+    const time = Date.now()
+    const edit = edits[0]
+    // Keep an uninterrupted word, including its initial proposal creation, as
+    // one action. A separate proposal or intervening normal edit starts another.
+    if (edits.length === 1 && !edit.created && previous?.kind === 'typing' && previous.edits.length === 1
+      && !history.redo.length && previous.depth === manager.undoStack.length && time - previous.time < 500
+      && previous.edits[0].id === edit.id && previous.edits[0].after === edit.before) {
+      previous.edits[0].after = edit.after
+      previous.time = time
+      if (!previous.edits[0].created && previous.edits[0].before === edit.after) history.undo.pop()
+    } else {
+      manager.stopCapturing()
+      history.undo.push({ kind: 'typing', edits, time, depth: manager.undoStack.length })
     }
+    history.redo = []
+    manager.clear(false, true)
+    return result
+  }
+
+  const publishSharedReview = (view: EditorView, source: string, historyOperation = false, target?: ReviewSelection) => {
+    const canonical = publishSharedSource(view, source, historyOperation)
     replaceEditorSource(view, canonical, target)
     onChangeRef.current(canonical)
   }
@@ -4537,7 +4563,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     manager.stopCapturing()
     manager.clear(false, true)
     sharedHistory.current.redo = []
-    sharedHistory.current.undo.push({ entry, depth: manager.undoStack.length })
+    sharedHistory.current.undo.push({ kind: 'decision', entry, depth: manager.undoStack.length })
   }
 
   const withdrawSuggestion = (view: EditorView, source: ReturnType<typeof parseReviewMarkup>, id: string, acceptedPosition: number) => {
@@ -4760,17 +4786,27 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     const pending = entries.at(-1)
     if (shared.review && pending && (redo ? manager.redoStack : manager.undoStack).length <= pending.depth) {
       try {
-        const result = shared.review.repeatOrUndoDecision(pending.entry, suggestionAuthorRef.current, redo)
-        publishSharedReview(view, result.source, true)
+        const author = suggestionAuthorRef.current
+        let next: SharedReviewHistoryEntry
+        if (pending.kind === 'typing') {
+          const result = shared.review.repeatOrUndoSuggestionEdits(pending.edits, author, redo)
+          publishSharedReview(view, result.source, true)
+          next = { ...pending, edits: result.edits, time: -Infinity }
+        } else {
+          const result = shared.review.repeatOrUndoDecision(pending.entry, author, redo)
+          publishSharedReview(view, result.source, true)
+          next = { ...pending, entry: result.entry }
+        }
         entries.pop()
         const opposite = redo ? sharedHistory.current.undo : sharedHistory.current.redo
-        opposite.push({ entry: result.entry, depth: (redo ? manager.undoStack : manager.redoStack).length })
+        opposite.push({ ...next, depth: (redo ? manager.undoStack : manager.redoStack).length })
         manager.stopCapturing()
         view.focus()
       } catch (error) {
-        // A peer may already have reviewed the reopened suggestion.
-        entries.pop()
-        onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The review decision changed.', true)
+        // A collaborator may depend on this wording. Keep the action available
+        // for retry once that dependency is resolved.
+        if (!(error instanceof SuggestionDependencyError)) entries.pop()
+        onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The suggestion changed.', true)
       }
       return true
     }

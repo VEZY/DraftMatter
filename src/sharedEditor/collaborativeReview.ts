@@ -1,9 +1,11 @@
 import { buildReviewConflictGraph } from '../reviewConflicts'
 import { parseReviewMarkup, type ReviewMarkupDocument } from '../reviewMarkup'
+import { reviewAnchorContext } from '../reviewReanchor'
 import { decideReviewChange, decideReviewChanges, ensureReviewAuthor, materializeResolvedSuggestions } from '../reviewOperations'
 import type { LocalAuthorIdentity } from '../userSettings'
 import { CollaborativeDocument, type CollaborativeProposal } from './collaboration'
 import { createCollaborationCheckpoint, projectCollaborationPortableSource } from './collaborationCheckpoint'
+import { prepareSuggestionHistory, SuggestionDependencyError, type SharedSuggestionEdit } from './suggestionHistory'
 import {
   activeDecisions,
   beginReviewDecision,
@@ -22,6 +24,7 @@ export interface CollaborativeReviewDecisionRequest {
   author: LocalAuthorIdentity
   timestamp?: string
   expectedWording?: string
+  expectedTarget?: string
 }
 
 export interface CollaborativeReviewDecisionResult {
@@ -38,7 +41,14 @@ export interface ReviewDecisionUndo {
   previousStatus: string
   wording?: string
   visibleWording: string
+  dependentReviewIds?: string[]
   rebasedChangeIds: string[]
+}
+
+function targetWording(document: ReviewMarkupDocument, anchorId: string) {
+  const range = document.ranges.find((item) => item.complete && item.anchorId === anchorId)
+  if (!range) throw new Error('The suggestion no longer has a valid manuscript location.')
+  return reviewAnchorContext(document, range.start, range.end).quote
 }
 
 export function decidePortableSuggestion(
@@ -53,11 +63,14 @@ export function decidePortableSuggestion(
   let undo: ReviewDecisionUndo | undefined
   if (collaborativeReview) {
     const original = document.changes.find((change) => change.id === changeId)
-    const result = collaborativeReview.decide({ changeIds: [changeId], action, author, expectedWording: original?.proposal })
+    if (!original) throw new Error('This suggestion has changed. Review its latest wording before deciding.')
+    const result = collaborativeReview.decide({ changeIds: [changeId], action, author,
+      expectedWording: original.proposal, expectedTarget: targetWording(document, original.anchorId) })
     source = result.source
     rebasedChangeIds = result.rebasedChangeIds
     undo = { changeId, decisionId: result.decisionIds[changeId], action, rebasedChangeIds,
-      previousStatus: original?.status ?? 'open', wording: original?.proposal, visibleWording: collaborativeReview.visibleWording(changeId) }
+      previousStatus: original.status, wording: original.proposal, visibleWording: collaborativeReview.visibleWording(changeId),
+      ...(action === 'accepted' ? { dependentReviewIds: collaborativeReview.dependentReviews(changeId, true) } : {}) }
   } else {
     const withAuthor = ensureReviewAuthor(document, author).document
     const result = decideReviewChange(withAuthor, { changeId, action, authorId: author.id })
@@ -122,7 +135,34 @@ export class CollaborativeReviewBinding {
     private readonly flushPendingUpdates?: () => void,
   ) {}
 
-  visibleWording(changeId: string) { return this.document.reviewText().visibleWording(changeId) }
+  visibleWording(changeId: string) {
+    const view = this.document.reviewText()
+    if (view.represented.has(changeId)) return view.visibleWording(changeId)
+    // A rejection never inserts a review run. Its target still follows the
+    // shared manuscript, so undo must check the words currently inside it.
+    const proposal = this.document.snapshot().proposals.find((item) => item.id === changeId)
+    const range = proposal && this.document.resolveAnchor(proposal.anchorId, view)
+    return range ? view.source.slice(range.start, range.end) : ''
+  }
+
+  // Undo hides the accepted runs; redo hides the original runs. A new review
+  // anchored to those words must stay attached when another reviewer acts.
+  dependentReviews(changeId: string, accepted: boolean) {
+    const view = this.document.reviewText()
+    const snapshot = this.document.snapshot()
+    const proposal = snapshot.proposals.find((item) => item.id === changeId)
+    if (!proposal) return []
+    const target = accepted ? view.acceptedProposalRange(changeId) : this.document.resolveAnchor(proposal.anchorId, view)
+    if (!target || target.start === target.end) return []
+    const candidates = [
+      ...snapshot.proposals.filter((item) => item.id !== changeId && item.status !== 'rejected' && item.nestedTarget?.parentId !== changeId),
+      ...snapshot.threads.filter((item) => item.status !== 'deleted' && item.proposalTarget?.changeId !== changeId),
+    ]
+    return candidates.filter((item) => {
+      const range = this.document.resolveAnchor(item.anchorId, view)
+      return range && range.end > target.start && range.start < target.end
+    }).map((item) => item.id)
+  }
 
   overlappingAcceptance(changeId: string, authorId: string): ReviewDecisionUndo | undefined {
     const view = this.document.reviewText()
@@ -152,6 +192,15 @@ export class CollaborativeReviewBinding {
     return source
   }
 
+  repeatOrUndoSuggestionEdits(edits: SharedSuggestionEdit[], author: LocalAuthorIdentity, redo: boolean) {
+    const plan = prepareSuggestionHistory(this.document, edits, author.id, redo)
+    const source = this.transactDecision(() => {
+      for (const decision of plan.decisions) this.document.putDecision(decision)
+      for (const proposal of plan.proposals) this.document.putProposal(proposal)
+    })
+    return { source, edits: plan.edits }
+  }
+
   private ensureAuthor(author: LocalAuthorIdentity) {
     const next = normalizedAuthor(author)
     if (!next.name || new TextEncoder().encode(next.name).byteLength > 240 || /[\u0000-\u001f\u007f]/.test(next.name)) {
@@ -177,9 +226,12 @@ export class CollaborativeReviewBinding {
     const decisionIds = Object.fromEntries(changeIds.map((changeId) => [changeId, generatedDecisionId()]))
     const currentSource = projectCollaborationPortableSource(this.document)
     const current = parseReviewMarkup(currentSource)
-    if (request.expectedWording !== undefined
-      && (changeIds.length !== 1 || current.changes.find((change) => change.id === changeIds[0])?.proposal !== request.expectedWording)) {
-      throw new Error('This suggestion has changed. Review its latest wording before deciding.')
+    if (request.expectedWording !== undefined || request.expectedTarget !== undefined) {
+      const currentChange = current.changes.find((change) => change.id === changeIds[0])
+      if (changeIds.length !== 1 || !currentChange || currentChange.proposal !== request.expectedWording
+        || (request.expectedTarget !== undefined && targetWording(current, currentChange.anchorId) !== request.expectedTarget)) {
+        throw new Error('This suggestion has changed. Review its latest wording before deciding.')
+      }
     }
     const result = decideReviewChanges(current, {
       changeIds,
@@ -224,14 +276,22 @@ export class CollaborativeReviewBinding {
     const snapshot = this.document.snapshot()
     if (!redo && entry.action === 'accepted' && snapshot.proposals.some((proposal) =>
       proposal.nestedTarget?.parentId === entry.changeId && proposal.status === 'accepted')) {
-      throw new Error('Undo the edits accepted inside this suggestion first.')
+      throw new SuggestionDependencyError('Undo the edits accepted inside this suggestion first.')
     }
     const active = activeDecisions(snapshot, entry.changeId)
+    const proposal = snapshot.proposals.find((item) => item.id === entry.changeId)
     if (active.length !== 1 || active[0].id !== entry.decisionId || active[0].authorId !== author.id
       || active[0].action !== (redo ? 'reopened' : entry.action)
       || this.visibleWording(entry.changeId) !== entry.visibleWording
-      || (redo && snapshot.proposals.find((item) => item.id === entry.changeId)?.proposal !== entry.wording)) {
+      || (redo && (proposal?.proposal !== entry.wording
+        || proposal?.status !== (entry.action === 'accepted' ? 'open' : entry.previousStatus)))) {
       throw new Error('This decision changed in another session. Review its current wording.')
+    }
+    if (entry.dependentReviewIds) {
+      const previous = new Set(entry.dependentReviewIds)
+      if (this.dependentReviews(entry.changeId, !redo).some((id) => !previous.has(id))) {
+        throw new SuggestionDependencyError('This decision would detach a new review suggestion or comment from these words.')
+      }
     }
     const previousStatus = this.document.reviewText().overlappingAcceptances.has(entry.changeId) ? 'needs-rebase' : entry.previousStatus
     const statuses = new Map<string, string>([[entry.changeId, redo ? entry.action : previousStatus]])
@@ -254,7 +314,8 @@ export class CollaborativeReviewBinding {
       this.document.putDecision(decision)
       changedProposals(snapshot.proposals, statuses).forEach((proposal) => this.document.putProposal(proposal))
     })
-    return { source, entry: { ...entry, decisionId, visibleWording: this.visibleWording(entry.changeId) } }
+    return { source, entry: { ...entry, decisionId, visibleWording: this.visibleWording(entry.changeId),
+      ...(entry.dependentReviewIds ? { dependentReviewIds: this.dependentReviews(entry.changeId, redo) } : {}) } }
   }
 
   resolveConflict(request: CollaborativeReviewConflictResolutionRequest): CollaborativeReviewConflictResolutionResult {
