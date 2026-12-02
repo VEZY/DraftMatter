@@ -17,7 +17,7 @@ import { formatCitationCluster, loadProjectBibliographies, mergeCitationRecords,
 import { desktopHost, projectAssetHash, normaliseHostFailure, resolveMainDocument, type AgentIntegrationStatus, type CodeFormatterStatus, type DocumentRecoverySnapshot, type JuliaEnvironment, type ProjectExecutionPreferences, type ProjectSnapshot, type RecoveryVersionOptions, type SavedDocumentVersionMetadata, type ZoteroAttachment } from './desktopHost'
 import type { AssistantConnectionsStatus } from './desktopHost'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
-import { parsePortableDocument, parseReviewMarkup, workingReviewSource } from './sharedEditor'
+import { parsePortableDocument, parseReviewMarkup, workingReviewSource, type ReviewMarkupDocument } from './sharedEditor'
 import { sourceHash } from './document'
 import { useDraftHistory } from './draftHistory'
 import { Icon } from './Icon'
@@ -380,7 +380,7 @@ function executionTargets(command: ExecutionCommand, cells: ExecutableCell[]) {
   return cells
 }
 
-function cleanExecutionProjection(source: string) {
+function cleanExecutionProjection(source: string | ReviewMarkupDocument) {
   const final = projectPortableReviewSource(source, { view: 'final' })
   if (final.ok) return final
   return projectPortableReviewSource(source, { view: 'original' })
@@ -1259,7 +1259,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   )
   const pickerResults = [...citationResults, ...crossrefRecords]
   const draftCitationItems = citationItemsForDraft(draft)
-  const workingDocument = useMemo(() => parseStructuredManuscript(manuscriptSource).document, [manuscriptSource])
+  const reviewDocument = useMemo(() => parseReviewMarkup(manuscriptSource), [manuscriptSource])
+  // Editing proposed wording changes the review records while the anchored body stays identical.
+  const manuscriptBody = reviewDocument.sectionStart === undefined ? manuscriptSource
+    : manuscriptSource.slice(0, reviewDocument.sectionStart) + manuscriptSource.slice(reviewDocument.sectionEnd ?? manuscriptSource.length)
+  const workingDocument = useMemo(() => parseStructuredManuscript(manuscriptBody).document, [manuscriptBody])
   const manuscriptCitationClusters = useMemo(
     () => structuredMode ? structuredCitationClusters(workingDocument) : [],
     [workingDocument, structuredMode],
@@ -1307,7 +1311,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const activeZoteroItemKey = activeCitationRecord?.sourceIdentity?.provider === 'zotero' ? activeCitationRecord.sourceIdentity.itemKey : undefined
   const activeCitationBadge = citationSourceBadge(activeCitationRecord)
   const currentAuthorInitials = authorInitials(activeReviewAuthor.name)
-  const publicationMetadata = useMemo(() => parsePublicationMetadata(manuscriptSource), [manuscriptSource])
+  const publicationMetadata = useMemo(() => parsePublicationMetadata(manuscriptBody), [manuscriptBody])
   const publicationAuthors = publicationMetadata.authors
   const publicationByline = useMemo(
     () => buildPublicationByline(publicationMetadata.authorDetails, publicationAuthors),
@@ -2158,7 +2162,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return () => window.clearTimeout(timeout)
   }, [toast])
 
-  const manuscriptMetrics = useMemo(() => measurePortableManuscript(manuscriptSource, workingDocument), [manuscriptSource, workingDocument])
+  const manuscriptMetrics = useMemo(() => measurePortableManuscript(manuscriptBody, workingDocument), [manuscriptBody, workingDocument])
   const words = manuscriptMetrics.words
 
   const cleanSourceResult = sourceTab === 'reviewed' ? null : projectCurrentManuscriptSource(manuscriptSource, draft, structuredMode, sourceTab)
@@ -2170,9 +2174,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       ? cleanSourceResult.source
       : `Final projection unavailable.\n\n${sourceDiagnostics.map((diagnostic) => `- ${diagnostic.message}`).join('\n')}`
   const displayedSource = sourceEditing ? sourceBuffer : source
-  const executionProjection = useMemo(() => cleanExecutionProjection(manuscriptSource), [manuscriptSource])
+  const executionProjection = useMemo(() => cleanExecutionProjection(reviewDocument), [reviewDocument])
   const executionSource = executionProjection.ok ? executionProjection.source : manuscriptSource
-  const reviewDocument = useMemo(() => parseReviewMarkup(manuscriptSource), [manuscriptSource])
   // Keep the chosen reviewer available after their last suggestion is resolved.
   const reviewAuthorOptions = selectedReviewAuthor && !reviewDocument.authors.some((author) => author.id === selectedReviewAuthor.id)
     ? [...reviewDocument.authors, selectedReviewAuthor]
@@ -2188,8 +2191,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     ?? reviewDocument.threads.find((thread) => thread.id === activeReviewId)?.anchorId
   const structuredReviewProjection = useMemo(() => {
     if (!structuredMode || (markupView !== 'original' && markupView !== 'final')) return null
-    return projectPortableReviewSource(manuscriptSource, { view: markupView })
-  }, [manuscriptSource, markupView, structuredMode])
+    return projectPortableReviewSource(reviewDocument, { view: markupView })
+  }, [reviewDocument, markupView, structuredMode])
   const structuredEditorSource = structuredReviewProjection?.ok ? structuredReviewProjection.source : manuscriptSource
   const structuredDocument = useMemo(() => structuredEditorSource === manuscriptSource
     ? workingDocument
@@ -2235,7 +2238,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const localImageRevision = useMemo(() => ({ executionResults, localImageRefreshRevision }), [executionResults, localImageRefreshRevision])
   const localFigureImages = useProjectImageUrls(desktopSession?.root, localFigurePaths, localImageRevision)
   const assetResolutionRevision = useMemo(() => ({ browserProjectImages, sharedImages: sharedResources.images, localImages: localFigureImages.urls, builtInProject }), [browserProjectImages, sharedResources.images, localFigureImages.urls, builtInProject])
-  const retainedPublishedValueParse = useMemo(() => parseRetainedPublishedValues(manuscriptSource), [manuscriptSource])
+  const retainedPublishedValueParse = useMemo(() => parseRetainedPublishedValues(manuscriptBody), [manuscriptBody])
   const retainedPublishedValues = useMemo(() => Object.values(retainedPublishedValueParse.values), [retainedPublishedValueParse])
   const cellStatuses = useMemo(() => {
     const statuses: Record<string, ExecutionCellFreshness['status']> = Object.fromEntries(executionCellStates.map((state) => [state.cellId, state.status]))

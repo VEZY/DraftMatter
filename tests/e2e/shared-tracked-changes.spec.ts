@@ -142,6 +142,39 @@ test('two collaborators see one amended replacement and stay at the passage unde
   }
 })
 
+test('withdrawing all inserted lines updates collaborators and undo restores the same proposal', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\nFirst passage.\n\nWe asked why.\n')
+  try {
+    const author = await shared.open('owner'), reader = await shared.open('editor')
+    await author.bringToFront()
+    await setTrackChanges(author)
+    const first = (page: Page) => page.locator('.structured-editor-content > p').first()
+    await selectRenderedTextWithMouse(author, first(author), 'First passage.')
+    await author.keyboard.press('ArrowRight')
+    for (const line of ['note one', 'note two', 'note three']) {
+      await author.keyboard.press('Enter')
+      await author.keyboard.type(line)
+    }
+    const wording = first(author).locator('.dm-review-wording')
+    const id = await wording.getAttribute('data-proposal-id')
+    const card = (page: Page) => page.locator(`[data-review-balloon="${id}"]`)
+    await expect(card(reader)).toContainText('note three')
+    await wording.click()
+    await author.keyboard.press('ControlOrMeta+a')
+    await author.keyboard.press('Backspace')
+    for (const page of [author, reader]) {
+      await expect(card(page)).toHaveCount(0)
+      await expect.poll(() => manuscriptText(first(page))).toBe('First passage.')
+      await expect.poll(() => manuscriptText(first(page).locator('xpath=following-sibling::p[1]'))).toBe('We asked why.')
+    }
+    await author.keyboard.press('ControlOrMeta+z')
+    for (const page of [author, reader]) {
+      await expect(card(page)).toContainText('note three')
+      await expect(first(page).locator(`[data-proposal-id="${id}"]`)).toHaveText('note onenote twonote three')
+    }
+  } finally { await shared.close() }
+})
+
 test('a coauthor can reject and then accept a join after three suggested lines without losing the next paragraph', async ({ browser, baseURL }) => {
   const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\nFirst passage.\n\nWe asked why.\n')
   try {

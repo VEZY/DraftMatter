@@ -1,11 +1,29 @@
 import { expect, test } from 'vitest'
 import { EditorState, TextSelection } from 'prosemirror-state'
-import { captureCrossBoundaryEdit } from './crossBoundaryReview'
+import { captureCrossBoundaryEdit, selectedWholeInsertion } from './crossBoundaryReview'
 import { manuscriptSchema } from './manuscriptSchema'
 import { parseReviewMarkup } from './reviewMarkup'
 import { createReviewChange } from './reviewOperations'
 import { projectPortableReviewSource } from './reviewProjector'
 import { parseStructuredManuscript } from './structuredManuscript'
+
+test('withdrawing whole wording respects unselected spaces, partial text and the following paragraph', () => {
+  const { paragraph, review_wording, doc } = manuscriptSchema.nodes
+  const text = (value: string) => manuscriptSchema.text(value)
+  const added = review_wording.create({ changeId: 'lines', anchorId: 'point', prefix: '\n\n', insertion: true },
+    [text('word '), manuscriptSchema.nodes.hard_break.create(), text('last ')])
+  const previous = paragraph.create(null, [text('Earlier.'), added])
+  const state = EditorState.create({ doc: doc.create(null, [previous, paragraph.create(null, text('We asked.'))]) })
+  const start = 1 + 'Earlier.'.length + 1
+  const end = start + added.content.size
+  const next = previous.nodeSize + 1
+  const match = (from: number, to: number) => selectedWholeInsertion(state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to))))?.id
+  expect(match(start, end)).toBe('lines')
+  expect(match(next, start)).toBe('lines')
+  expect(match(start, end - 1)).toBeUndefined()
+  expect(match(start + 1, end)).toBeUndefined()
+  expect(match(start, next + 1)).toBeUndefined()
+})
 
 test.each(['**', '__'])('a replacement spanning %sstrong prose and proposed wording inherits the existing bold mark once', delimiter => {
   const author = { id: 'alice', name: 'Alice' }, second = { id: 'bea', name: 'Bea' }

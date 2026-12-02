@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   insertPortableSource,
   parseLosslessPortableSource,
+  portableReviewAnchors,
   replacePortableSemanticNode,
   serializeLosslessPortableSource,
   type PortableSemanticNodeKind,
@@ -116,6 +117,16 @@ print("[@inside-code] []{#inside-code .dm-anchor}")
 
     expect(document.semanticNodes.filter((node) => node.kind === 'citation').map((node) => node.raw)).toEqual(['[@visible]'])
     expect(document.semanticNodes.filter((node) => node.kind === 'review-anchor').map((node) => node.id)).toEqual(['anchor:dm-visible'])
+    expect(portableReviewAnchors(source)).toEqual(document.semanticNodes.filter(node => node.kind === 'review-anchor'))
+  })
+
+  it('resolves the same anchor offsets and anonymous IDs across display fences, executable cells and raw output', () => {
+    const marker = '[]{.dm-anchor data-anchor="range" data-edge="point"}'
+    const source = ['Paper ' + marker, '~~~text', marker, '~~~', '~~~{python #model}', marker, '~~~',
+      '~~~{=html}', marker, '~~~', 'After ' + marker].join('\r\n')
+    const anchors = portableReviewAnchors(source)
+    expect(anchors.map(anchor => anchor.id)).toEqual(['anchor:1', 'anchor:2', 'anchor:3'])
+    expect(anchors).toEqual(parseLosslessPortableSource(source).semanticNodes.filter(node => node.kind === 'review-anchor'))
   })
 
   it('uses AST-vetted Quarto cells in the lossless semantic source model', () => {

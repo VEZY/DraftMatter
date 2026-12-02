@@ -89,7 +89,6 @@ function semanticNodes(source: string, nodes: PortableSourceNode[], executableCe
   const isLiteralRange = (start: number, end: number) => literalRanges.some((range) => start >= range.start && end <= range.end)
   let citationOrdinal = 0
   let outputOrdinal = 0
-  let anchorOrdinal = 0
   let rawOrdinal = 0
 
   for (const node of nodes) {
@@ -154,17 +153,22 @@ function semanticNodes(source: string, nodes: PortableSourceNode[], executableCe
     })
   }
 
+  semantic.push(...reviewAnchorNodes(source, isLiteralRange))
+  return semantic.sort((left, right) => left.start - right.start || left.end - right.end || left.id.localeCompare(right.id))
+}
+
+function reviewAnchorNodes(source: string, isLiteralRange: (start: number, end: number) => boolean) {
+  const anchors: PortableSemanticNode[] = []
   const anchorPattern = /\[\]\{([^}\r\n]*\.dm-anchor[^}\r\n]*)\}/g
   for (const match of source.matchAll(anchorPattern)) {
     const start = match.index ?? 0
     if (isLiteralRange(start, start + match[0].length)) continue
-    anchorOrdinal += 1
     const label = explicitId(match[1])
     const anchor = match[1].match(/\bdata-anchor="([^"]+)"/)?.[1]
     const edge = match[1].match(/\bdata-edge="([^"]+)"/)?.[1]
     const affinity = match[1].match(/\bdata-affinity="([^"]+)"/)?.[1]
-    semantic.push({
-      id: label ? `anchor:${label}` : `anchor:${anchorOrdinal}`,
+    anchors.push({
+      id: label ? `anchor:${label}` : `anchor:${anchors.length + 1}`,
       kind: 'review-anchor',
       start,
       end: start + match[0].length,
@@ -173,67 +177,83 @@ function semanticNodes(source: string, nodes: PortableSourceNode[], executableCe
     })
   }
 
-  return semantic.sort((left, right) => left.start - right.start || left.end - right.end || left.id.localeCompare(right.id))
+  return anchors
+}
+
+type BlockKind = PortableSourceNodeKind | 'fence'
+type Block = { kind: BlockKind; start: number; end: number; raw: string }
+
+function* portableBlocks(source: string): Generator<Block> {
+  const lines = sourceLines(source)
+  let index = 0
+  let offset = 0
+  while (index < lines.length) {
+    const line = lineContent(lines[index])
+    let kind: BlockKind
+    let end = index + 1
+    if (index === 0 && line === '---') {
+      const closing = lines.slice(1).findIndex((candidate) => lineContent(candidate) === '---')
+      end = closing < 0 ? lines.length : closing + 2
+      kind = 'frontmatter'
+    } else if (/^:{5,}[ \t]+\{\.draftmatter-reviews\b/.test(line)) {
+      kind = 'review-section'
+      end = lines.length
+    } else if (line.includes('<!-- dm-output:start')) {
+      kind = 'output'
+      end = markerEnd(lines, index, '<!-- dm-output:end -->')
+    } else if (/^:{3,}[ \t]*\{/.test(line)) {
+      kind = 'raw-block'
+      end = divEnd(lines, index)
+    } else {
+      const fence = line.match(/^[ \t]*(`{3,}|~{3,})/)
+      if (fence) {
+        kind = 'fence'
+        end = fenceEnd(lines, index, fence[1])
+      } else {
+        kind = classifyLine(line)
+      }
+    }
+    const raw = lines.slice(index, end).join('')
+    yield { kind, start: offset, end: offset + raw.length, raw }
+    offset += raw.length
+    index = end
+  }
+}
+
+function isRawFence(raw: string) {
+  return /^[ \t]*(?:`{3,}|~{3,})[^\S\r\n]*\{=\w+\}/.test(raw)
+}
+
+/** Resolving prose anchors does not require indexing code cells unless a candidate actually occurs in a fence. */
+export function portableReviewAnchors(source: string): PortableSemanticNode[] {
+  if (!source.includes('.dm-anchor')) return []
+  const literal: Block[] = []
+  let executableStarts: Set<number> | undefined
+  for (const block of portableBlocks(source)) {
+    if (!block.raw.includes('.dm-anchor')) continue
+    if (block.kind === 'fence') {
+      if (!isRawFence(block.raw)) {
+        executableStarts ??= new Set(extractExecutableCells(source).cells.map((cell) => cell.position.startOffset))
+        if (!executableStarts.has(block.start)) continue
+      }
+    } else if (block.kind !== 'raw-block' && block.kind !== 'output' && block.kind !== 'review-section') continue
+    literal.push(block)
+  }
+  return reviewAnchorNodes(source, (start, end) => literal.some((range) => start >= range.start && end <= range.end))
 }
 
 export function parseLosslessPortableSource(source: string): LosslessPortableSource {
-  const lines = sourceLines(source)
   const executableCells = extractExecutableCells(source).cells
   const executableStarts = new Set(executableCells.map((cell) => cell.position.startOffset))
   const nodes: PortableSourceNode[] = []
-  let index = 0
-  let offset = 0
-
-  const append = (kind: PortableSourceNodeKind, endIndex: number) => {
-    const raw = lines.slice(index, endIndex).join('')
-    nodes.push({
-      id: `dm-raw-${sourceHash(raw).slice(6)}-${offset}`,
-      kind,
-      start: offset,
-      end: offset + raw.length,
-      raw,
-    })
-    offset += raw.length
-    index = endIndex
-  }
-
-  while (index < lines.length) {
-    const line = lineContent(lines[index])
-
-    if (index === 0 && line === '---') {
-      const end = lines.slice(1).findIndex((candidate) => lineContent(candidate) === '---')
-      append('frontmatter', end < 0 ? lines.length : end + 2)
-      continue
+  for (const block of portableBlocks(source)) {
+    let kind: PortableSourceNodeKind
+    if (block.kind === 'fence') {
+      kind = executableStarts.has(block.start) ? 'executable-fence' : isRawFence(block.raw) ? 'raw-block' : 'text'
+    } else {
+      kind = block.kind
     }
-
-    if (/^:{5,}[ \t]+\{\.draftmatter-reviews\b/.test(line)) {
-      append('review-section', lines.length)
-      continue
-    }
-
-    if (line.includes('<!-- dm-output:start')) {
-      append('output', markerEnd(lines, index, '<!-- dm-output:end -->'))
-      continue
-    }
-
-    if (/^:{3,}[ \t]*\{/.test(line)) {
-      append('raw-block', divEnd(lines, index))
-      continue
-    }
-
-    const fence = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/)
-    if (fence) {
-      const info = fence[2]
-      const kind = executableStarts.has(offset)
-        ? 'executable-fence'
-        : /^\{=\w+\}/.test(info.trim())
-          ? 'raw-block'
-          : 'text'
-      append(kind, fenceEnd(lines, index, fence[1]))
-      continue
-    }
-
-    append(classifyLine(line), index + 1)
+    nodes.push({ ...block, kind, id: `dm-raw-${sourceHash(block.raw).slice(6)}-${block.start}` })
   }
 
   return {

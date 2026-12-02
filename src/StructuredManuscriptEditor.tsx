@@ -34,7 +34,7 @@ import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type 
 import { reviewEquation, reviewProposalText } from './reviewPresentation'
 import { proposalParagraphPrefix } from './inlineMarkdownTokens'
 import { nestedWordingPosition, renderInlineReviewWording, type NestedWordingPatch, type ProposalCommentHighlight } from './reviewWordingEditor'
-import { captureCrossBoundaryEdit } from './crossBoundaryReview'
+import { captureCrossBoundaryEdit, selectedWholeInsertion } from './crossBoundaryReview'
 import { manuscriptView, reanchorPortableReviews } from './reviewReanchor'
 import { createReviewChange } from './reviewOperations'
 import { captureNestedReviewSuggestion, captureReviewSuggestion, reviewTransformationDiff, type ReviewSuggestionIntent } from './reviewSuggestionCapture'
@@ -967,15 +967,16 @@ function reviewDecorations(
       }))
     }
     const isInsertion = record.kind === 'change' && record.changeKind === 'insert'
-    // The inserted wording itself is the interactive anchor, even for a single letter.
-    const pointPositions = (isInsertion && record.proposal) || record.proposalTarget ? [] : anchor.points
+    // Suggestions are reviewed through their wording or margin card. A point
+    // comment can still be opened inline when it has no selected text.
+    const pointPositions = record.kind === 'thread' && !record.proposalTarget ? anchor.points : []
     for (const position of pointPositions) decorations.push(Decoration.widget(position, () => {
       const marker = globalThis.document.createElement('button')
       marker.type = 'button'
       marker.className = `dm-review-point ${classes}`
       marker.dataset.reviewAnchor = anchorId
-      marker.setAttribute('aria-label', record.kind === 'thread' ? 'Open point comment' : 'Open point suggestion')
-      marker.textContent = record.kind === 'thread' ? '•' : '±'
+      marker.setAttribute('aria-label', 'Open point comment')
+      marker.textContent = '•'
       return marker
     }, { key: `dm-review-point-${anchorId}-${position}-${record.id}-${record.status}-${active ? 'active' : 'idle'}`, side: 1 }))
     const visibleThreads = visibleRecords.filter((candidate) => candidate.kind === 'thread')
@@ -4372,7 +4373,11 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     return target ? { quote: target.quote, occurrence: 0, proposalTarget: target } : null
   }
   const emitReviewSelection = (view: EditorView) => {
-    emitSelection(wordingSelection(view) ?? selectedReviewText(view, sourceRef.current, metadataRef.current))
+    // Reading the native DOM selection immediately after replacing editable
+    // text forces layout in the typing path. Widget selections report through
+    // selectionchange; the editor already knows whether its caret is collapsed.
+    emitSelection(view.state.selection.empty && !reviewSelectionSignatureRef.current ? null
+      : wordingSelection(view) ?? selectedReviewText(view, sourceRef.current, metadataRef.current))
   }
 
   const replaceEditorSource = (view: EditorView, nextSource: string, target: ReviewSelection | undefined = projectedReviewCaret(view.state, reviewDecorationRef.current)) => {
@@ -4401,20 +4406,25 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const applyLocalReviewSource = (view: EditorView, before: string, after: string, base = view.state, toBase?: Mapping,
     target?: ReviewSelection, historyTarget = target) => {
     const parsed = parseStructuredManuscript(after)
-    const projected = withReviewWording(parsed.document, reviewDecorationIndex(after, parsed.document))
+    const index = reviewDecorationIndex(after, parsed.document)
+    const projected = withReviewWording(parsed.document, index)
     const transaction = reviewSourceTransaction(base, projected, before, after, historyTarget, selectedWording(base))
     if (toBase) preserveProjectedSelection(transaction, base, target)
     else if (target) setReviewSelection(transaction, target)
     view.dispatch(transaction
-      .setMeta('dm-prepared-review', { parsed, base, toBase }))
+      .setMeta('dm-prepared-review', { parsed, index, base, toBase }))
   }
 
   const editWording = (view: EditorView, transaction: Transaction, next: EditorState) => {
     const before = reviewWordingAt(view.state)
     if (!before) return false
     const after = reviewWordingAt(next)
-    if (!suggestionModeRef.current || readOnlyRef.current || !after || after.node.attrs.changeId !== before.node.attrs.changeId
-      || !withoutReviewWording(view.state.doc).eq(withoutReviewWording(next.doc))) return true
+    if (!suggestionModeRef.current || readOnlyRef.current || !after || after.node.attrs.changeId !== before.node.attrs.changeId) return true
+    const diffStart = view.state.doc.content.findDiffStart(next.doc.content)
+    const diffEnd = view.state.doc.content.findDiffEnd(next.doc.content)
+    const onlyThisWording = before.start === after.start && diffStart !== null && diffStart >= before.start
+      && diffEnd !== null && diffEnd.a <= before.start + before.node.content.size && diffEnd.b <= after.start + after.node.content.size
+    if (!onlyThisWording && !withoutReviewWording(view.state.doc).eq(withoutReviewWording(next.doc))) return true
     try {
       const source = parseReviewMarkup(sourceRef.current)
       const record = source.changes.find(change => change.id === before.node.attrs.changeId)
@@ -4449,6 +4459,46 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       const updated = nested?.document.source ?? amendReviewProposal(source, record.id, suggestionAuthorRef.current.id, value)
       const target = nested ? { id: nested.change.id, anchor: Infinity, head: Infinity } : {
         id: record.id, anchor: transaction.selection.anchor - after.start, head: transaction.selection.head - after.start,
+      }
+      const metadata = metadataRef.current
+      const index = reviewDecorationRef.current
+      const decoration = index?.byId.get(record.id)
+      // Editing one's own wording changes only a literal in the review section.
+      // Reuse the native editing transaction when it already represents the same
+      // inline Markdown the full projector would produce. Other authors' edits,
+      // nested patches and syntax that just became formatted still get projected.
+      if (onlyThisWording && !nested && record.authorId === suggestionAuthorRef.current.id && metadata?.originalSource === source.source
+        && source.sectionStart !== undefined && source.sectionEnd !== undefined && index && decoration
+        && !decoration.nestedTarget && !index.pendingNested.has(record.id)
+        && after.node.attrs.prefix === proposalParagraphPrefix(value)
+        && after.node.content.eq(Fragment.fromArray(parseInlineReviewWording(value.slice(after.node.attrs.prefix.length), record.id)))) {
+        const shared = collaborationRef.current
+        const canonical = shared?.publishPortableSource?.(updated) ?? updated
+        if (shared) {
+          sharedHistory.current.redo = []
+          sharedUndoManager(view)?.clear(false, true)
+        }
+        if (canonical !== updated || view.state.doc !== transaction.before) {
+          replaceEditorSource(view, canonical, target)
+        } else {
+          const sectionEnd = source.sectionEnd + updated.length - source.source.length
+          metadataRef.current = { ...metadata, originalSource: updated, reviewSection: updated.slice(source.sectionStart, sectionEnd) }
+          loadedSourceRef.current = sourceRef.current = updated
+          const amended = { ...decoration, proposal: value }
+          const byId = new Map(index.byId).set(record.id, amended)
+          const records = new Map(index.records).set(record.anchorId,
+            index.records.get(record.anchorId)!.map(item => item === decoration ? amended : item))
+          reviewDecorationRef.current = { ...index, byId, records }
+          if (!shared) {
+            const history = closeHistory(transaction).step(new ReviewSourceStep(source.source, updated, target, selectedWording(view.state)))
+            next = view.state.apply(history)
+            next = next.apply(closeHistory(next.tr))
+          }
+          view.updateState(next)
+          emitReviewSelection(view)
+        }
+        onChangeRef.current(canonical)
+        return true
       }
       if (nested) activeReviewIdRef.current = nested.change.id
       if (collaborationRef.current) publishSharedReview(view, updated, false, target)
@@ -5444,6 +5494,16 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           }
         }
         if (state.selection.empty) return false
+        if (text === '') {
+          const insertion = selectedWholeInsertion(state)
+          const record = insertion && reviewDecorationRef.current?.byId.get(insertion.id)
+          if (insertion && record?.status === 'open' && record.changeKind === 'insert'
+            && record.authorId === suggestionAuthorRef.current.id) {
+            const caret = sharedManuscriptPositions(state.doc).map(insertion.pos)
+            withdrawSuggestion(editor, parseReviewMarkup(source), insertion.id, caret)
+            return true
+          }
+        }
         const decorations = editor.props.decorations?.(state)
         const superseded = decorations instanceof DecorationSet
           ? decorations.find(state.selection.from, state.selection.to, spec => spec.supersededWording) : []
@@ -5591,7 +5651,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           if (event.cancelable && (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward')) {
             const forward = event.inputType === 'deleteContentForward'
             if (forward || !restoreTrailingWordingCaret(editorView, true)) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
-            if (!deleteInWording(editorView, forward) && !removeParagraphBreak(editorView, forward)) return false
+            if (!replaceAcrossWording(editorView, '') && !deleteInWording(editorView, forward) && !removeParagraphBreak(editorView, forward)) return false
             event.preventDefault()
             return true
           }
@@ -5979,7 +6039,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return
         }
         const preparedReview = transaction.getMeta('dm-prepared-review') as {
-          parsed: StructuredManuscript; base: EditorState; toBase?: Mapping
+          parsed: StructuredManuscript; index: ReviewDecorationIndex; base: EditorState; toBase?: Mapping
         } | undefined
         if (transaction.docChanged || preparedReview?.toBase) {
           for (const pending of pendingFigureImportsRef.current) {
@@ -6025,7 +6085,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           const parsed = preparedReview?.parsed ?? parseStructuredManuscript(reviewStep.after)
           metadataRef.current = metadataForEditor(parsed)
           sourceRef.current = loadedSourceRef.current = reviewStep.after
-          reviewDecorationRef.current = reviewDecorationIndex(reviewStep.after, parsed.document)
+          reviewDecorationRef.current = preparedReview?.index ?? reviewDecorationIndex(reviewStep.after, parsed.document)
           onDiagnosticsRef.current?.(parsed.diagnostics)
         }
         view.updateState(next)

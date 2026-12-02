@@ -36,6 +36,28 @@ async function waitForChangeCount(page: import('@playwright/test').Page, count: 
   await expect.poll(() => reviewChangeCount(page)).toBe(count)
 }
 
+test('resuming a saved suggestion with rapid multiline typing keeps every letter and the caret in the introduction', async ({ page }) => {
+  await page.goto('/demo')
+  await setTrackChanges(page)
+  const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'Drought phenotyping is a useful demonstration' })
+  await selectRenderedTextWithMouse(page, paragraph, 'a single runtime.')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type(' right here')
+  const wording = paragraph.locator('.dm-review-wording')
+  // Wait for the pending typing group to become a portable suggestion before resuming.
+  await expect(wording).toHaveText('right here')
+  const id = await wording.getAttribute('data-proposal-id')
+  const lines = ['First line of new evidence', 'Second line remains visible']
+  for (const line of lines) {
+    await page.keyboard.press('Enter')
+    await page.keyboard.type(line, { delay: 18 })
+  }
+  await expect(wording).toHaveText('right here' + lines.join(''))
+  await expect(wording).toHaveAttribute('data-proposal-id', id!)
+  await expect(wording.locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(2)
+  await expectManuscriptCaretIn(wording)
+})
+
 test('tracks a paragraph join without changing the earlier proposed paragraph', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n')

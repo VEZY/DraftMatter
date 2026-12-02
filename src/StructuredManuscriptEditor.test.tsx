@@ -14,6 +14,7 @@ import { StructuredManuscriptEditor, moveStructuredBlock, shouldRequestStructure
 import { manuscriptSchema } from './manuscriptSchema'
 import { extractExecutableCells } from './executionCells'
 import { createReviewAlternative, createReviewChange, createReviewThread } from './reviewOperations'
+import { amendReviewProposal } from './reviewMarkup'
 import { parseStructuredManuscript } from './structuredManuscript'
 import * as structuredManuscriptModule from './structuredManuscript'
 import { semanticManuscriptObjects } from './semanticObjects'
@@ -365,6 +366,36 @@ describe('full structured manuscript editor', () => {
     expect(view.dom.querySelector('.dm-review-proposal')?.textContent).toBe('s!')
   })
 
+  it('continues typing in saved multiline wording without reparsing the manuscript or changing the next paragraph', async () => {
+    const manuscript = '# Introduction\n\nOne last observation.\n\nWe asked whether it works.\n'
+    const author = { id: 'alice', name: 'Alice' }
+    const start = manuscript.indexOf('\n\nWe asked')
+    const initial = createReviewChange(manuscript, { start, end: start, kind: 'insert', author, proposal: '\n\nFirst line\n\nSecond line\n\nThird' })
+    const editor = createRef<StructuredManuscriptEditorHandle>(), changed = vi.fn(), outline = vi.fn()
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(<StructuredManuscriptEditor source={initial.document.source} ref={editor} onChange={changed}
+      suggestionMode suggestionAuthor={author} onOutlineChange={outline} />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const wording = view.dom.querySelector<HTMLElement>('[data-proposal-id]')!
+    const end = view.posAtDOM(wording.lastChild!, 'Third'.length)
+    await act(async () => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end))))
+    const parse = vi.spyOn(structuredManuscriptModule, 'parseStructuredManuscript')
+    outline.mockClear()
+    await act(async () => { for (const letter of ' line') view.dispatch(view.state.tr.insertText(letter)) })
+    expect(wording.textContent).toBe('First lineSecond lineThird line')
+    expect(view.state.selection.head).toBe(end + 5)
+    expect(changed).toHaveBeenCalledTimes(5)
+    const updated = editor.current!.source()
+    expect(updated).toBe(initial.document.source.replace('Third\n', 'Third line\n'))
+    expect(parse).not.toHaveBeenCalled()
+    expect(outline).not.toHaveBeenCalled()
+    await act(async () => { expect(editor.current!.undo()).toBe(true) })
+    expect(editor.current!.source()).toBe(updated.replace('Third line\n', 'Third lin\n'))
+    await act(async () => { expect(editor.current!.redo()).toBe(true) })
+    expect(editor.current!.source()).toBe(updated)
+    expect(view.state.selection.head).toBe(end + 5)
+  })
+
   it.each([
     ['local', 'backward'], ['local', 'forward'], ['shared', 'backward'], ['shared', 'forward'],
   ])('keeps the %s caret on the editable side of a %s deletion after capture', async (mode, direction) => {
@@ -546,6 +577,7 @@ describe('full structured manuscript editor', () => {
     expect(wording.closest('[contenteditable="true"]')).toBe(view.dom)
     const before = Y.encodeStateAsUpdate(shared)
     const position = view.posAtDOM(wording.firstChild!, 4)
+    const parse = vi.spyOn(structuredManuscriptModule, 'parseStructuredManuscript')
     await act(async () => {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position)))
       view.dispatch(view.state.tr.insertText('let'))
@@ -553,6 +585,7 @@ describe('full structured manuscript editor', () => {
     expect(view.dom.querySelector(`[data-proposal-id="${change.id}"]`)?.textContent).toBe('leaflet')
     expect(publish).toHaveBeenCalledOnce()
     expect(publish.mock.lastCall?.[0]).toContain('leaflet')
+    expect(parse).not.toHaveBeenCalled()
     expect(Y.encodeStateAsUpdate(shared)).toEqual(before)
   })
 
@@ -1055,6 +1088,18 @@ print("result")
 
     expect(editorRef.current?.scrollToNode(lowerSection.dataset.dmId!)).toBe(true)
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'center' })
+  })
+
+  it('renders prose containing a legacy empty point suggestion without a plus-minus button', async () => {
+    const base = 'We asked why.\n'
+    const author = { id: 'alice', name: 'Alice' }
+    const { document, change } = createReviewChange(base, { start: 0, end: 0, kind: 'insert', proposal: 'Note', author })
+    const stored = amendReviewProposal(document, change.id, author.id, '')
+    const onChange = vi.fn()
+    await act(async () => root.render(<StructuredManuscriptEditor source={stored} onChange={onChange} />))
+    expect(container.querySelector('.ProseMirror p')?.textContent).toBe('We asked why.')
+    expect(container.querySelector('.dm-review-point')).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('reuses review parsing on presentation rerenders and refreshes decorations for external source changes', async () => {

@@ -1,5 +1,5 @@
 import { sourceHash } from './document'
-import { parseLosslessPortableSource } from './portableSource'
+import { portableReviewAnchors } from './portableSource'
 import type { DocumentDiagnostic } from './types'
 
 export interface ReviewAnchor {
@@ -303,9 +303,7 @@ function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[]
 
 export function parseReviewMarkup(source: string): ReviewMarkupDocument {
   const diagnostics: DocumentDiagnostic[] = []
-  const semanticNodes = source.includes('.dm-anchor') ? parseLosslessPortableSource(source).semanticNodes : []
-  const anchors = semanticNodes
-    .filter((node) => node.kind === 'review-anchor')
+  const anchors = portableReviewAnchors(source)
     .map<ReviewAnchor>((node) => ({
       markerId: String(node.attributes.label ?? node.id.slice('anchor:'.length)),
       anchorId: String(node.attributes.anchor ?? ''),

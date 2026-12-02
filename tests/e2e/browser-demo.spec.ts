@@ -414,6 +414,39 @@ async function joinSuggestedIntroLines(page: Page) {
   return { previous, following, wording, clickBeforeW, originalFollowing }
 }
 
+for (const finish of ['last suggested letter', 'start of the following paragraph'] as const) {
+  test(`deleting all three suggested lines through the ${finish} leaves ordinary prose and no point suggestion`, async ({ page }) => {
+    const { previous, following, wording, originalFollowing } = await joinSuggestedIntroLines(page)
+    await page.keyboard.press('Enter')
+    const changeId = await wording.getAttribute('data-proposal-id')
+    const card = page.locator(`[data-review-balloon="${changeId}"]`)
+    await expect(wording).toHaveText('UnoTwoEnd')
+    await wording.scrollIntoViewIfNeeded()
+    const from = await renderedGlyph(wording, 'Uno')
+    const to = finish === 'last suggested letter'
+      ? await renderedGlyph(wording, 'End', true)
+      : await renderedGlyph(following, 'We asked')
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 10 })
+    await page.mouse.up()
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString().replace(/\s/g, ''))).toBe('UnoTwoEnd')
+    await page.keyboard.press('Backspace')
+    await expect(card).toHaveCount(0)
+    await expect(previous.locator('.dm-review-wording, .dm-review-point')).toHaveCount(0)
+    await expect(following.locator('.dm-review-point')).toHaveCount(0)
+    await expect(following).toHaveText(originalFollowing)
+    await expect(previous.locator('xpath=following-sibling::p[1]')).toHaveText(originalFollowing)
+    await expect(page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })).toHaveCount(0)
+    await expectManuscriptCaretIn(previous)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(wording).toHaveText('UnoTwoEnd')
+    await expect(following).toHaveText(originalFollowing)
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(card).toHaveCount(0)
+  })
+}
+
 for (const returnToJoin of ['immediately', 'after clicking the W again', 'after moving right and left'] as const) {
   test(`Enter at a tracked paragraph join restores one break ${returnToJoin} and keeps subsequent edits in the introduction`, async ({ page }) => {
     const { previous, following, wording, clickBeforeW, originalFollowing } = await joinSuggestedIntroLines(page)

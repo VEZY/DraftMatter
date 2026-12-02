@@ -210,8 +210,9 @@ function nestedPreview(document: ReviewMarkupDocument, change: ReviewChange, wor
   return applyPatches(wording, patches)
 }
 
-export function projectPortableReviewSource(source: string, options: ReviewProjectionOptions): ReviewProjectionResult {
-  const review = parseReviewMarkup(source)
+export function projectPortableReviewSource(input: string | ReviewMarkupDocument, options: ReviewProjectionOptions): ReviewProjectionResult {
+  const review = typeof input === 'string' ? parseReviewMarkup(input) : input
+  const source = review.source
   const baseDiagnostics = review.diagnostics.filter((diagnostic) => diagnostic.level !== 'info')
   const sectionPatch = review.sectionStart !== undefined
     ? [{ start: review.sectionStart, end: review.sectionEnd ?? source.length, replacement: '' }]

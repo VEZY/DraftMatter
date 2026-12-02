@@ -15,6 +15,31 @@ interface SelectedWording {
   to: number
 }
 
+/** A mouse drag over all the proposed lines may end just before the next paragraph's
+ * first character. In that case the selection still represents the proposed paragraph. */
+export function selectedWholeInsertion(state: EditorState) {
+  const { from, to, $from, $to, empty } = state.selection
+  if (empty || !$from.depth || !$to.depth) return
+  const first = $from.index(0), last = $to.index(0)
+  if (last > first + 1) return
+  let insertion: { id: string; pos: number; paragraph: boolean } | undefined
+  let otherContent = false
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.type === manuscriptSchema.nodes.review_anchor) return false
+    if (node.type === manuscriptSchema.nodes.review_wording && node.attrs.insertion && !node.attrs.nested
+      && from <= pos + 1 && to >= pos + node.nodeSize - 1) {
+      if (insertion) otherContent = true
+      insertion = { id: node.attrs.changeId, pos, paragraph: Boolean(node.attrs.prefix) }
+      return false
+    }
+    if (node.isLeaf) otherContent = true
+  })
+  if (!insertion || otherContent) return
+  if (last !== first && (!insertion.paragraph || state.doc.resolve(insertion.pos).index(0) !== first
+    || $to.parent.type !== manuscriptSchema.nodes.paragraph || $to.parentOffset !== 0)) return
+  return insertion
+}
+
 function selectedWordingParts(state: EditorState, superseded: readonly { from: number; to: number }[]) {
   const { $from, $to, from, to } = state.selection
   if (from === to || !$from.depth || !$to.depth) return
