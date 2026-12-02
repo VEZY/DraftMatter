@@ -66,7 +66,7 @@ test('a coauthor can reject or accept a proposed figure removal from another bro
     await setTrackChanges(author)
     for (const decision of ['Reject', 'Accept']) {
       await author.bringToFront()
-      await author.locator('.structured-figure-label').click()
+      await author.locator('.structured-figure-media img').click()
       await author.keyboard.press('Backspace')
       const card = reviewer.locator('.portable-review-card').filter({ hasText: 'Bea Stone' })
       await expect(card).toHaveCount(1)

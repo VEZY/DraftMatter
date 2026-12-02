@@ -92,7 +92,7 @@ test.describe('ordinary writing and portable figure files', () => {
     const artifactsDirectory = resolve('test-results/writing-workspace')
     await mkdir(artifactsDirectory, { recursive: true })
     await page.screenshot({ path: resolve(artifactsDirectory, 'toolbar-and-manuscript.png') })
-    await expect(manuscript.locator('.structured-figure-label')).toContainText('Figure 1')
+    await expect(manuscript.locator('figcaption:visible').first()).toContainText('Figure 1')
     await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Files', exact: true }).click()
     const files = page.getByRole('complementary', { name: 'Project files', exact: true })
     await files.getByRole('button', { name: 'Expand figures', exact: true }).click()

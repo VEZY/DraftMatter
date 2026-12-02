@@ -19,7 +19,7 @@ import { parseLosslessPortableSource } from './portableSource'
 import { buildReviewConflictGraph, conflictingChangeIds } from './reviewConflicts'
 import { projectPortableAcceptedBase } from './reviewProjector'
 export { materializeResolvedSuggestions } from './reviewProjector'
-import { reanchorPortableReviews } from './reviewReanchor'
+import { reanchorPortableReviews, reviewAnchorContext } from './reviewReanchor'
 
 export interface ReviewAuthorIdentity {
   id: string
@@ -285,18 +285,6 @@ function literalBlock(className: string, content: string, ending: string) {
   return `${fence}{.${className}}${ending}${content}${ending}${fence}${ending}`
 }
 
-function stripAnchorMarkup(value: string) {
-  return value.replace(/\[\]\{[^}\r\n]*\.dm-anchor\b[^}\r\n]*\}/g, '')
-}
-
-function anchorContext(source: string, start: number, end: number): ReviewAnchorContext {
-  const manuscriptEnd = parseReviewMarkup(source).sectionStart ?? source.length
-  const prefix = stripAnchorMarkup(source.slice(Math.max(0, start - 256), start)).slice(-64)
-  const quote = stripAnchorMarkup(source.slice(start, end))
-  const suffix = stripAnchorMarkup(source.slice(end, Math.min(manuscriptEnd, end + 256))).slice(0, 64)
-  return { quote, prefix, suffix }
-}
-
 function anchorContextBlocks(context: ReviewAnchorContext, ending: string) {
   return `${literalBlock('dm-anchor-quote', context.quote, ending)}${literalBlock('dm-anchor-prefix', context.prefix, ending)}${literalBlock('dm-anchor-suffix', context.suffix, ending)}`
 }
@@ -404,7 +392,7 @@ export function createReviewThread(source: string, request: CreateReviewThreadRe
     : `${source.slice(0, request.start)}${startMarker}${source.slice(request.start, request.end)}${marker(endMarkerId!, anchorId, 'end')}${source.slice(request.end)}`
   const anchoredDocument = parseReviewMarkup(anchored)
   const ending = lineEnding(anchored)
-  const context = anchorContext(source, request.start, request.end)
+  const context = reviewAnchorContext(original, request.start, request.end)
   const additions = `${existingAuthor ? '' : authorRecord(request.author, timestamp, ending)}${threadRecord(threadId, anchorId, request.author.id, request.message, context, timestamp, ending, request.proposalTarget)}`
   const updated = parseReviewMarkup(appendSectionRecords(anchoredDocument, additions))
   assertWritable(updated)
@@ -521,7 +509,7 @@ export function createReviewChange(source: string, request: CreateReviewChangeRe
     request.kind,
     request.kind === 'delete' ? undefined : request.proposal,
     request.rationale,
-    anchorContext(source, request.start, request.end),
+    reviewAnchorContext(original, request.start, request.end),
     timestamp,
     ending,
     request.rebasedFrom,
@@ -554,7 +542,7 @@ export function createReviewAlternative(
   requireUniqueIds(document, [alternativeId, ...(existingAuthor ? [] : [request.author.id])])
   const range = document.ranges.find((candidate) => candidate.anchorId === original.anchorId && candidate.complete)
   const context = original.anchorContext ?? (range
-    ? anchorContext(document.source, range.start, range.end)
+    ? reviewAnchorContext(document, range.start, range.end)
     : undefined)
   if (!context) throw new ReviewOperationError('review-anchor-context-missing', `Review change ${request.changeId} has no reusable anchor context.`)
   const ending = lineEnding(document.source)

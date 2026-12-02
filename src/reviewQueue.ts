@@ -24,12 +24,13 @@ export interface ReviewQueueFilters {
   includeDeleted?: boolean
 }
 
+export function whitespaceReviewLabel(text: string) {
+  if (text.length && !text.trim()) return /[\r\n]/.test(text) ? 'Paragraph break' : 'Space'
+}
+
 function plainExcerpt(source: string, start: number, end: number) {
-  const selected = source.slice(start, end)
-    .replace(/\[\]\{[^}\r\n]*\.dm-anchor\b[^}\r\n]*\}/g, '')
-    .replace(/[\r\n]+/g, ' ')
-    .trim()
-  return selected || 'Point review'
+  const selected = source.slice(start, end).replace(/\[\]\{[^}\r\n]*\.dm-anchor\b[^}\r\n]*\}/g, '')
+  return whitespaceReviewLabel(selected) ?? (selected.replace(/[\r\n]+/g, ' ').trim() || 'Point review')
 }
 
 export function buildReviewQueue(document: ReviewMarkupDocument, filters: ReviewQueueFilters = {}) {

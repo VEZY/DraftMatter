@@ -3,7 +3,7 @@ import './manuscriptLineNumbers.css'
 const proseBlocks = 'p[data-dm-id], .structured-heading-content, figcaption'
 const inlineControls = 'button, [hidden], [aria-hidden="true"], .sr-only, .katex-mathml'
 
-function lineCenters(block: HTMLElement, range: Range) {
+function appendLineCenters(block: HTMLElement, range: Range, lines: number[]) {
   const document = block.ownerDocument
   const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) => !node.textContent?.trim() || node.parentElement?.closest(inlineControls)
@@ -18,14 +18,13 @@ function lineCenters(block: HTMLElement, range: Range) {
   }
   const style = getComputedStyle(block)
   const lineHeight = parseFloat(style.lineHeight) || 1.2 * parseFloat(style.fontSize)
-  // Inline citations, marks and superscripts can have different baselines on the same row.
+  // Marks can have different baselines. A tracked join can also put the end
+  // of one paragraph and the start of the next on the same visible row.
   const tolerance = lineHeight * 0.45
-  const lines: number[] = []
   for (const center of centers.sort((a, b) => a - b)) {
     const previous = lines.at(-1)
-    if (previous === undefined || center - previous > tolerance) lines.push(center)
+    if (previous === undefined || Math.abs(center - previous) > tolerance) lines.push(center)
   }
-  return lines
 }
 
 export function mountManuscriptLineNumbers(host: HTMLElement, editor: HTMLElement) {
@@ -44,9 +43,10 @@ export function mountManuscriptLineNumbers(host: HTMLElement, editor: HTMLElemen
     frame = undefined
     if (!editor.isConnected) return
     const origin = gutter.getBoundingClientRect().top
-    const positions = [...editor.querySelectorAll<HTMLElement>(proseBlocks)]
-      .filter(block => !block.closest('table, .semantic-object-inspector'))
-      .flatMap(block => lineCenters(block, range))
+    const positions: number[] = []
+    for (const block of editor.querySelectorAll<HTMLElement>(proseBlocks)) {
+      if (!block.closest('table, .semantic-object-inspector')) appendLineCenters(block, range, positions)
+    }
     while (gutter.childElementCount > positions.length) gutter.lastElementChild?.remove()
     positions.forEach((position, index) => {
       let marker = gutter.children[index] as HTMLElement | undefined

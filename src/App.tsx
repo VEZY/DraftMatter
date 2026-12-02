@@ -119,6 +119,7 @@ import { rememberLocalProject } from './localProjectCatalogue'
 import { desktopLaunchUrl } from './desktopLaunch'
 import { StartCollaborationDialog, type StartCollaborationResult } from './StartCollaborationDialog'
 import { KernelConsole, type KernelCellFailure, type KernelConsoleRestartEpochs, type KernelConsoleStatus, type KernelConsoleStatuses } from './KernelConsole'
+import { DESKTOP_RESULT_NOTE } from './retainedOutputPresentation'
 import { ManagedCodeCellEditor } from './ManagedCodeCellEditor'
 import sampleFigure from './fixtures/canopy-response.svg?raw'
 import completeExampleSource from './fixtures/projects/alpha-article/paper.qmd?raw'
@@ -6270,15 +6271,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }}>Go to cell {lastRunAll.problemCellId}</button>}
     {currentRunEvidence && <span>{currentRunEvidence.problem ?? 'All results are up to date.'}</span>}
   </div>
-  const renderManagedEditor = (cell: ExecutableCell, inline = false, inFigure = false) => (
-    <ManagedCodeCellEditor key={cell.id} cell={cell} inline={inline} focusOnOpen={inline && !inFigure} initiallyOpen={cell.role === 'setup'}
+  const renderManagedEditor = (cell: ExecutableCell, inline = false, inOutput = false) => (
+    <ManagedCodeCellEditor key={cell.id} cell={cell} inline={inline} focusOnOpen={inline && !inOutput} initiallyOpen={cell.role === 'setup'}
       readOnly={!canEditCellSource}
       readOnlyMessage={!desktopSession ? executionBoundaryKind === 'template' ? 'Template source · make a project copy to edit' : sharedManuscript ? 'Shared source · read only' : 'Portable source · view only in browser' : undefined}
-      sourceNote={inFigure ? (
-        executionBoundaryKind === 'template' ? 'Make a copy to edit or run this code.'
-          : !desktopSession ? canEditCellSource ? 'Open a local copy in DraftMatter Desktop to run this code.' : 'Code is read-only here. Run it in a local copy in DraftMatter Desktop.'
-          : !canEditCellSource ? 'Code is read-only.' : undefined
-      ) : !desktopSession && (inline || sharedManuscript) ? 'Open in the desktop app to update the result.' : undefined}
+      sourceNote={!inOutput && !desktopSession && (inline || sharedManuscript) ? DESKTOP_RESULT_NOTE : undefined}
       onSave={(id, next, previous) => savePanelManagedCell(id, next, previous, inline)}
       onRun={desktopSession && canEditCellSource ? async (id, savedSource) => {
         const projection = cleanExecutionProjection(manuscriptSourceRef.current)
@@ -6904,7 +6901,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               suggestionAuthor={activeReviewAuthor}
               onSuggestionCapture={(message) => setToast(message)}
               onCopyReference={copyPortableReference}
-              renderFigureSource={(cellId) => {
+              renderOutputSource={(cellId) => {
                 const cell = executableCells.find(candidate => candidate.id === cellId)
                 return cell ? renderManagedEditor(cell, true, true) : null
               }}

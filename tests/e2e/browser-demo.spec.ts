@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createReviewChange } from '../../src/reviewOperations'
 import { setTrackChanges, showWritingTools } from './writing-tools'
@@ -260,9 +260,11 @@ test('Enter at the end of the introduction starts an editable tracked paragraph'
   await page.keyboard.press('Enter')
   const wording = first.locator('.dm-review-wording.dm-review-paragraph')
   await expectManuscriptCaretIn(wording)
-  await expect(first.locator('.dm-review-paragraph')).toHaveCSS('display', 'block')
   await page.keyboard.type(firstLine)
   await expect(wording).toHaveText(firstLine)
+  const lastOriginalWord = await renderedGlyph(first, 'a single runtime.', true)
+  const firstProposedWord = await renderedGlyph(wording, firstLine)
+  expect(firstProposedWord.y - lastOriginalWord.y).toBeGreaterThan(10)
   await page.keyboard.press('Enter')
   await expect(wording.locator('br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
   await page.keyboard.type(nextLine)
@@ -283,6 +285,215 @@ test('Enter at the end of the introduction starts an editable tracked paragraph'
   await expect(accepted).toContainText(nextLine)
   await expect(accepted.locator('br')).toHaveCount(1)
   await expect(second).toContainText('We asked whether')
+})
+
+async function renderedGlyph(target: Locator, text: string, last = false) {
+  return target.evaluate((element, query) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text
+      const start = node.data.indexOf(query.text)
+      if (start < 0) continue
+      const offset = start + (query.last ? query.text.length - 1 : 0)
+      const range = document.createRange()
+      range.setStart(node, offset)
+      range.setEnd(node, offset + 1)
+      const { left, right, y, height } = range.getBoundingClientRect()
+      return { x: query.last ? right - 0.5 : left + 0.5, y: y + height / 2 }
+    }
+    throw new Error('Missing visible text: ' + query.text)
+  }, { text, last })
+}
+
+for (const decision of ['Accept', 'Reject'] as const) {
+  test(`Backspace before We asked joins three nonempty suggested lines to the original paragraph, then ${decision.toLowerCase()} the join`, async ({ page }) => {
+    await page.goto('/demo')
+    await setTrackChanges(page)
+    const paragraphs = page.locator('.structured-editor-content > p')
+    const previous = paragraphs.filter({ hasText: 'Drought phenotyping is a useful demonstration' })
+    const following = paragraphs.filter({ hasText: 'We asked whether a synthetic' })
+    const wording = previous.locator('.dm-review-wording')
+    await selectRenderedTextWithMouse(page, previous, 'a single runtime.')
+    await page.keyboard.press('ArrowRight')
+    for (const line of ['First line', 'Second line', 'Third line']) {
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(line)
+    }
+    await expect(wording).toHaveText('First lineSecond lineThird line')
+    await expect(wording.locator('br')).toHaveCount(2)
+    const changeId = await wording.getAttribute('data-proposal-id')
+
+    // Click the leading half of the W. Entering the suggestion or clicking a
+    // trailing blank line exercises a different Backspace command.
+    await following.scrollIntoViewIfNeeded()
+    const w = await renderedGlyph(following, 'We asked')
+    await page.mouse.click(w.x, w.y)
+    await expect.poll(() => following.evaluate(p => {
+      const selection = getSelection()
+      return selection?.isCollapsed && p.contains(selection.focusNode)
+        && selection.focusOffset === 0 && selection.focusNode?.textContent?.startsWith('We asked')
+    })).toBe(true)
+    await page.keyboard.press('Backspace')
+    const boundary = page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })
+    await expect(boundary).toHaveCount(1)
+    await expect.poll(async () => {
+      const last = await renderedGlyph(wording, 'Third line', true)
+      const first = await renderedGlyph(following, 'We asked')
+      return Math.abs(first.y - last.y)
+    }).toBeLessThan(3)
+    // The pending join still has two paragraphs in the editor model. Its
+    // single visible line must have just one manuscript line number.
+    const lineNumbers = page.locator('.manuscript-line-gutter > span')
+    await expect.poll(async () => {
+      const { y } = await renderedGlyph(following, 'We asked')
+      return lineNumbers.evaluateAll((markers, row) => markers.filter(marker => {
+        const { top, height } = marker.getBoundingClientRect()
+        return Math.abs(top + height / 2 - row) < 3
+      }).length, y)
+    }).toBe(1)
+
+    await page.keyboard.press('Backspace')
+    await expect(wording).toHaveText('First lineSecond lineThird lin')
+    await expectManuscriptCaretIn(wording)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(wording).toHaveText('First lineSecond lineThird line')
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(wording).toHaveText('First lineSecond lineThird lin')
+    await expect(following).toContainText('We asked whether')
+
+    await boundary.locator('.proposal-option').click()
+    await boundary.getByRole('button', { name: decision, exact: true }).click()
+    await expect(boundary).toHaveCount(0)
+    const insertion = page.locator(`[data-review-balloon="${changeId}"]`)
+    await insertion.locator('.proposal-option').click()
+    await insertion.getByRole('button', { name: 'Accept', exact: true }).click()
+    await expect(insertion).toHaveCount(0)
+
+    const viewSource = page.locator('.panel-footer').getByRole('button', { name: 'View source', exact: true })
+    if (!await viewSource.isVisible()) {
+      await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Outline', exact: true }).click()
+    }
+    await viewSource.click()
+    const source = page.getByRole('dialog', { name: 'Portable source inspector' }).locator('pre')
+    await expect.poll(() => source.textContent()).toContain(decision === 'Accept'
+      ? 'Third linWe asked whether' : 'Third lin\n\nWe asked whether')
+  })
+}
+
+async function joinSuggestedIntroLines(page: Page) {
+  await page.goto('/demo')
+  await setTrackChanges(page)
+  const paragraphs = page.locator('.structured-editor-content > p')
+  const previous = paragraphs.filter({ hasText: 'Drought phenotyping is a useful demonstration' })
+  const following = paragraphs.filter({ hasText: 'intermittent-drought treatment altered canopy expansion' })
+  const wording = previous.locator('.dm-review-wording')
+  await selectRenderedTextWithMouse(page, previous, 'a single runtime.')
+  await page.keyboard.press('ArrowRight')
+  for (const line of ['Uno', 'Two', 'End']) {
+    await page.keyboard.press('Enter')
+    await page.keyboard.type(line)
+  }
+  await expect(wording).toHaveText('UnoTwoEnd')
+  const clickBeforeW = async () => {
+    await following.scrollIntoViewIfNeeded()
+    const glyph = await renderedGlyph(following, 'We asked')
+    await page.mouse.click(glyph.x, glyph.y)
+  }
+  // The caret must really be just before W, including when a margin card has
+  // just appeared after the final keystroke.
+  await expect(async () => {
+    await clickBeforeW()
+    expect(await following.evaluate(p => {
+      const selection = getSelection()
+      return selection?.isCollapsed && p.contains(selection.focusNode)
+        && selection.focusOffset === 0 && selection.focusNode?.textContent?.startsWith('We asked')
+    })).toBe(true)
+  }).toPass({ timeout: 4000 })
+  const originalFollowing = await following.innerText()
+  await page.keyboard.press('Backspace')
+  return { previous, following, wording, clickBeforeW, originalFollowing }
+}
+
+for (const returnToJoin of ['immediately', 'after clicking the W again', 'after moving right and left'] as const) {
+  test(`Enter at a tracked paragraph join restores one break ${returnToJoin} and keeps subsequent edits in the introduction`, async ({ page }) => {
+    const { previous, following, wording, clickBeforeW, originalFollowing } = await joinSuggestedIntroLines(page)
+    if (returnToJoin === 'after clicking the W again') await clickBeforeW()
+    if (returnToJoin === 'after moving right and left') {
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('ArrowLeft')
+    }
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('XYZ')
+    await expect(following).toHaveText('XYZ' + originalFollowing)
+    await expectManuscriptCaretIn(following)
+    // Splitting the line again restores the two original blocks (and three
+    // suggested lines). A fresh empty block here leaves a visible extra gap.
+    await expect(previous.locator('xpath=following-sibling::p[1]')).toHaveText('XYZ' + originalFollowing)
+    await expect(wording.locator('br')).toHaveCount(2)
+    await expect(page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })).toHaveCount(0)
+
+    for (const prefix of ['XY', 'X', '']) {
+      await page.keyboard.press('Backspace')
+      await expect(following).toHaveText(prefix + originalFollowing)
+      await expectManuscriptCaretIn(following)
+    }
+    await page.keyboard.press('Backspace')
+    await expect.poll(async () => Math.abs(
+      (await renderedGlyph(wording, 'End', true)).y - (await renderedGlyph(following, 'We asked')).y,
+    )).toBeLessThan(3)
+    for (const remaining of ['Uno\nTwo\nEn', 'Uno\nTwo\nE', 'Uno\nTwo\n', 'Uno\nTwo', 'Uno\nTw', 'Uno\nT', 'Uno\n', 'Uno', 'Un', 'U']) {
+      await page.keyboard.press('Backspace')
+      await expect.poll(() => wording.evaluate(span => Array.from(span.childNodes, node => {
+        if (node instanceof Element && node.classList.contains('ProseMirror-trailingBreak')) return ''
+        return node.nodeName === 'BR' ? '\n' : node.textContent
+      }).join(''))).toBe(remaining)
+      await expectManuscriptCaretIn(previous)
+    }
+    await page.keyboard.press('Backspace')
+    await expect.poll(async () => (await wording.allTextContents()).join('')).toBe('')
+    await expectManuscriptCaretIn(previous)
+    await expect(following).toHaveText(originalFollowing)
+    await page.keyboard.type('Q')
+    await expect(previous.locator('.dm-review-wording')).toContainText('Q')
+    await expectManuscriptCaretIn(previous)
+    // Remove the replacement and then the original proposed Enter as well.
+    // The existing paragraph break remains the only pending deletion.
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Backspace')
+    await expect(wording).toHaveCount(0)
+    await expect.poll(async () => Math.abs(
+      (await renderedGlyph(previous, 'a single runtime.', true)).y - (await renderedGlyph(following, 'We asked')).y,
+    )).toBeLessThan(3)
+    await expect(following).toHaveText(originalFollowing)
+  })
+}
+
+test('one arrow crosses a character at a tracked join between a suggestion and ordinary text', async ({ page }) => {
+  const { previous, following, wording } = await joinSuggestedIntroLines(page)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.type('!')
+  await expect(wording).toHaveText('UnoTwoEn!d')
+  await expectManuscriptCaretIn(previous)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type('?')
+  await expect(following).toContainText('W?e asked')
+  await expectManuscriptCaretIn(following)
+})
+
+test('types at the joined W and keeps deleting there after the typing pause', async ({ page }) => {
+  const { previous, following } = await joinSuggestedIntroLines(page)
+  const seam = async () => (await previous.textContent())! + await following.textContent()
+  await page.keyboard.type('XYZ')
+  await expect.poll(seam).toContain('EndXYZWe asked')
+  await expect(page.locator('.dm-review-pending')).toHaveCount(0)
+  for (const remaining of ['EndXY', 'EndX', 'End', 'En']) {
+    await page.keyboard.press('Backspace')
+    await expect.poll(seam).toContain(remaining + 'We asked')
+  }
+  await page.keyboard.type('!')
+  await expect.poll(seam).toContain('En!We asked')
+  await expect(page.getByText(/captured as one portable suggestion/i)).toHaveCount(0)
 })
 
 test('Backspace on a clicked blank line returns to the preceding line of the same suggestion', async ({ page }) => {

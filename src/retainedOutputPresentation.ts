@@ -1,6 +1,8 @@
 import { embeddedExecutionImageFromHtml, executionTableFromHtml } from './outputRenderer'
 import { isPipeTableSeparator, parseTableCaptionLine } from './tableSyntax'
 
+export const DESKTOP_RESULT_NOTE = 'Open in the desktop app to update the result.'
+
 export interface RetainedOutputPresentation {
   kind: 'image' | 'table' | 'markdown'
   label?: string
@@ -63,6 +65,15 @@ export function retainedOutputPresentation(markdown: string, declaredKind?: unkn
   if (embeddedExecutionImageFromHtml(body)) return { kind: 'image', unnumbered: false }
   const table = tablePresentation(body)
   if (table) return table
-  if (executionTableFromHtml(body)) return { kind: 'table', unnumbered: false }
+  if (executionTableFromHtml(body)) {
+    const caption = parseTableCaptionLine(body.split(/\r\n|\n|\r/).at(-1) ?? '')
+    return {
+      kind: 'table',
+      label: caption?.label ?? undefined,
+      caption: caption?.captionMarkdown || undefined,
+      sourceAttributes: caption?.sourceAttributes ?? undefined,
+      unnumbered: isExplicitlyUnnumbered(caption?.sourceAttributes),
+    }
+  }
   return { kind: declaredKind === 'table' ? 'table' : declaredKind === 'image' ? 'image' : 'markdown', unnumbered: false }
 }

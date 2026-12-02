@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import identicalSource from './fixtures/portable/25-review-identical.qmd?raw'
-import { createReviewThread } from './reviewOperations'
+import { createReviewChange, createReviewThread } from './reviewOperations'
 import { parseReviewMarkup } from './reviewMarkup'
 import { placePortableReviewAtQuote, placePortableReviewCandidate, reanchorPortableReviews } from './reviewReanchor'
 
@@ -32,6 +32,31 @@ function removeMarkers(input: string, anchorId = 'dm-anchor-response') {
 }
 
 describe('review re-anchoring after external edits', () => {
+  it('keeps only manuscript text as context when revising a tracked paragraph boundary', () => {
+    const body = 'Our first observation.\n\nWe asked why.\n\n## Methods\n\n'
+    const author = { id: 'alice', name: 'Alice' }
+    const leftEnd = body.indexOf('\n')
+    const lines = createReviewChange(body, {
+      kind: 'insert', start: leftEnd, end: leftEnd, proposal: '\n\nOne last observation', author,
+    })
+    const rightStart = lines.document.source.indexOf('We asked why.')
+    const join = createReviewChange(lines.document.source, {
+      kind: 'delete', start: rightStart - 2, end: rightStart, author,
+    })
+    const point = join.document.source.indexOf('We asked why.')
+    const next = createReviewChange(join.document.source, {
+      kind: 'insert', start: point, end: point, proposal: 'Again ', author,
+    })
+    const split = body.indexOf('We asked why.')
+    const expected = { quote: '', prefix: body.slice(0, split), suffix: body.slice(split) }
+    expect(next.change.anchorContext).toEqual(expected)
+
+    const recovered = reanchorPortableReviews(removeMarkers(next.document.source, next.change.anchorId))
+    expect(recovered).toMatchObject({ recovered: 1, unresolved: 0 })
+    const change = recovered.document.changes.find(candidate => candidate.id === next.change.id)!
+    expect(change.anchorContext).toEqual(expected)
+  })
+
   it('recovers a shifted range from unique quote context and keeps the thread payload unchanged', () => {
     const created = createdThread()
     const externallyEdited = removeMarkers(created.document.source).replace('## Results\n\n', '## Results\n\nAfter irrigation, ')

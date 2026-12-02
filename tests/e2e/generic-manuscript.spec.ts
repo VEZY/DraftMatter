@@ -167,7 +167,7 @@ test.describe('DM-P1-03 generic portable manuscript', () => {
     await expect.poll(async () => manuscript.getByRole('img', { name: 'Revised canopy response' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
     await expect(manuscript.locator('#fig-trajectory')).toHaveScreenshot('semantic-figure.png')
 
-    await manuscript.getByRole('button', { name: 'Edit table tbl-canopy details' }).click()
+    await manuscript.getByRole('button', { name: 'Edit Table 1' }).click()
     await manuscript.getByRole('textbox', { name: 'Table caption' }).fill('Revised **monthly canopy index**.')
     await manuscript.getByRole('textbox', { name: 'Table label' }).fill('tbl-response')
     await manuscript.locator('#tbl-canopy').evaluate((element) => element.scrollIntoView({ block: 'center' }))

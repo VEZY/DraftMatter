@@ -142,6 +142,93 @@ test('two collaborators see one amended replacement and stay at the passage unde
   }
 })
 
+test('a coauthor can reject and then accept a join after three suggested lines without losing the next paragraph', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!, '# Study\n\nFirst passage.\n\nWe asked why.\n')
+  try {
+    const author = await shared.open('owner'), reviewer = await shared.open('editor')
+    const paragraphs = (page: Page) => page.locator('.structured-editor-content > p')
+    const joinCard = (page: Page) => page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })
+    await author.bringToFront()
+    await setTrackChanges(author)
+    await selectRenderedTextWithMouse(author, paragraphs(author).first(), 'First passage.')
+    await author.keyboard.press('ArrowRight')
+    for (const line of ['note one', 'note two', 'note three']) {
+      await author.keyboard.press('Enter')
+      await author.keyboard.type(line)
+    }
+
+    for (const decision of ['Reject', 'Accept'] as const) {
+      await author.bringToFront()
+      await selectRenderedTextWithMouse(author, paragraphs(author).filter({ hasText: 'We asked' }), 'We')
+      await author.keyboard.press('ArrowLeft')
+      await author.keyboard.press('Backspace')
+      const card = joinCard(reviewer)
+      await expect(card).toHaveCount(1)
+      await reviewer.bringToFront()
+      await card.locator('.proposal-option').click()
+      await card.getByRole('button', { name: decision, exact: true }).click()
+      await expect(joinCard(author)).toHaveCount(0)
+      await expect(paragraphs(author)).toHaveCount(decision === 'Reject' ? 2 : 1)
+    }
+    const wording = reviewer.locator('[data-review-balloon]').filter({ hasText: 'note three' })
+    await expect(wording).toContainText('Alice Green')
+    await wording.locator('.proposal-option').click()
+    await wording.getByRole('button', { name: 'Accept', exact: true }).click()
+    const lateReader = await shared.open('viewer')
+    for (const page of [author, reviewer, lateReader]) {
+      await expect(page.locator('[data-review-balloon]')).toHaveCount(0)
+      await expect(paragraphs(page).first()).toHaveText('First passage.')
+      await expect(paragraphs(page).last()).toContainText('note threeWe asked why.')
+      await expect(page.locator('.structured-editor-content')).toContainText('note one')
+      await expect(page.locator('.structured-editor-content')).toContainText('note two')
+    }
+  } finally { await shared.close() }
+})
+
+test('a shared author can split their pending join and keep typing before the original paragraph after a peer edit', async ({ browser, baseURL }) => {
+  const shared = await startSharedManuscript(browser, baseURL!,
+    '# Introduction\n\nOur first observation.\n\nWe asked why.\n\n## Methods\n\nThe protocol was recorded.\n')
+  try {
+    const author = await shared.open('owner'), peer = await shared.open('editor')
+    const editor = (page: Page) => page.locator('.structured-editor-content')
+    const passage = (page: Page, text: string) => editor(page).locator(':scope > p').filter({ hasText: text })
+    const join = (page: Page) => page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })
+    await author.bringToFront()
+    await setTrackChanges(author)
+    await selectRenderedTextWithMouse(author, passage(author, 'Our first observation.'), 'observation.')
+    await author.keyboard.press('ArrowRight')
+    for (const line of ['note one', 'note two', 'One last observation']) {
+      await author.keyboard.press('Enter')
+      await author.keyboard.type(line)
+    }
+    await selectRenderedTextWithMouse(author, passage(author, 'We asked why.'), 'We')
+    await author.keyboard.press('ArrowLeft')
+    await author.keyboard.press('Backspace')
+    await expect(join(peer)).toHaveCount(1)
+
+    await peer.bringToFront()
+    await selectRenderedTextWithMouse(peer, passage(peer, 'The protocol was recorded.'), 'recorded')
+    await peer.keyboard.type('revised')
+    await expect.poll(() => manuscriptText(passage(author, 'The protocol'))).toBe('The protocol was revised.')
+    await author.bringToFront()
+    await author.keyboard.press('Enter')
+    await expect(join(peer)).toHaveCount(0)
+    await author.keyboard.type('AgaiX')
+    const following = passage(author, 'We asked why.')
+    await expect(following.locator('.dm-review-wording')).toHaveText('AgaiX')
+    await author.keyboard.press('Backspace')
+    await author.keyboard.type('n ')
+    const lateViewer = await shared.open('viewer')
+    for (const page of [author, peer, lateViewer]) {
+      await expect(join(page)).toHaveCount(0)
+      await expect(page.locator('[data-review-balloon]')).toHaveCount(2)
+      await expect.poll(() => manuscriptText(passage(page, 'We asked why.'))).toBe('Again We asked why.')
+      await expect(passage(page, 'One last observation')).not.toContainText('Again')
+      await expect.poll(() => manuscriptText(passage(page, 'The protocol'))).toBe('The protocol was revised.')
+    }
+  } finally { await shared.close() }
+})
+
 test('accepting immediately after typing includes the latest shared wording', async ({ browser, baseURL }) => {
   const shared = await startSharedManuscript(browser, baseURL!, '# Measurements\n\nWe recorded one mark.\n')
   try {

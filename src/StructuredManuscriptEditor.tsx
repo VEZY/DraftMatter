@@ -12,7 +12,7 @@ import { closeHistory, history, isHistoryTransaction, redoNoScroll as historyRed
 import { keymap } from 'prosemirror-keymap'
 import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { Fragment, Slice, type Mark as ProseMirrorMark, type Node as ProseMirrorNode } from 'prosemirror-model'
-import { EditorState, NodeSelection, TextSelection, type Command, type Plugin, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, TextSelection, type Command, type Plugin, type Selection as EditorSelection, type Transaction } from 'prosemirror-state'
 import { tableEditing } from 'prosemirror-tables'
 import { Decoration, DecorationSet, EditorView, type MarkView, type NodeView } from 'prosemirror-view'
 import { baseKeymap, chainCommands } from 'prosemirror-commands'
@@ -25,17 +25,18 @@ import { inferPublishedValueLanguage } from './publishedValueHints'
 import { computedValueNodeView, type ComputedValueMenu, type SelectComputedValue } from './computedValueNodeView'
 import { renderEquation } from './equationRenderer'
 import { manuscriptSchema } from './manuscriptSchema'
+import { adjacentTextUnit, joinedParagraphCaret, paragraphEdgeCaret, paragraphJoinBlocks, paragraphJoinText } from './reviewParagraphJoin'
 import { splitManuscriptListItem, taskCheckboxDecorations } from './manuscriptTaskLists'
 import { markdownImageOnEnter, markdownTextInput } from './manuscriptMarkdownInput'
-import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewProposalTarget } from './reviewMarkup'
-import type { ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
-import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection } from './reviewHistory'
+import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewChange, type ReviewProposalTarget } from './reviewMarkup'
+import { decidePortableSuggestion, type ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
+import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection, type ReviewSelection } from './reviewHistory'
 import { reviewEquation, reviewProposalText } from './reviewPresentation'
 import { proposalParagraphPrefix } from './inlineMarkdownTokens'
 import { nestedWordingPosition, renderInlineReviewWording, type NestedWordingPatch, type ProposalCommentHighlight } from './reviewWordingEditor'
 import { captureCrossBoundaryEdit } from './crossBoundaryReview'
 import { manuscriptView, reanchorPortableReviews } from './reviewReanchor'
-import { createReviewChange, decideReviewChange, materializeResolvedSuggestions } from './reviewOperations'
+import { createReviewChange } from './reviewOperations'
 import { captureNestedReviewSuggestion, captureReviewSuggestion, reviewTransformationDiff, type ReviewSuggestionIntent } from './reviewSuggestionCapture'
 import { inlineReviewTargetRange, parseInlineReviewWording, parseStructuredManuscript, serializeBlock, serializeInlineContent, serializeStructuredManuscript, withoutReviewWording, type StructuredManuscript, type StructuredManuscriptMetadata } from './structuredManuscript'
 import type { ExecutionFreshnessStatus } from './executionFreshness'
@@ -48,11 +49,12 @@ import { mountManuscriptLineNumbers } from './manuscriptLineNumbers'
 import type { PublicationByline } from './publicationMetadata'
 import { embeddedExecutionImageFromHtml, executionTableFromHtml, safeEmbeddedImageDataUrl } from './outputRenderer'
 import { isPipeTableSeparator, parseTableCaptionLine } from './tableSyntax'
+import { DESKTOP_RESULT_NOTE } from './retainedOutputPresentation'
 import { crossReferenceChoices, groupedCrossReferenceChoices, type CrossReferenceChoice } from './crossReferencePicker'
 import { resolveSemanticReference } from './referenceIntegrity'
 import { isSafePortableLinkDestination } from './portableLink'
 import { normalizeProjectRelativePath } from './projectPaths'
-import { createFigureReferenceNavigation, emphasizeSemanticNavigationTarget, figureReferenceMenu, figureReferenceTextPosition } from './figureReferences'
+import { createObjectReferenceNavigation, emphasizeSemanticNavigationTarget, objectReferenceMenu, objectReferenceTextPosition } from './objectReferences'
 import {
   isExplicitlyUnnumbered,
   numberedCrossReferenceLabel,
@@ -299,7 +301,7 @@ export interface StructuredManuscriptEditorProps {
   suggestionAuthor?: { id: string; name: string }
   onSuggestionCapture?: (message: string, error?: boolean) => void
   onCopyReference?: (label: string) => void
-  renderFigureSource?: (cellId: string) => ReactNode
+  renderOutputSource?: (cellId: string) => ReactNode
   resolveAssetUrl?: (path: string) => string
   /** Change only when retained asset URLs change, including asynchronous loads. */
   assetResolutionRevision?: unknown
@@ -494,14 +496,15 @@ function syncCollapsedCaret(view: EditorView, native: Selection | null) {
   return true
 }
 
-function restoreTrailingWordingCaret(view: EditorView) {
+function restoreTrailingWordingCaret(view: EditorView, deletingBackward = false) {
   const native = view.dom.ownerDocument.getSelection()
   if (!native?.isCollapsed || !native.focusNode || !view.dom.contains(native.focusNode)) return false
   const position = view.state.doc.resolve(view.posAtDOM(native.focusNode, native.focusOffset))
   const wording = position.nodeBefore
-  // WebKit can put the caret on the parent paragraph's filler BR, immediately
-  // outside the suggestion that owns the actual empty line.
-  if (position.parentOffset !== position.parent.content.size || wording?.type !== manuscriptSchema.nodes.review_wording
+  // WebKit can put the caret outside the wording that owns the line break.
+  // Older drafts can also have a whitespace-only proposal immediately before
+  // ordinary text: Backspace there still removes that proposal's final break.
+  if ((!deletingBackward && position.parentOffset !== position.parent.content.size) || wording?.type !== manuscriptSchema.nodes.review_wording
     || wording.lastChild?.type !== manuscriptSchema.nodes.hard_break) return false
   const inside = position.pos - 1
   if (!view.state.selection.empty || view.state.selection.head !== inside) {
@@ -753,13 +756,15 @@ function reviewWordingAt(state: EditorState, selection = state.selection) {
   }
 }
 
-function removeWordingLineBreak(view: EditorView, forward: boolean) {
+function deleteInWording(view: EditorView, forward: boolean) {
   if (!view.state.selection.empty || !reviewWordingAt(view.state)) return false
   const { $from } = view.state.selection
   const adjacent = forward ? $from.nodeAfter : $from.nodeBefore
-  if (adjacent?.type !== manuscriptSchema.nodes.hard_break) return false
-  const start = forward ? $from.pos : $from.pos - 1
-  view.dispatch(view.state.tr.delete(start, start + 1))
+  if (!adjacent?.isText && adjacent?.type !== manuscriptSchema.nodes.hard_break) return false
+  const size = adjacentTextUnit($from, forward)
+  const start = forward ? $from.pos : $from.pos - size
+  const tr = view.state.tr.delete(start, start + size)
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, start)))
   return true
 }
 
@@ -769,16 +774,64 @@ function selectedWording(state: EditorState): WordingSelection | undefined {
   return { id: wording.node.attrs.changeId, anchor: state.selection.anchor - wording.start, head: state.selection.head - wording.start }
 }
 
-function setWordingSelection(transaction: Transaction, target: WordingSelection) {
+function joinForSelection(state: EditorState, index: ReviewDecorationIndex | null, position = state.selection.$from) {
+  if (!state.selection.empty || !index) return
+  return joinedParagraphCaret(position, anchorId => Boolean(index.records.get(anchorId)
+    ?.some(change => paragraphJoinText(change) !== undefined)))
+}
+
+function projectedReviewCaret(state: EditorState, index: ReviewDecorationIndex | null): ReviewSelection | undefined {
+  // Several projected positions can collapse to one Yjs position. Preserve the
+  // identity of a joined boundary when a peer changes another paragraph.
+  const wording = selectedWording(state)
+  if (wording) return wording
+  const join = joinForSelection(state, index)
+  if (join) return { anchorId: join.anchorId, edge: 'end' }
+}
+
+function captureCaret(change: ReviewChange, before: EditorSelection, after: EditorSelection, offset = Infinity): ReviewSelection {
+  if (change.changeKind === 'delete') {
+    // Removed text remains in the accepted manuscript until review. Leave the
+    // caret on the side where the next key will reach an unreviewed character.
+    return { anchorId: change.anchorId, edge: !before.empty || after.head < before.head ? 'start' : 'end' }
+  }
+  return { id: change.id, anchor: offset, head: offset }
+}
+
+function setReviewSelection(transaction: Transaction, target: ReviewSelection) {
+  if ('acceptedPosition' in target) {
+    const position = sharedManuscriptPositions(transaction.doc).invert().map(target.acceptedPosition)
+    if (position > transaction.doc.content.size || !transaction.doc.resolve(position).parent.inlineContent) return false
+    transaction.setSelection(TextSelection.create(transaction.doc, position))
+    return true
+  }
   let found = false
   transaction.doc.descendants((node, position) => {
-    if (found || node.type !== manuscriptSchema.nodes.review_wording || node.attrs.changeId !== target.id) return !found
+    if (found) return false
+    if ('anchorId' in target) {
+      if (node.type !== manuscriptSchema.nodes.review_anchor || node.attrs.anchorId !== target.anchorId || node.attrs.edge !== target.edge) return true
+      const caret = target.edge === 'start' ? position : position + node.nodeSize
+      transaction.setSelection(TextSelection.create(transaction.doc, caret))
+      found = true
+      return false
+    }
+    if (node.type !== manuscriptSchema.nodes.review_wording || node.attrs.changeId !== target.id) return true
     const at = (offset: number) => position + 1 + Math.max(0, Math.min(offset, node.content.size))
     transaction.setSelection(TextSelection.create(transaction.doc, at(target.anchor), at(target.head)))
     found = true
     return false
   })
   return found
+}
+
+// A review projection changes where marks and wording appear while keeping the
+// accepted text. Preserve a mouse selection even if a single replacement step
+// spans the whole passage containing it.
+function preserveProjectedSelection(transaction: Transaction, base: EditorState, target: ReviewSelection | undefined = selectedWording(base)) {
+  if (target && setReviewSelection(transaction, target)) return
+  if (!(base.selection instanceof TextSelection)) return
+  const positions = new Mapping([sharedManuscriptPositions(base.doc), sharedManuscriptPositions(transaction.doc).invert()])
+  transaction.setSelection(base.selection.map(transaction.doc, positions))
 }
 
 function sharedReviewProjection(canonical: ProseMirrorNode, parsed: ProseMirrorNode, index: ReviewDecorationIndex) {
@@ -889,6 +942,16 @@ function reviewDecorations(
       active ? 'dm-review-active' : '',
     ].filter(Boolean).join(' ')
     const equation = record.changeKind === 'structural' && record.proposal ? reviewEquation(record.proposal) : undefined
+    const joinText = paragraphJoinText(record)
+    const join = joinText === undefined ? undefined : paragraphJoinBlocks(document, anchor.start, anchor.end)
+    if (join) {
+      // Keep the accepted paragraph nodes and Yjs positions intact while their
+      // contents flow together. The underlying separator reappears on rejection.
+      decorations.push(Decoration.node(join.left, join.boundary, { class: 'dm-review-join-next' }))
+      decorations.push(Decoration.node(join.boundary, join.rightEnd, {
+        class: 'dm-review-join-previous', 'data-review-join-separator': joinText!,
+      }))
+    }
     const block = equation?.display || record.changeKind === 'delete' ? reviewBlockBetween(document, anchor.start, anchor.end) : undefined
     const equationBlock = equation?.display && block?.node.type === manuscriptSchema.nodes.equation_block ? block : undefined
     if (block && record.changeKind === 'delete') {
@@ -1275,7 +1338,7 @@ function codeCellNodeView(
   onRunAbove: (cellId: string) => void,
   onInterrupt: (language: ExecutionLanguage) => void,
   onFormat: (cellId: string, language: ExecutionLanguage, code: string) => Promise<string | undefined>,
-  sourceInFigure: (cellId: string) => boolean,
+  sourceInOutput: (cellId: string) => boolean,
 ): NodeView {
   let node = initialNode
   let expanded = false
@@ -1461,7 +1524,7 @@ function codeCellNodeView(
     dom.dataset.language = cellLanguage
     dom.dataset.outputKind = output
     dom.dataset.expanded = expanded ? 'true' : 'false'
-    dom.hidden = sourceInFigure(cellId)
+    dom.hidden = sourceInOutput(cellId)
     dom.dataset.sourceStatus = String(node.attrs.status)
     language.textContent = cellLanguage === 'r' ? 'R' : cellLanguage
     label.textContent = `Reproducible ${objectName}`
@@ -1527,7 +1590,7 @@ function codeCellNodeView(
   dom.addEventListener('dm-code-read-only-change', syncEditable)
   dom.addEventListener('dm-code-presentation-change', updateDom)
   dom.append(header, summary, editorHost)
-  const stopSemanticRefresh = registerSemanticRefresh(view, () => { dom.hidden = sourceInFigure(String(node.attrs.id)) })
+  const stopSemanticRefresh = registerSemanticRefresh(view, () => { dom.hidden = sourceInOutput(String(node.attrs.id)) })
   return {
     dom,
     stopEvent: (event) => dom.contains(event.target as Node),
@@ -2662,13 +2725,20 @@ export function rewriteRetainedOutputPresentation(
   } else if (presentation.kind === 'table') {
     const lines = body.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
     const separator = lines.findIndex(isPipeTableSeparator)
-    if (separator < 1) return markdown
-    let index = separator + 1
-    while (index < lines.length && lines[index].includes('|') && lines[index].trim()) index += 1
-    while (index < lines.length && !lines[index].trim()) index += 1
-    if (parseTableCaptionLine(lines[index] ?? '')) lines.splice(index, 1)
+    if (separator >= 1) {
+      let index = separator + 1
+      while (index < lines.length && lines[index].includes('|') && lines[index].trim()) index += 1
+      while (index < lines.length && !lines[index].trim()) index += 1
+      if (parseTableCaptionLine(lines[index] ?? '')) lines.splice(index, 1)
+    } else {
+      if (!executionTableFromHtml(body)) return markdown
+      if (parseTableCaptionLine(lines.at(-1) ?? '')) lines.pop()
+    }
     while (lines.at(-1) === '') lines.pop()
-    if (nextCaption || nextAttributes) lines.push(`:${nextCaption ? ` ${nextCaption}` : ''}${nextAttributes ? ` {${nextAttributes}}` : ''}`)
+    if (nextCaption || nextAttributes) {
+      if (separator < 1) lines.push('')
+      lines.push(`:${nextCaption ? ` ${nextCaption}` : ''}${nextAttributes ? ` {${nextAttributes}}` : ''}`)
+    }
     nextBody = lines.join(ending)
   }
 
@@ -2706,6 +2776,7 @@ function assignSemanticObjectLabel(transaction: Transaction, nodeId: string, lab
         },
         candidate.attrs.kind,
       )
+      if (retainedOutputPresentation(markdown, candidate.attrs.kind).label !== label) return false
       transaction = transaction.setNodeMarkup(position, undefined, { ...candidate.attrs, markdown })
       transaction = updateCodeCellSemanticReference(transaction, String(candidate.attrs.cellId), label)
       found = true
@@ -2721,7 +2792,7 @@ function insertSemanticCrossReference(view: EditorView, target: string, targetNo
   if (!isCrossReferenceTarget(normalized)) return false
   let transaction = view.state.tr
   if (position !== undefined) {
-    if (!figureReferenceTextPosition(transaction.doc, position)) return false
+    if (!objectReferenceTextPosition(transaction.doc, position)) return false
     transaction.setSelection(TextSelection.create(transaction.doc, position))
   }
   if (targetNodeId) {
@@ -2750,21 +2821,21 @@ function insertSemanticCrossReference(view: EditorView, target: string, targetNo
   return true
 }
 
-const figureSourceCells = new WeakMap<ProseMirrorNode, Set<string>>()
+const outputSourceCells = new WeakMap<ProseMirrorNode, Set<string>>()
 
-function cellsShownInFigures(document: ProseMirrorNode) {
-  const previous = figureSourceCells.get(document)
+function cellsShownInOutputs(document: ProseMirrorNode) {
+  const previous = outputSourceCells.get(document)
   if (previous) return previous
   const cells = new Set<string>()
   document.forEach(node => {
     if (node.type === manuscriptSchema.nodes.output_block && !isPanelManagedNode(node)
-      && retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).kind === 'image') cells.add(String(node.attrs.cellId))
+      && retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).kind !== 'markdown') cells.add(String(node.attrs.cellId))
   })
-  figureSourceCells.set(document, cells)
+  outputSourceCells.set(document, cells)
   return cells
 }
 
-type FigureNavigation = ReturnType<typeof createFigureReferenceNavigation>
+type ObjectReferenceNavigation = ReturnType<typeof createObjectReferenceNavigation>
 
 function outputNodeView(
   initialNode: ProseMirrorNode,
@@ -2772,8 +2843,9 @@ function outputNodeView(
   getPos: () => number | undefined,
   resolveAssetUrl: (path: string) => string,
   isEditable: () => boolean,
-  figureNavigation: FigureNavigation,
-  mountFigureSource: (element: HTMLElement, cellId?: string) => void,
+  objectReferenceNavigation: ObjectReferenceNavigation,
+  mountOutputSource: (element: HTMLElement, cellId?: string) => void,
+  isDesktopRequired: () => boolean,
   codeStatus: (cellId: string) => ExecutionFreshnessStatus | undefined,
   onCopyReference?: (label: string) => void,
 ): NodeView {
@@ -2785,19 +2857,19 @@ function outputNodeView(
   header.className = 'structured-output-header'
   const descriptor = document.createElement('span')
   descriptor.className = 'structured-output-label'
-  const copy = document.createElement('button')
-  copy.type = 'button'
-  copy.className = 'structured-output-reference'
-  const references = document.createElement('button')
-  references.type = 'button'
-  references.className = 'semantic-object-references'
+  descriptor.textContent = 'Retained output'
+  let objectName = ''
   const edit = document.createElement('button')
   edit.type = 'button'
   edit.className = 'structured-output-edit'
-  edit.textContent = 'Object details'
-  const figureReference = figureReferenceMenu(view, dom, () => ({ id: String(node.attrs.id),
-    name: descriptor.textContent || 'Figure', label: retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).label,
-  }), isEditable, figureNavigation, onCopyReference)
+  const reference = objectReferenceMenu(view, dom, () => {
+    const presentation = retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind)
+    return {
+      id: String(node.attrs.id), name: objectName,
+      kind: presentation.kind === 'table' ? 'table' : 'figure', label: presentation.label,
+    }
+  }, isEditable, objectReferenceNavigation, onCopyReference)
+  header.append(descriptor, reference.trigger, edit)
 
   const content = document.createElement('div')
   content.className = 'structured-output-content'
@@ -2806,7 +2878,6 @@ function outputNodeView(
   const editor = document.createElement('div')
   editor.className = 'structured-output-editor semantic-object-inspector'
   editor.hidden = true
-  const inspectorHead = semanticInspectorHeader('Object details', 'Reproducible output')
   const captionField = document.createElement('label')
   captionField.append(document.createTextNode('Caption'))
   const captionInput = document.createElement('textarea')
@@ -2832,14 +2903,18 @@ function outputNodeView(
   const provenance = document.createElement('details')
   provenance.className = 'semantic-object-provenance'
   const provenanceSummary = document.createElement('summary')
-  provenanceSummary.textContent = 'Computation provenance'
+  const sourceTitle = document.createTextNode('')
+  const sourceNote = document.createElement('small')
+  sourceNote.className = 'generated-source-note'
+  sourceNote.textContent = DESKTOP_RESULT_NOTE
+  provenanceSummary.append(sourceTitle, sourceNote)
   const provenanceText = document.createElement('p')
   const sourceEditor = document.createElement('div')
-  sourceEditor.className = 'figure-source-editor'
-  sourceEditor.id = randomId('figure-source')
+  sourceEditor.className = 'output-source-editor'
+  sourceEditor.id = randomId('output-source')
   provenance.append(provenanceSummary, provenanceText, sourceEditor)
   provenance.addEventListener('toggle', () => {
-    if (editing && provenance.open && dom.dataset.outputKind === 'image') mountFigureSource(sourceEditor, String(node.attrs.cellId))
+    if (editing && provenance.open) updateDom()
   })
   const validation = document.createElement('p')
   validation.className = 'structured-output-validation'
@@ -2854,24 +2929,26 @@ function outputNodeView(
   save.className = 'primary-button'
   save.textContent = 'Save details'
   actions.append(cancel, save)
-  editor.append(inspectorHead.header, captionField, altField, labelField, numbering.field, provenance, validation, actions)
+  editor.append(captionField, altField, labelField, numbering.field, provenance, validation, actions)
 
   const normalizedLabel = () => labelInput.value.trim().replace(/^#/, '')
   const updateSave = () => {
     const presentation = retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind)
     const nextLabel = normalizedLabel()
-    const expectedPrefix = presentation.kind === 'table' ? 'tbl-' : 'fig-'
+    const isTable = presentation.kind === 'table'
+    const expectedPrefix = isTable ? 'tbl-' : 'fig-'
     const validSyntax = !nextLabel || /^[a-zA-Z][\w.:-]*$/.test(nextLabel)
-    const validKind = !nextLabel || nextLabel === presentation.label || nextLabel.startsWith(expectedPrefix)
-    const keepsReferences = presentation.kind !== 'image' || !hasCrossReferences(view.state.doc, presentation.label ?? '')
-      || (nextLabel.startsWith('fig-') && isCrossReferenceTarget(nextLabel))
+    const hasPortableLabel = nextLabel.startsWith(expectedPrefix) && isCrossReferenceTarget(nextLabel)
+    const validKind = !nextLabel || nextLabel === presentation.label || hasPortableLabel
+    const keepsReferences = !hasCrossReferences(view.state.doc, presentation.label ?? '')
+      || hasPortableLabel
     const unique = !semanticLabelUsedByAnotherObject(view.state.doc, nextLabel, String(node.attrs.id))
     validation.textContent = !validSyntax
       ? 'Labels must start with a letter and contain only letters, numbers, dots, colons, underscores, or hyphens.'
       : !validKind
-        ? `${presentation.kind === 'table' ? 'Table' : 'Figure'} labels must use the portable ${expectedPrefix}… form.`
+        ? `${isTable ? 'Table' : 'Figure'} labels must use the portable ${expectedPrefix}… form.`
         : !keepsReferences
-        ? 'Keep a valid fig-… label so references to this figure continue to work.'
+        ? `Keep a valid ${expectedPrefix}… label so references to this ${isTable ? 'table' : 'figure'} continue to work.`
         : !unique
           ? 'That label already belongs to another manuscript object.'
           : ''
@@ -2951,6 +3028,7 @@ function outputNodeView(
     const markdown = retainedOutputBody(String(node.attrs.markdown))
     const presentation = retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind)
     const numbered = numberedObjectByNodeId(view.state.doc, String(node.attrs.id))
+    const isObject = presentation.kind !== 'markdown'
     const kindLabel = presentation.kind === 'table' ? 'Table' : presentation.kind === 'image' ? 'Figure' : 'Retained output'
     let sourceCell: ProseMirrorNode | undefined
     view.state.doc.descendants((candidate) => {
@@ -2965,56 +3043,43 @@ function outputNodeView(
     dom.classList.toggle('structured-output-table', presentation.kind === 'table')
     if (!markdown) dom.setAttribute('aria-hidden', 'true')
     else dom.removeAttribute('aria-hidden')
-    descriptor.textContent = numbered?.number ? `${kindLabel} ${numbered.number}` : kindLabel
-    const label = presentation.label
-    const isFigure = presentation.kind === 'image'
-    if (isFigure) {
-      if (figureReference.trigger.parentElement !== header) header.replaceChildren(descriptor, figureReference.trigger, edit)
-      figureReference.refresh()
+    objectName = numbered?.number ? `${kindLabel} ${numbered.number}` : kindLabel
+    descriptor.hidden = isObject
+    header.classList.toggle('semantic-object-header', isObject)
+    if (isObject) {
+      reference.refresh()
     } else {
-      if (copy.parentElement !== header) {
-        figureReference.close()
-        header.replaceChildren(descriptor, copy, references, edit)
-      }
-      copy.hidden = !label || !onCopyReference
-      copy.textContent = label ? 'Copy reference' : ''
-      copy.title = label ? `Copy ${descriptor.textContent} reference` : ''
-      copy.setAttribute('aria-label', label
-        ? `Copy ${kindLabel.toLowerCase()} reference${isLegacyMachineObjectLabel(label) ? '' : ` ${label}`}`
-        : 'Copy output reference')
-      updateObjectReferenceButton(references, view, label ?? '', descriptor.textContent || kindLabel)
+      reference.close()
+      reference.trigger.hidden = true
+      editing = false
+      editor.hidden = true
+      provenance.open = false
     }
-    edit.hidden = presentation.kind === 'markdown' || editing
-    edit.disabled = !isFigure && !isEditable()
-    edit.textContent = isFigure ? isEditable() ? 'Edit' : 'Details' : 'Object details'
-    edit.setAttribute('aria-label', isFigure ? `${isEditable() ? 'Edit' : 'Details for'} ${descriptor.textContent}` : `Edit ${kindLabel.toLowerCase()} object details`)
-    inspectorHead.header.hidden = isFigure
-    editor.setAttribute('aria-label', isFigure ? `Details for ${descriptor.textContent}` : 'Output details')
+    edit.hidden = !isObject || editing
+    edit.textContent = isEditable() ? 'Edit' : 'Details'
+    edit.setAttribute('aria-label', `${isEditable() ? 'Edit' : 'Details for'} ${objectName}`)
+    editor.setAttribute('aria-label', `Details for ${objectName}`)
     cancel.textContent = isEditable() ? 'Cancel' : 'Close'
     save.hidden = !isEditable()
-    inspectorHead.detail.textContent = `${kindLabel} · reproducible output`
     altField.hidden = presentation.kind !== 'image'
-    const provenanceKind = sourceCell?.attrs.outputKind === 'table'
-      ? 'reproducible table'
-      : sourceCell?.attrs.outputKind === 'figure'
-        ? 'reproducible figure'
-        : 'reproducible output'
     const language = sourceCell && String(sourceCell.attrs.language).replace(/^./, char => char.toUpperCase())
     const sourceId = sourceCell && String(sourceCell.attrs.id)
-    provenanceSummary.textContent = isFigure && language ? `Source · Generated in ${language}` : isFigure ? 'Source' : 'Computation provenance'
-    provenanceText.textContent = isFigure
-      ? sourceId ? isLegacyMachineObjectLabel(sourceId) ? 'Linked computation' : `Code cell ${sourceId}` : 'The code that generated this figure is unavailable.'
-      : sourceCell ? `${String(sourceCell.attrs.language).toUpperCase()} source cell · ${provenanceKind}` : 'Linked reproducible source cell'
+    sourceTitle.textContent = language ? `Source · Generated in ${language}` : 'Source'
+    sourceNote.hidden = !sourceId || !isDesktopRequired()
+    provenanceText.textContent = sourceId
+      ? isLegacyMachineObjectLabel(sourceId) ? '' : `Code cell ${sourceId}`
+      : `The code that generated this ${kindLabel.toLowerCase()} is unavailable.`
     const status = sourceId && (codeStatus(sourceId) ?? String(sourceCell?.attrs.status))
-    if (isFigure && status && ['stale', 'output-missing', 'failed', 'queued', 'running', 'interrupted'].includes(status)) {
-      provenanceText.textContent += ` · ${codeCellStatusLabel(status)}`
+    if (status && ['stale', 'output-missing', 'failed', 'queued', 'running', 'interrupted'].includes(status)) {
+      provenanceText.textContent = [provenanceText.textContent, codeCellStatusLabel(status)].filter(Boolean).join(' · ')
     }
-    if (isFigure && editing && provenance.open && sourceCell) mountFigureSource(sourceEditor, String(node.attrs.cellId))
-    if (!isFigure || !sourceCell) mountFigureSource(sourceEditor)
+    provenanceText.hidden = !provenanceText.textContent
+    if (isObject && editing && provenance.open && sourceId) mountOutputSource(sourceEditor, sourceId)
+    if (!isObject || !sourceId) mountOutputSource(sourceEditor)
     updateContent(markdown, presentation.kind)
     const caption = presentation.caption ? manuscriptInlinePreview(presentation.caption) : ''
     captionPreview.textContent = `${numbered?.number ? `${kindLabel} ${numbered.number}.` : ''}${caption ? `${numbered?.number ? ' ' : ''}${caption}` : ''}`
-    captionPreview.hidden = (!isFigure && editing) || (!numbered?.number && !caption)
+    captionPreview.hidden = !numbered?.number && !caption
     if (presentation.kind === 'table') dom.insertBefore(captionPreview, content)
     else content.after(captionPreview)
     if (!editing) {
@@ -3033,7 +3098,7 @@ function outputNodeView(
     editing = false
     editor.hidden = true
     provenance.open = false
-    mountFigureSource(sourceEditor)
+    mountOutputSource(sourceEditor)
     updateDom()
     edit.focus()
   }
@@ -3059,19 +3124,9 @@ function outputNodeView(
     view.dispatch(transaction)
     closeEditor()
   }
-  copy.addEventListener('click', () => {
-    const label = retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).label
-    if (label) onCopyReference?.(label)
-  })
-  references.addEventListener('click', () => {
-    const label = retainedOutputPresentation(String(node.attrs.markdown), node.attrs.kind).label
-    if (label) navigateToSemanticReference(view, label)
-  })
   edit.addEventListener('click', () => {
-    if (dom.dataset.outputKind !== 'image' && !isEditable()) return
     editing = true
     editor.hidden = false
-    captionPreview.hidden = dom.dataset.outputKind !== 'image'
     edit.hidden = true
     updateSave()
     captionInput.focus()
@@ -3093,7 +3148,7 @@ function outputNodeView(
       saveEditor()
     }
   })
-  selectObjectOnClick(view, getPos, descriptor)
+  selectObjectOnClick(view, getPos, descriptor, captionPreview)
   dom.append(header, content, captionPreview, editor)
   dom.addEventListener('dm-code-presentation-change', updateDom)
   updateDom()
@@ -3110,8 +3165,8 @@ function outputNodeView(
     },
     destroy() {
       stopSemanticRefresh()
-      figureReference.close()
-      mountFigureSource(sourceEditor)
+      reference.close()
+      mountOutputSource(sourceEditor)
     },
   }
 }
@@ -3568,7 +3623,7 @@ function imageNodeView(
   getPos: () => number | undefined,
   resolveAssetUrl: (path: string) => string,
   isEditable: () => boolean,
-  figureNavigation: FigureNavigation,
+  objectReferenceNavigation: ObjectReferenceNavigation,
   onCopyReference?: (label: string) => void,
 ): NodeView {
   let node = initialNode
@@ -3578,25 +3633,25 @@ function imageNodeView(
   dom.contentEditable = 'false'
 
   const header = document.createElement('div')
-  header.className = 'structured-figure-header'
-  const descriptor = document.createElement('span')
-  descriptor.className = 'structured-figure-label'
-  const reference = figureReferenceMenu(view, dom, () => ({ id: String(node.attrs.id),
-    name: descriptor.textContent || 'Figure', label: node.attrs.label ? String(node.attrs.label) : undefined,
-  }), isEditable, figureNavigation, onCopyReference)
+  header.className = 'structured-figure-header semantic-object-header'
+  let objectName = 'Figure'
+  const reference = objectReferenceMenu(view, dom, () => ({ id: String(node.attrs.id),
+    kind: 'figure', name: objectName, label: node.attrs.label ? String(node.attrs.label) : undefined,
+  }), isEditable, objectReferenceNavigation, onCopyReference)
   const edit = document.createElement('button')
   edit.type = 'button'
   edit.className = 'structured-figure-edit'
-  header.append(descriptor, reference.trigger, edit)
+  header.append(reference.trigger, edit)
 
   const image = document.createElement('img')
-  selectObjectOnClick(view, getPos, descriptor, image)
+  selectObjectOnClick(view, getPos, image)
   image.loading = 'lazy'
   image.decoding = 'async'
   const externalImageNotice = document.createElement('p')
   externalImageNotice.className = 'structured-figure-external-notice'
   const numberline = document.createElement('figcaption')
   numberline.className = 'structured-figure-numberline'
+  selectObjectOnClick(view, getPos, numberline, externalImageNotice)
 
   const editor = document.createElement('div')
   editor.className = 'structured-figure-editor semantic-object-inspector'
@@ -3709,11 +3764,11 @@ function imageNodeView(
     dom.dataset.label = figureLabel
     if (figureLabel) dom.id = figureLabel
     else dom.removeAttribute('id')
-    descriptor.textContent = numbered?.number ? `Figure ${numbered.number}` : 'Figure'
+    objectName = numbered?.number ? `Figure ${numbered.number}` : 'Figure'
     reference.refresh()
     edit.textContent = isEditable() ? 'Edit' : 'Details'
-    edit.setAttribute('aria-label', `${isEditable() ? 'Edit' : 'Details for'} ${descriptor.textContent}`)
-    editor.setAttribute('aria-label', `Details for ${descriptor.textContent}`)
+    edit.setAttribute('aria-label', `${isEditable() ? 'Edit' : 'Details for'} ${objectName}`)
+    editor.setAttribute('aria-label', `Details for ${objectName}`)
     cancel.textContent = isEditable() ? 'Cancel' : 'Close'
     save.hidden = !isEditable()
     const url = URL.canParse(sourcePath, image.baseURI) ? new URL(sourcePath, image.baseURI) : undefined
@@ -3861,6 +3916,8 @@ function tableNodeView(
   view: EditorView,
   getPos: () => number | undefined,
   isEditable: () => boolean,
+  objectReferenceNavigation: ObjectReferenceNavigation,
+  onCopyReference?: (label: string) => void,
 ): NodeView {
   let node = initialNode
   let editing = false
@@ -3868,23 +3925,17 @@ function tableNodeView(
   dom.className = 'structured-table-card'
 
   const header = document.createElement('div')
-  header.className = 'structured-table-header'
+  header.className = 'structured-table-header semantic-object-header'
   header.contentEditable = 'false'
-  const descriptor = document.createElement('span')
-  descriptor.className = 'structured-table-label'
-  selectObjectOnClick(view, getPos, descriptor)
-  const references = document.createElement('button')
-  references.type = 'button'
-  references.className = 'semantic-object-references'
-  references.addEventListener('click', () => {
-    const target = node.attrs.label ? String(node.attrs.label) : ''
-    if (target) navigateToSemanticReference(view, target)
-  })
+  let objectName = 'Table'
+  const reference = objectReferenceMenu(view, dom, () => ({
+    id: String(node.attrs.id), kind: 'table', name: objectName,
+    label: node.attrs.label ? String(node.attrs.label) : undefined,
+  }), isEditable, objectReferenceNavigation, onCopyReference)
   const edit = document.createElement('button')
   edit.type = 'button'
   edit.className = 'structured-table-edit'
-  edit.textContent = 'Object details'
-  header.append(descriptor, references, edit)
+  header.append(reference.trigger, edit)
 
   const scroll = document.createElement('div')
   scroll.className = 'structured-table-scroll'
@@ -3896,15 +3947,15 @@ function tableNodeView(
   const preview = document.createElement('figcaption')
   preview.className = 'structured-table-caption'
   preview.contentEditable = 'false'
+  selectObjectOnClick(view, getPos, preview)
 
   const editor = document.createElement('div')
   editor.className = 'structured-table-editor semantic-object-inspector'
   editor.contentEditable = 'false'
   editor.hidden = true
-  const inspectorHead = semanticInspectorHeader('Object details', 'Table')
   const captionLabel = document.createElement('label')
   const captionDescriptor = document.createElement('span')
-  captionDescriptor.textContent = 'Table caption'
+  captionDescriptor.textContent = 'Caption'
   const caption = document.createElement('textarea')
   caption.className = 'structured-table-input'
   caption.setAttribute('aria-label', 'Table caption')
@@ -3917,10 +3968,14 @@ function tableNodeView(
   labelInput.className = 'structured-table-input'
   labelInput.setAttribute('aria-label', 'Table label')
   labelInput.spellcheck = false
-  const labelHint = document.createElement('small')
-  labelHint.textContent = 'Optional; use tbl-… when the table is referenced.'
-  labelLabel.append(labelDescriptor, labelInput, labelHint)
+  labelLabel.append(labelDescriptor, labelInput)
   const numbering = semanticNumberingField('Table numbering')
+  const provenance = document.createElement('details')
+  provenance.className = 'semantic-object-provenance'
+  const provenanceSummary = document.createElement('summary')
+  provenanceSummary.textContent = 'Source · Manuscript'
+  const provenanceText = document.createElement('p')
+  provenance.append(provenanceSummary, provenanceText)
   const validation = document.createElement('p')
   validation.className = 'structured-table-validation'
   validation.hidden = true
@@ -3934,7 +3989,7 @@ function tableNodeView(
   save.className = 'primary-button'
   save.textContent = 'Save table details'
   actions.append(cancel, save)
-  editor.append(inspectorHead.header, captionLabel, labelLabel, numbering.field, validation, actions)
+  editor.append(captionLabel, labelLabel, numbering.field, provenance, validation, actions)
 
   const normalizedLabel = () => labelInput.value.trim().replace(/^#/, '')
   const updateSave = () => {
@@ -3969,13 +4024,17 @@ function tableNodeView(
     dom.dataset.label = tableLabel
     if (tableLabel) dom.id = tableLabel
     else dom.removeAttribute('id')
-    descriptor.textContent = numbered?.number ? `Table ${numbered.number}` : 'Table'
-    updateObjectReferenceButton(references, view, tableLabel, descriptor.textContent)
-    edit.disabled = !isEditable()
-    edit.setAttribute('aria-label', tableLabel ? `Edit table ${tableLabel} details` : 'Edit table details')
+    objectName = numbered?.number ? `Table ${numbered.number}` : 'Table'
+    reference.refresh()
+    edit.textContent = isEditable() ? 'Edit' : 'Details'
+    edit.setAttribute('aria-label', `${isEditable() ? 'Edit' : 'Details for'} ${objectName}`)
+    editor.setAttribute('aria-label', `Details for ${objectName}`)
+    cancel.textContent = isEditable() ? 'Cancel' : 'Close'
+    save.hidden = !isEditable()
+    provenanceText.textContent = isEditable() ? 'Edit the cells directly in the manuscript.' : 'The table is stored in the manuscript.'
     preview.id = captionId
     preview.textContent = `${numbered?.number ? `Table ${numbered.number}.` : ''}${captionMarkdown ? `${numbered?.number ? ' ' : ''}${manuscriptInlinePreview(captionMarkdown)}` : ''}`
-    preview.hidden = editing || (!numbered?.number && !captionMarkdown)
+    preview.hidden = !numbered?.number && !captionMarkdown
     if (numbered?.number || captionMarkdown) table.setAttribute('aria-describedby', captionId)
     else table.removeAttribute('aria-describedby')
     table.setAttribute('aria-label', tableLabel ? `Table ${tableLabel}` : 'Editable table')
@@ -3992,13 +4051,9 @@ function tableNodeView(
   const closeEditor = () => {
     editing = false
     editor.hidden = true
-    const numbered = numberedObjectByNodeId(view.state.doc, String(node.attrs.id))
-    preview.hidden = !numbered?.number && !String(node.attrs.captionMarkdown ?? '')
     edit.hidden = false
-    caption.value = String(node.attrs.captionMarkdown ?? '')
-    labelInput.value = node.attrs.label ? String(node.attrs.label) : ''
-    numbering.select.value = isExplicitlyUnnumbered(node.attrs.sourceAttributes) ? 'unnumbered' : 'numbered'
-    updateSave()
+    provenance.open = false
+    updateDom()
     edit.focus()
   }
   const saveEditor = () => {
@@ -4030,7 +4085,6 @@ function tableNodeView(
     closeEditor()
   }
   edit.addEventListener('click', () => {
-    if (!isEditable()) return
     editing = true
     edit.hidden = true
     editor.hidden = false
@@ -4041,21 +4095,10 @@ function tableNodeView(
   })
   cancel.addEventListener('click', closeEditor)
   save.addEventListener('click', saveEditor)
-  for (const input of [caption, labelInput]) {
-    input.addEventListener('input', updateSave)
-    input.addEventListener('keydown', (event) => {
-      const keyboard = event as KeyboardEvent
-      if (keyboard.key === 'Escape') {
-        keyboard.preventDefault()
-        closeEditor()
-      } else if (keyboard.key === 'Enter' && (keyboard.metaKey || keyboard.ctrlKey)) {
-        keyboard.preventDefault()
-        saveEditor()
-      }
-    })
-  }
+  caption.addEventListener('input', updateSave)
+  labelInput.addEventListener('input', updateSave)
   numbering.select.addEventListener('change', updateSave)
-  numbering.select.addEventListener('keydown', (event) => {
+  editor.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault()
       closeEditor()
@@ -4079,7 +4122,10 @@ function tableNodeView(
       updateDom()
       return true
     },
-    destroy: stopSemanticRefresh,
+    destroy() {
+      stopSemanticRefresh()
+      reference.close()
+    },
   }
 }
 
@@ -4127,7 +4173,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   suggestionAuthor = { id: 'dm-local-author', name: 'Local author' },
   onSuggestionCapture,
   onCopyReference,
-  renderFigureSource,
+  renderOutputSource,
   resolveAssetUrl,
   assetResolutionRevision,
   onImportFigures,
@@ -4155,7 +4201,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
 }, forwardedRef) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [computedMenu, setComputedMenu] = useState<ComputedValueMenu | null>(null)
-  const [figureSources, setFigureSources] = useState(new Map<HTMLElement, string>())
+  const [outputSources, setOutputSources] = useState(new Map<HTMLElement, string>())
   const computedMenuButton = useRef<HTMLButtonElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const metadataRef = useRef<StructuredManuscriptMetadata | undefined>(undefined)
@@ -4180,8 +4226,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const suggestionAuthorRef = useRef(suggestionAuthor)
   const onSuggestionCaptureRef = useRef(onSuggestionCapture)
   const onCopyReferenceRef = useRef(onCopyReference)
-  const renderFigureSourceRef = useRef(renderFigureSource)
-  const figureNavigationRef = useRef<FigureNavigation | undefined>(undefined)
+  const renderOutputSourceRef = useRef(renderOutputSource)
+  const objectReferenceNavigationRef = useRef<ObjectReferenceNavigation | undefined>(undefined)
   // Ordinary shared text edits have Yjs inverses. Review decisions instead
   // append an attributed reversal, ordered between the same native undo groups.
   const sharedHistory = useRef<{ undo: { entry: ReviewDecisionUndo; depth: number }[]; redo: { entry: ReviewDecisionUndo; depth: number }[] }>({ undo: [], redo: [] })
@@ -4230,7 +4276,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   suggestionAuthorRef.current = suggestionAuthor
   onSuggestionCaptureRef.current = onSuggestionCapture
   onCopyReferenceRef.current = onCopyReference
-  renderFigureSourceRef.current = renderFigureSource
+  renderOutputSourceRef.current = renderOutputSource
   resolveAssetUrlRef.current = resolveAssetUrl
   onImportFiguresRef.current = onImportFigures
   onFigureImportErrorRef.current = onFigureImportError
@@ -4329,7 +4375,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     emitSelection(wordingSelection(view) ?? selectedReviewText(view, sourceRef.current, metadataRef.current))
   }
 
-  const replaceEditorSource = (view: EditorView, nextSource: string, target = selectedWording(view.state)) => {
+  const replaceEditorSource = (view: EditorView, nextSource: string, target: ReviewSelection | undefined = projectedReviewCaret(view.state, reviewDecorationRef.current)) => {
     const parsed = parseStructuredManuscript(nextSource)
     loadedSourceRef.current = nextSource
     sourceRef.current = nextSource
@@ -4346,18 +4392,19 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     }
     const canonical = withoutCollaborativeReviewAnchors(view.state.doc)
     const transaction = replaceReviewDocument(view.state, sharedReviewProjection(canonical, parsed.document, reviewDecorationRef.current))
-    if (target) setWordingSelection(transaction, target)
+    preserveProjectedSelection(transaction, view.state, target)
     view.dispatch(transaction.setMeta('dm-presentation-only', true).setMeta('addToHistory', false))
     refreshFootnotePresentation(view)
     emitReviewSelection(view)
   }
 
   const applyLocalReviewSource = (view: EditorView, before: string, after: string, base = view.state, toBase?: Mapping,
-    target?: WordingSelection, historyTarget = target) => {
+    target?: ReviewSelection, historyTarget = target) => {
     const parsed = parseStructuredManuscript(after)
     const projected = withReviewWording(parsed.document, reviewDecorationIndex(after, parsed.document))
     const transaction = reviewSourceTransaction(base, projected, before, after, historyTarget, selectedWording(base))
-    if (target) setWordingSelection(transaction, target)
+    if (toBase) preserveProjectedSelection(transaction, base, target)
+    else if (target) setReviewSelection(transaction, target)
     view.dispatch(transaction
       .setMeta('dm-prepared-review', { parsed, base, toBase }))
   }
@@ -4374,6 +4421,11 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       if (!record || record.status !== 'open') return true
       const value = after.node.attrs.prefix + serializeInlineContent(after.node, metadataRef.current?.lineEnding)
       if (value.length > 200_000) return true
+      if (!value && record.changeKind === 'insert' && record.authorId === suggestionAuthorRef.current.id) {
+        const acceptedPosition = sharedManuscriptPositions(view.state.doc).map(before.start)
+        withdrawSuggestion(view, source, record.id, acceptedPosition)
+        return true
+      }
       if (value === record.proposal) {
         const pending = pendingSharedWording.current
         if (pending?.id === record.id) {
@@ -4411,15 +4463,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     return true
   }
 
-  const focusWording = (view: EditorView, id: string, caret = Infinity) => {
-    const transaction = view.state.tr
-    if (setWordingSelection(transaction, { id, anchor: caret, head: caret })) {
-      view.dispatch(transaction)
-      if (!view.hasFocus()) view.focus()
-    }
-  }
-
-  const publishSharedReview = (view: EditorView, source: string, historyOperation = false, target?: WordingSelection) => {
+  const publishSharedReview = (view: EditorView, source: string, historyOperation = false, target?: ReviewSelection) => {
     const canonical = collaborationRef.current?.publishPortableSource?.(source) ?? source
     if (!historyOperation) {
       sharedHistory.current.redo = []
@@ -4429,12 +4473,27 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     onChangeRef.current(canonical)
   }
 
-  const publishReviewEdit = (view: EditorView, before: string, after: string, target?: WordingSelection) => {
+  const publishReviewEdit = (view: EditorView, before: string, after: string, target?: ReviewSelection) => {
     if (collaborationRef.current) publishSharedReview(view, after, false, target)
     else {
       applyLocalReviewSource(view, before, after, view.state, undefined, target)
       publishSourceChange(after)
     }
+  }
+
+  const recordSharedDecision = (view: EditorView, entry: ReviewDecisionUndo) => {
+    const manager = sharedUndoManager(view)
+    if (!manager) return
+    manager.stopCapturing()
+    manager.clear(false, true)
+    sharedHistory.current.redo = []
+    sharedHistory.current.undo.push({ entry, depth: manager.undoStack.length })
+  }
+
+  const withdrawSuggestion = (view: EditorView, source: ReturnType<typeof parseReviewMarkup>, id: string, acceptedPosition: number) => {
+    const decision = decidePortableSuggestion(source, id, 'rejected', suggestionAuthorRef.current, collaborationRef.current?.review)
+    publishReviewEdit(view, source.source, decision.source, { acceptedPosition })
+    if (decision.undo) recordSharedDecision(view, decision.undo)
   }
 
   const saveReviewedEquation = (view: EditorView, position: number, current: ProseMirrorNode, edit: Transaction) => {
@@ -4531,19 +4590,16 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           && (start !== end || (range.start < start && end < range.end))
       })
       const matchingRange = existing && ranges.get(existing.anchorId)
-      let changeId: string
       if (existing && matchingRange) {
         const wording = manuscriptView(source.slice(matchingRange.start, start)).source
           + (difference.proposal ?? '') + manuscriptView(source.slice(end, matchingRange.end)).source
-        publishSharedReview(view, amendReviewProposal(document, existing.id, author.id, wording))
-        changeId = existing.id
+        publishSharedReview(view, amendReviewProposal(document, existing.id, author.id, wording), false,
+          captureCaret(existing, view.state.selection, transaction.selection))
       } else {
         const captured = createReviewChange(source, { ...difference, start, end, author })
-        publishSharedReview(view, captured.document.source)
-        changeId = captured.change.id
+        publishSharedReview(view, captured.document.source, false,
+          captureCaret(captured.change, view.state.selection, transaction.selection))
       }
-      focusWording(view, changeId)
-      onSuggestionCaptureRef.current?.('Change captured as one portable suggestion')
     } catch (error) {
       onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The suggestion could not be captured.', true)
     }
@@ -4558,24 +4614,15 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     caret?: number,
     base = view.state,
     toBase?: Mapping,
+    draftSelection = view.state.selection,
   ) => {
     try {
       const captured = captureReviewSuggestion(acceptedSource, draftSource, suggestionAuthorRef.current, intent)
       if (!captured) return false
-      const offset = caret ?? Infinity
-      const target = { id: captured.change.id, anchor: offset, head: offset }
+      const target = captureCaret(captured.change, base.selection, draftSelection, caret)
       applyLocalReviewSource(view, acceptedSource, captured.document.source, base, toBase,
         continueTyping ? target : undefined, target)
       publishSourceChange(captured.document.source)
-      const labels: Record<string, string> = {
-        insert: 'Insertion captured as one portable suggestion',
-        delete: 'Deletion captured as one portable suggestion',
-        replace: 'Replacement captured as one portable suggestion',
-        format: 'Formatting captured as one portable suggestion',
-        structural: 'Block structure captured as one portable suggestion',
-      }
-      const label = labels[captured.change.changeKind] ?? 'Change captured as one portable suggestion'
-      onSuggestionCaptureRef.current?.(label)
       return true
     } catch (error) {
       onSuggestionCaptureRef.current?.(
@@ -4614,7 +4661,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       const caret = draft.selection.empty && start !== null ? Math.max(0, draft.selection.head - start) : undefined
       // Build the review transaction from the accepted text, but keep the draft
       // on screen until its final markup and selection can be installed together.
-      captured = captureSuggestion(view, pending.acceptedSource, draftSource, 'text', keepTyping, caret, restored, toAccepted)
+      captured = captureSuggestion(view, pending.acceptedSource, draftSource, 'text', keepTyping, caret, restored, toAccepted, draft.selection)
     }
     if (!captured) view.updateState(restored)
     if (!scroller || scrollTop === undefined) return
@@ -4803,11 +4850,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     recordSharedDecision: (entry) => {
       const view = viewRef.current
       if (!view || !collaborationRef.current?.review) return
-      const manager = sharedUndoManager(view)!
-      manager.stopCapturing()
-      manager.clear(false, true)
-      sharedHistory.current.redo = []
-      sharedHistory.current.undo.push({ entry, depth: manager.undoStack.length })
+      recordSharedDecision(view, entry)
     },
     applyLocalReviewSource: (before, after) => {
       const view = viewRef.current
@@ -5108,14 +5151,15 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   useLayoutEffect(() => {
     if (!hostRef.current) return
     const host = hostRef.current
-    const navigation = createFigureReferenceNavigation(host, () => !readOnlyRef.current, (view, id, position) => {
-      const object = semanticManuscriptObjects(view.state.doc).find(candidate => candidate.nodeId === id && candidate.kind === 'figure')
+    const navigation = createObjectReferenceNavigation(host, () => !readOnlyRef.current, (view, id, position) => {
+      const object = semanticManuscriptObjects(view.state.doc).find(candidate =>
+        candidate.nodeId === id && (candidate.kind === 'figure' || candidate.kind === 'table'))
       return Boolean(object && insertSemanticCrossReference(view, object.label ?? object.suggestedLabel, id, position))
     })
-    figureNavigationRef.current = navigation
-    const mountFigureSource = (element: HTMLElement, cellId?: string) => {
-      if (!renderFigureSourceRef.current) return
-      setFigureSources(previous => {
+    objectReferenceNavigationRef.current = navigation
+    const mountOutputSource = (element: HTMLElement, cellId?: string) => {
+      if (!renderOutputSourceRef.current) return
+      setOutputSources(previous => {
         if (previous.get(element) === cellId) return previous
         const next = new Map(previous)
         if (cellId) next.set(element, cellId)
@@ -5290,6 +5334,26 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         return true
       }
     }
+    const restoreOwnParagraphBreak = (editor: EditorView) => {
+      const native = editor.dom.ownerDocument.getSelection()
+      if (native?.isCollapsed && native.focusNode && editor.dom.contains(native.focusNode)) {
+        const caret = editor.state.doc.resolve(editor.posAtDOM(native.focusNode, native.focusOffset))
+        if (joinForSelection(editor.state, reviewDecorationRef.current, caret)) syncCollapsedCaret(editor, native)
+      }
+      const join = joinForSelection(editor.state, reviewDecorationRef.current)
+      if (!join) return false
+      const source = parseReviewMarkup(sourceRef.current)
+      const change = source.changes.find(change => change.anchorId === join.anchorId
+        && change.authorId === suggestionAuthorRef.current.id && paragraphJoinText(change) !== undefined)
+      if (!change) return false
+      const acceptedPosition = sharedManuscriptPositions(editor.state.doc).map(join.rightCaret)
+      try {
+        withdrawSuggestion(editor, source, change.id, acceptedPosition)
+      } catch (error) {
+        onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The paragraph break could not be restored.', true)
+      }
+      return true
+    }
     const removeParagraphBreak = (editor: EditorView, forward: boolean) => {
       const { $from, empty } = editor.state.selection
       const paragraph = manuscriptSchema.nodes.paragraph
@@ -5302,35 +5366,38 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       const left = editor.state.doc.maybeChild(forward ? index : index - 1)
       const right = editor.state.doc.maybeChild(forward ? index + 1 : index)
       if (left?.type !== paragraph || right?.type !== paragraph) return false
+      // An entirely erased burst may still have an idle capture queued. It
+      // must finish before a structural edit, or its old snapshot can replay
+      // over the new join and move the caret back to the previous wording.
+      if (pendingSuggestionRef.current) {
+        finishPendingSuggestion(editor, true)
+        return removeParagraphBreak(editor, forward)
+      }
       const source = sourceRef.current
       const metadata = metadataRef.current!
       if (!forward) {
         // A projected paragraph can end in several suggested line breaks.
         // Remove those before proposing a join of the accepted paragraphs.
         let trailing: ProseMirrorNode | undefined
-        let trailingOffset = 0
-        left.forEach((node, offset) => {
+        left.forEach(node => {
           if (node.type !== manuscriptSchema.nodes.review_anchor) {
             trailing = node
-            trailingOffset = offset
           }
         })
         if (trailing?.type === manuscriptSchema.nodes.review_wording) {
-          const element = editor.nodeDOM($from.before() - left.nodeSize + 1 + trailingOffset)
           const hasBreak = trailing.lastChild?.type === manuscriptSchema.nodes.hard_break
           const emptyParagraph = Boolean(trailing.attrs.prefix) && trailing.content.size === 0
-          if (element instanceof HTMLElement && element.matches('.dm-review-wording') && (hasBreak || emptyParagraph)) {
+          if (hasBreak || emptyParagraph) {
             const reviews = parseReviewMarkup(source)
             const record = reviews.changes.find(change => change.id === trailing!.attrs.changeId)
             if (record?.status === 'open' && record.authorId === suggestionAuthorRef.current.id) {
               try {
-                const updated = hasBreak
-                  ? amendReviewProposal(reviews, record.id, record.authorId, trailing.attrs.prefix
+                const acceptedPosition = sharedManuscriptPositions(editor.state.doc).map($from.pos)
+                if (hasBreak) {
+                  const updated = amendReviewProposal(reviews, record.id, record.authorId, trailing.attrs.prefix
                     + serializeInlineContent(trailing.cut(0, trailing.content.size - 1), metadata.lineEnding))
-                  : materializeResolvedSuggestions(decideReviewChange(reviews, {
-                      changeId: record.id, action: 'rejected', authorId: record.authorId,
-                    }).document)
-                publishReviewEdit(editor, source, updated)
+                  publishReviewEdit(editor, source, updated, { acceptedPosition })
+                } else withdrawSuggestion(editor, reviews, record.id, acceptedPosition)
               } catch (error) {
                 onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The suggested break could not be removed.', true)
               }
@@ -5345,18 +5412,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       try {
         const reviews = parseReviewMarkup(source)
         const existing = reviews.ranges.find(range => range.complete && range.start === start && range.end === end)
-        if (existing && reviews.changes.some(change => change.anchorId === existing.anchorId
-          && change.status === 'open' && change.changeKind === 'structural' && change.proposal === ' ')) return true
-        const change = createReviewChange(source, { start, end, kind: 'structural', proposal: ' ', author: suggestionAuthorRef.current })
-        publishReviewEdit(editor, source, change.document.source)
-        const transaction = editor.state.tr
-        let block = 0
-        for (let child = 0; child < index; child++) block += transaction.doc.child(child).nodeSize
-        const current = transaction.doc.maybeChild(index)
-        if (current?.type === paragraph) {
-          const position = forward ? block + current.nodeSize - 1 : block + 1
-          editor.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, position)))
+        if (existing && reviews.changes.some(change => change.anchorId === existing.anchorId && paragraphJoinText(change) !== undefined)) {
+          // Both ends now occupy the same visual caret. Continue the native
+          // deletion on the text on the other side (including proposed text).
+          const position = forward
+            ? paragraphEdgeCaret(right, $from.after() + 1, false)
+            : paragraphEdgeCaret(left, $from.before() - left.nodeSize + 1, true)
+          editor.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, position)))
+          return deleteInWording(editor, forward)
         }
+        const change = createReviewChange(source, { start, end, kind: 'delete', author: suggestionAuthorRef.current })
+        publishReviewEdit(editor, source, change.document.source, { anchorId: change.change.anchorId, edge: forward ? 'start' : 'end' })
         return true
       } catch (error) {
         onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The paragraph break could not be tracked.', true)
@@ -5408,10 +5474,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         const source = serializeEditorDocument(canonical, metadataRef.current!)
         const projected = parseStructuredManuscript(source)
         reviewDecorationRef.current = reviewDecorationIndex(source, projected.document)
-        const wording = selectedWording(view.state)
+        const wording = projectedReviewCaret(view.state, reviewDecorationRef.current)
         const document = sharedReviewProjection(canonical, projected.document, reviewDecorationRef.current)
         const transaction = replaceReviewDocument(view.state, document)
-        if (!wording || !setWordingSelection(transaction, wording)) {
+        if (!wording || !setReviewSelection(transaction, wording)) {
           transaction.setSelection(selection.map(transaction.doc, sharedManuscriptPositions(transaction.doc).invert()))
         }
         view.dispatch(transaction.setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: undoRedo })
@@ -5518,8 +5584,14 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             }
           }
           if (!suggestionModeRef.current || readOnlyRef.current || event.isComposing) return false
-          if (event.inputType === 'deleteContentBackward' && event.cancelable && restoreTrailingWordingCaret(editorView)) {
-            if (!removeWordingLineBreak(editorView, false)) return false
+          if (event.inputType === 'insertParagraph' && event.cancelable && restoreOwnParagraphBreak(editorView)) {
+            event.preventDefault()
+            return true
+          }
+          if (event.cancelable && (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward')) {
+            const forward = event.inputType === 'deleteContentForward'
+            if (forward || !restoreTrailingWordingCaret(editorView, true)) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
+            if (!deleteInWording(editorView, forward) && !removeParagraphBreak(editorView, forward)) return false
             event.preventDefault()
             return true
           }
@@ -5654,7 +5726,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           }
         }
         // Use the same wording and caret whether Enter comes before or after the typing pause.
-        if (enter && tracking) finishPendingSuggestion(editorView, true)
+        if (enter && tracking) {
+          finishPendingSuggestion(editorView, true)
+          if (!event.shiftKey && restoreOwnParagraphBreak(editorView)) return true
+        }
         const removing = !event.isComposing && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
           && (event.key === 'Backspace' || event.key === 'Delete') && tracking
         const objectSelection = editorView.state.selection
@@ -5689,8 +5764,13 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return true
         }
         if (removing) {
-          if (event.key === 'Backspace') restoreTrailingWordingCaret(editorView)
-          if (!reviewWordingAt(editorView.state)) syncCollapsedCaret(editorView, editorView.dom.ownerDocument.getSelection())
+          const native = editorView.dom.ownerDocument.getSelection()
+          const onTrailingBreak = event.key === 'Backspace' && restoreTrailingWordingCaret(editorView, true)
+          // A rapid Backspace can arrive before selectionchange from the last
+          // arrow. Delete at the visible caret when it is inside proposed text.
+          if (!onTrailingBreak && (native?.focusNode?.parentElement?.closest('.dm-review-wording') || !reviewWordingAt(editorView.state))) {
+            syncCollapsedCaret(editorView, native)
+          }
           if (replaceAcrossWording(editorView, '')) return true
         }
         const selectWording = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a'
@@ -5703,18 +5783,19 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           if (removing && editorView.state.selection.empty) {
             const { $from } = editorView.state.selection
             const forward = event.key === 'Delete'
-            if (removeWordingLineBreak(editorView, forward)) return true
+            if (deleteInWording(editorView, forward)) return true
             if (!forward && $from.parentOffset === 0 && wording.node.attrs.prefix) {
               const source = parseReviewMarkup(sourceRef.current)
               const record = source.changes.find(change => change.id === wording.node.attrs.changeId)
               if (record?.status === 'open' && record.authorId === suggestionAuthorRef.current.id) {
                 try {
                   const value = serializeInlineContent(wording.node, metadataRef.current?.lineEnding)
-                  const updated = value ? amendReviewProposal(source, record.id, record.authorId, value)
-                    : materializeResolvedSuggestions(decideReviewChange(source, {
-                        changeId: record.id, action: 'rejected', authorId: record.authorId,
-                      }).document)
-                  publishReviewEdit(editorView, source.source, updated, { id: record.id, anchor: 0, head: 0 })
+                  if (value) {
+                    const updated = amendReviewProposal(source, record.id, record.authorId, value)
+                    publishReviewEdit(editorView, source.source, updated, { id: record.id, anchor: 0, head: 0 })
+                  } else {
+                    withdrawSuggestion(editorView, source, record.id, sharedManuscriptPositions(editorView.state.doc).map(wording.start))
+                  }
                 } catch (error) {
                   onSuggestionCaptureRef.current?.(error instanceof Error ? error.message : 'The suggested break could not be removed.', true)
                 }
@@ -5753,6 +5834,19 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           && !event.isComposing && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
           && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
           const native = editorView.dom.ownerDocument.getSelection()
+          // A second arrow may arrive before the first native selectionchange.
+          if (native?.isCollapsed) syncCollapsedCaret(editorView, native)
+          const join = joinForSelection(editorView.state, reviewDecorationRef.current)
+          if (join && native?.isCollapsed) {
+            const forward = event.key === 'ArrowRight'
+            const side = forward ? join.rightCaret : join.leftCaret
+            const size = adjacentTextUnit(editorView.state.doc.resolve(side), forward)
+            if (size) {
+              const next = side + (forward ? size : -size)
+              editorView.dispatch(editorView.state.tr.setSelection(TextSelection.create(editorView.state.doc, next)))
+              return true
+            }
+          }
           if (native && !native.isCollapsed && native.modify && editorView.dom.contains(native.anchorNode)
             && editorView.dom.contains(native.focusNode)) {
             native.modify('move', event.key === 'ArrowLeft' ? 'left' : 'right', 'character')
@@ -5796,7 +5890,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             (cellId) => onRunCodeCellAboveRef.current?.(cellId),
             (language) => onInterruptCodeCellRef.current?.(language),
             (cellId, language, code) => onFormatCodeCellRef.current?.(cellId, language, code) ?? Promise.resolve(undefined),
-            (cellId) => Boolean(renderFigureSourceRef.current) && cellsShownInFigures(editorView.state.doc).has(cellId),
+            (cellId) => Boolean(renderOutputSourceRef.current) && cellsShownInOutputs(editorView.state.doc).has(cellId),
           ),
         raw_block: (node, editorView, getPos) => rawNodeView(node, editorView, getPos, () => !readOnlyRef.current, (nodeId) => onInspectRawRef.current?.(nodeId)),
         citation: (node, editorView, getPos) => citationNodeView(node, editorView, getPos, (id, items, anchor) => onCitationSelectRef.current?.(id, items, anchor)),
@@ -5808,7 +5902,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           (position, current, edit) => saveReviewedEquation(editorView, position, current, edit), decorations),
         footnote_reference: (node, editorView) => footnoteReferenceNodeView(node, editorView),
         footnote_definition: (node, editorView, getPos) => footnoteDefinitionNodeView(node, editorView, getPos, () => !readOnlyRef.current),
-        table: (node, editorView, getPos) => tableNodeView(node, editorView, getPos, () => !readOnlyRef.current),
+        table: (node, editorView, getPos) => tableNodeView(node, editorView, getPos, () => !readOnlyRef.current, navigation, copyReference),
         output_block: (node, editorView, getPos) => isPanelManagedNode(node)
           ? panelManagedOutputNodeView(node)
           : outputNodeView(
@@ -5818,7 +5912,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             (path) => resolveAssetUrlRef.current?.(path) ?? path,
             () => !readOnlyRef.current,
             navigation,
-            mountFigureSource,
+            mountOutputSource,
+            () => codeCellBrowserViewOnlyRef.current,
             (cellId) => codeCellStatusesRef.current?.[cellId],
             copyReference,
           ),
@@ -5895,7 +5990,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         }
         const previous = view.state
         if (reviewStep instanceof ReviewSourceStep && reviewStep.wording && isHistoryTransaction(transaction)) {
-          setWordingSelection(transaction, reviewStep.wording)
+          setReviewSelection(transaction, reviewStep.wording)
         }
         let next = (preparedReview?.base ?? previous).apply(transaction)
         if (preparedReview) next = next.apply(closeHistory(next.tr))
@@ -5992,7 +6087,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       host.removeEventListener('contextmenu', openReviewContextMenu, true)
       host.ownerDocument.removeEventListener('selectionchange', readProposalSelection)
       navigation.dispose()
-      figureNavigationRef.current = undefined
+      objectReferenceNavigationRef.current = undefined
       viewRef.current = null
       unmountLineNumbers()
       view.destroy()
@@ -6071,7 +6166,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     viewRef.current?.setProps({ editable: () => !readOnly })
     viewRef.current?.dispatch(viewRef.current.state.tr.setMeta('dm-decoration-refresh', true))
     if (viewRef.current) refreshSemanticPresentation(viewRef.current)
-    figureNavigationRef.current?.checkAccess()
+    objectReferenceNavigationRef.current?.checkAccess()
     hostRef.current?.querySelectorAll<HTMLElement>('.structured-code-cell').forEach((cell) => {
       cell.dispatchEvent(new Event('dm-code-read-only-change'))
     })
@@ -6107,10 +6202,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     hostRef.current?.querySelectorAll<HTMLElement>('[data-dm-node="published-value"]').forEach((value) => {
       value.dispatchEvent(new Event('dm-computed-value-presentation'))
     })
-    hostRef.current?.querySelectorAll<HTMLElement>('.structured-code-cell, .structured-output-image').forEach((cell) => {
+    hostRef.current?.querySelectorAll<HTMLElement>('.structured-code-cell, .structured-output-image, .structured-output-table').forEach((cell) => {
       cell.dispatchEvent(new Event('dm-code-presentation-change'))
     })
-  }, [codeCellStatuses, Boolean(onComputedValueSelect)])
+  }, [codeCellStatuses, codeCellBrowserViewOnly, Boolean(onComputedValueSelect)])
 
   useEffect(() => {
     if (!computedMenu) return
@@ -6130,7 +6225,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
 
   return <>
     <div ref={hostRef} className={`structured-manuscript-editor ${className}`.trim()} data-collaborative={collaboration ? 'true' : 'false'} data-read-only={readOnly ? 'true' : 'false'} />
-    {renderFigureSource && [...figureSources].map(([host, cellId]) => createPortal(renderFigureSource(cellId), host, host.id))}
+    {renderOutputSource && [...outputSources].map(([host, cellId]) => createPortal(renderOutputSource(cellId), host, host.id))}
     {computedMenu && createPortal(<div className="editor-review-context-menu" role="menu" aria-label="Computed value actions"
       style={{ left: Math.max(4, Math.min(computedMenu.x, window.innerWidth - 184)), top: Math.max(4, Math.min(computedMenu.y, window.innerHeight - 48)) }}
       onKeyDown={(event) => {

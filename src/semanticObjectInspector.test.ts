@@ -45,4 +45,22 @@ describe('semantic object inspector source edits', () => {
     expect(updatePortableAttributeClass('#fig-response .wide .unnumbered data-owner="lab"', 'unnumbered', false))
       .toBe('#fig-response .wide data-owner="lab"')
   })
+
+  it('updates the caption and label of a retained HTML table without rewriting the rows', () => {
+    const html = '<table><thead><tr><th>Mean</th></tr></thead><tbody><tr><td>12</td></tr></tbody></table>'
+    const source = `<!-- dm-output:start cell="cell-table" run="sha256:run" -->\n${html}\n<!-- dm-output:end -->`
+    const edited = rewriteRetainedOutputPresentation(source, { caption: 'Treatment means.', label: 'tbl-means', numbered: false }, 'table')
+    expect(edited).toContain(html)
+    expect(retainedOutputPresentation(edited, 'table')).toMatchObject({
+      kind: 'table', label: 'tbl-means', caption: 'Treatment means.', unnumbered: true,
+    })
+    const updated = rewriteRetainedOutputPresentation(edited, { caption: 'Updated means.', label: 'tbl-updated', numbered: true }, 'table')
+    const manuscript = parseStructuredManuscript(`## Results\n\n${updated}\n`)
+    const roundTripped = serializeStructuredManuscript(manuscript.document, manuscript.metadata)
+    expect(roundTripped).toContain(html)
+    expect(roundTripped).not.toContain('Treatment means.')
+    expect(retainedOutputPresentation(roundTripped, 'table')).toMatchObject({
+      kind: 'table', label: 'tbl-updated', caption: 'Updated means.', unnumbered: false,
+    })
+  })
 })

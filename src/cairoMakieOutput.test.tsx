@@ -39,7 +39,7 @@ scatter(1:10)
     ))
 
     const output = container.querySelector<HTMLElement>('.structured-output')!
-    expect(output.querySelector('.structured-output-label')?.textContent).toBe('Figure 1')
+    expect(output.querySelector('figcaption')?.textContent).toBe('Figure 1.')
     expect(output.querySelector<HTMLImageElement>('img')?.src).toBe(`data:image/png;base64,${png}`)
     expect(output.querySelector('pre')).toBeNull()
     expect(output.textContent).not.toContain('iVBORw0KGgo')

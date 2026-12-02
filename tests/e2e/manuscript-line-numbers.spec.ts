@@ -16,21 +16,24 @@ test('numbers follow rendered manuscript lines as the editor reflows and darken 
   await expect(gutter).toHaveAttribute('aria-hidden', 'true')
   await expect(numbers.first()).toHaveText('1')
 
-  const wrappedRows = () => paragraph.evaluate(element => {
-    const box = element.getBoundingClientRect()
-    const height = parseFloat(getComputedStyle(element).lineHeight)
-    return Array.from({ length: Math.round(box.height / height) }, (_, index) => box.top + (index + 0.5) * height)
-  })
+  const wrappedLineCount = () => paragraph.evaluate(element =>
+    Math.round(element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight)))
   const assertAligned = async () => {
-    const rows = await wrappedRows()
-    // The title, opening and closing paragraphs each contribute one row.
-    await expect(numbers).toHaveCount(rows.length + 3)
-    const positions = await numbers.evaluateAll(elements => elements.slice(2, -1).map(element => {
-      const rect = element.getBoundingClientRect()
-      return rect.top + rect.height / 2
-    }))
-    positions.forEach((position, index) => expect(Math.abs(position - rows[index])).toBeLessThan(3))
-    return rows.length
+    // Measure both sides in the same frame. The mobile toolbar can settle
+    // between resize and the gutter's scheduled measurement.
+    await expect.poll(() => paragraph.evaluate(element => {
+      const box = element.getBoundingClientRect()
+      const height = parseFloat(getComputedStyle(element).lineHeight)
+      const lines = Math.round(box.height / height)
+      const markers = element.closest('.structured-manuscript-editor')!.querySelectorAll('.manuscript-line-gutter > span')
+      // The title, opening and closing paragraphs each contribute one row.
+      if (markers.length !== lines + 3) return Infinity
+      return Math.max(...Array.from(markers).slice(2, -1).map((marker, index) => {
+        const rect = marker.getBoundingClientRect()
+        return Math.abs(rect.top + rect.height / 2 - (box.top + (index + 0.5) * height))
+      }))
+    })).toBeLessThan(3)
+    return wrappedLineCount()
   }
   const wideRows = await assertAligned()
   expect(wideRows).toBeGreaterThan(1)
@@ -47,8 +50,8 @@ test('numbers follow rendered manuscript lines as the editor reflows and darken 
     element.closest<HTMLElement>('.structured-editor-content')!.focus()
     getSelection()!.collapse(element.lastChild, element.lastChild!.textContent!.length)
   })
-  const beforeEdit = await wrappedRows()
+  const beforeEdit = await wrappedLineCount()
   await page.keyboard.insertText(` ${prose}`)
-  await expect.poll(async () => (await wrappedRows()).length).toBeGreaterThan(beforeEdit.length)
-  expect(await assertAligned()).toBeGreaterThan(beforeEdit.length)
+  await expect.poll(wrappedLineCount).toBeGreaterThan(beforeEdit)
+  expect(await assertAligned()).toBeGreaterThan(beforeEdit)
 })

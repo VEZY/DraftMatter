@@ -4,11 +4,12 @@ import { Step, StepResult } from 'prosemirror-transform'
 import { closeHistory } from 'prosemirror-history'
 
 export interface WordingSelection { id: string; anchor: number; head: number }
+export type ReviewSelection = WordingSelection | { anchorId: string; edge: 'start' | 'end' } | { acceptedPosition: number }
 
 // Review records live in the portable Markdown metadata, outside the editable
 // ProseMirror document. Keep their inverse alongside the ordinary prose steps.
 export class ReviewSourceStep extends Step {
-  constructor(readonly before: string, readonly after: string, readonly wording?: WordingSelection, readonly previousWording?: WordingSelection) { super() }
+  constructor(readonly before: string, readonly after: string, readonly wording?: ReviewSelection, readonly previousWording?: ReviewSelection) { super() }
   apply(doc: ProseMirrorNode) { return StepResult.ok(doc) }
   invert() { return new ReviewSourceStep(this.after, this.before, this.previousWording, this.wording) }
   map() { return this }
@@ -16,7 +17,7 @@ export class ReviewSourceStep extends Step {
 }
 
 export function reviewSourceTransaction(state: EditorState, next: ProseMirrorNode, before: string, after: string,
-  wording?: WordingSelection, previousWording?: WordingSelection) {
+  wording?: ReviewSelection, previousWording?: ReviewSelection) {
   return closeHistory(replaceReviewDocument(state, next)).step(new ReviewSourceStep(before, after, wording, previousWording))
 }
 

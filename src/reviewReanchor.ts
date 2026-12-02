@@ -32,6 +32,7 @@ interface Span {
 interface OffsetView {
   source: string
   toOriginal(offset: number, association?: -1 | 1): number
+  fromOriginal(offset: number): number
 }
 
 interface Match {
@@ -63,6 +64,11 @@ function withoutSpans(source: string, spans: Span[]): OffsetView {
   view += tail
   return {
     source: view,
+    fromOriginal(offset) {
+      const segment = segments.find(({ originalStart, viewStart, viewEnd }) =>
+        offset <= originalStart + viewEnd - viewStart)
+      return segment ? segment.viewStart + Math.max(0, offset - segment.originalStart) : view.length
+    },
     toOriginal(offset, association = -1) {
       const candidates = association === -1 ? segments : [...segments].reverse()
       const segment = candidates.find((candidate) => offset >= candidate.viewStart && offset <= candidate.viewEnd)
@@ -72,12 +78,23 @@ function withoutSpans(source: string, spans: Span[]): OffsetView {
   }
 }
 
-export function manuscriptView(source: string): OffsetView {
-  const document = parseReviewMarkup(source)
-  const limit = document.sectionStart ?? source.length
+export function manuscriptView(input: string | ReviewMarkupDocument): OffsetView {
+  const document = typeof input === 'string' ? parseReviewMarkup(input) : input
+  const limit = document.sectionStart ?? document.source.length
   const anchors = document.anchors.filter((anchor) => anchor.start < limit)
-  const stripped = withoutSpans(source.slice(0, limit), anchors)
-  return stripped
+  return withoutSpans(document.source.slice(0, limit), anchors)
+}
+
+export function reviewAnchorContext(document: ReviewMarkupDocument, start: number, end: number): ReviewAnchorContext {
+  // Measure context in manuscript text. Several adjacent anchors can exceed the
+  // entire excerpt, and slicing raw Markdown can leave a partial marker behind.
+  const view = manuscriptView(document)
+  const from = view.fromOriginal(start), to = view.fromOriginal(end)
+  return {
+    quote: view.source.slice(from, to),
+    prefix: view.source.slice(Math.max(0, from - 64), from),
+    suffix: view.source.slice(to, to + 64),
+  }
 }
 
 function commonPrefix(left: string, right: string) {
@@ -197,13 +214,7 @@ function recordsFor(document: ReviewMarkupDocument, anchorId: string) {
 function refreshedContext(document: ReviewMarkupDocument, anchorId: string): ReviewAnchorContext | undefined {
   const range = document.ranges.find((candidate) => candidate.anchorId === anchorId && candidate.complete)
   if (!range) return undefined
-  const stripMarkers = (value: string) => value.replace(/\[\]\{[^}\r\n]*\.dm-anchor\b[^}\r\n]*\}/g, '')
-  const manuscriptEnd = document.sectionStart ?? document.source.length
-  return {
-    quote: stripMarkers(document.source.slice(range.start, range.end)),
-    prefix: stripMarkers(document.source.slice(Math.max(0, range.start - 256), range.start)).slice(-64),
-    suffix: stripMarkers(document.source.slice(range.end, Math.min(manuscriptEnd, range.end + 256))).slice(0, 64),
-  }
+  return reviewAnchorContext(document, range.start, range.end)
 }
 
 function refreshRecordContexts(document: ReviewMarkupDocument, anchorIds: string[], updatedAt?: string) {

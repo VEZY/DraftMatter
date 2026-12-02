@@ -77,14 +77,14 @@ export function captureCrossBoundaryEdit(state: EditorState, source: string, aut
   let updated = source
   let target: { id: string; anchor: number; head: number } | undefined
   const ordinary: Array<{ start: number; end: number; proposal: string; focus?: boolean }> = []
-  const acceptedOffset = (offset: number) => manuscriptView(source.slice(0, offset)).source.length
+  const manuscript = manuscriptView(source)
   const first = state.selection.$from.index(0), last = state.selection.$to.index(0)
   for (let index = first; index < last; index++) {
     const left = locateBlock(index), right = locateBlock(index + 1)
     if (!left || !right || !/^(?:[ \t]*(?:\r\n|\r|\n)){2,}[ \t]*$/.test(source.slice(left.end, right.start))) {
       throw Error('The paragraph break could not be located.')
     }
-    ordinary.push({ start: acceptedOffset(left.end), end: acceptedOffset(right.start), proposal: '' })
+    ordinary.push({ start: manuscript.fromOriginal(left.end), end: manuscript.fromOriginal(right.start), proposal: '' })
   }
   // Work backwards to keep source offsets valid when several parts belong to the same author.
   for (const [index, part] of [...parts.entries()].reverse()) {
@@ -156,18 +156,17 @@ export function captureCrossBoundaryEdit(state: EditorState, source: string, aut
           start = match
         }
       }
-      const base = acceptedOffset(location.start)
+      const base = manuscript.fromOriginal(location.start)
       ordinary.push({ start: base + start, end: base + end, proposal, focus: !index && !!inserted.size })
     }
   }
 
   // A single continuous selection of ordinary prose remains one revision even
   // when it crosses paragraphs. Keep a split at intervening review anchors.
-  const original = manuscriptView(source)
   const ranges: typeof ordinary = []
   for (const part of ordinary.sort((a, b) => a.start - b.start)) {
     const previous = ranges.at(-1)
-    if (previous?.end === part.start && original.toOriginal(part.start) === original.toOriginal(part.start, 1)) {
+    if (previous?.end === part.start && manuscript.toOriginal(part.start) === manuscript.toOriginal(part.start, 1)) {
       previous.end = part.end
       previous.proposal += part.proposal
       previous.focus ||= part.focus

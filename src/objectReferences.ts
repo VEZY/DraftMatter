@@ -18,7 +18,7 @@ export function emphasizeSemanticNavigationTarget(target: HTMLElement, scrollTar
   }, 1_600)
 }
 
-export function figureReferenceTextPosition(document: ProseMirrorNode, position: number) {
+export function objectReferenceTextPosition(document: ProseMirrorNode, position: number) {
   if (position < 0 || position > document.content.size) return false
   const resolved = document.resolve(position)
   const { paragraph, heading, table, footnote_definition } = manuscriptSchema.nodes
@@ -37,14 +37,14 @@ function button(owner: Document, text: string, action: () => void) {
   return element
 }
 
-type FigureTarget = { id: string; name: string; label?: string }
-type ReturnPoint = { figure: HTMLElement; trigger: HTMLButtonElement; name: string }
+type ReferenceTarget = { id: string; kind: 'figure' | 'table'; name: string; label?: string }
+type ReturnPoint = { object: HTMLElement; trigger: HTMLButtonElement; name: string }
 
-export function createFigureReferenceNavigation(host: HTMLElement, isEditable: () => boolean,
-  insert: (view: EditorView, figureId: string, position: number) => boolean) {
+export function createObjectReferenceNavigation(host: HTMLElement, isEditable: () => boolean,
+  insert: (view: EditorView, objectId: string, position: number) => boolean) {
   const owner = host.ownerDocument
   const notice = owner.createElement('div')
-  notice.className = 'figure-reference-notice'
+  notice.className = 'object-reference-notice'
   const content = owner.createElement('div')
   const message = owner.createElement('span')
   message.setAttribute('aria-live', 'polite')
@@ -54,21 +54,21 @@ export function createFigureReferenceNavigation(host: HTMLElement, isEditable: (
   notice.append(content)
   notice.hidden = true
   host.prepend(notice)
-  let active: { from: ReturnPoint; figureId?: string } | undefined
+  let active: { from: ReturnPoint; objectId?: string } | undefined
   let caret: { document: ProseMirrorNode; position: number } | undefined
 
-  function dismiss(returnToFigure = false) {
+  function dismiss(returnToObject = false) {
     const from = active?.from
     active = undefined
     notice.hidden = true
-    host.classList.remove('placing-figure-reference')
-    if (!returnToFigure || !from?.figure.isConnected) return
-    emphasizeSemanticNavigationTarget(from.figure, from.trigger)
+    host.classList.remove('placing-object-reference')
+    if (!returnToObject || !from?.object.isConnected) return
+    emphasizeSemanticNavigationTarget(from.object, from.trigger)
     from.trigger.focus({ preventScroll: true })
   }
   const escape = (event: KeyboardEvent) => {
     if (!active || event.key !== 'Escape') return
-    if (!active.figureId && !notice.contains(event.target as Node)) return
+    if (!active.objectId && !notice.contains(event.target as Node)) return
     event.preventDefault()
     event.stopPropagation()
     dismiss(true)
@@ -79,7 +79,7 @@ export function createFigureReferenceNavigation(host: HTMLElement, isEditable: (
     const selection = owner.getSelection()
     if (owner.activeElement !== view.dom || !selection?.focusNode || !view.dom.contains(selection.focusNode)) return
     const position = view.posAtDOM(selection.focusNode, selection.focusOffset)
-    caret = selection.isCollapsed && figureReferenceTextPosition(view.state.doc, position)
+    caret = selection.isCollapsed && objectReferenceTextPosition(view.state.doc, position)
       ? { document: view.state.doc, position } : undefined
   }
 
@@ -97,16 +97,16 @@ export function createFigureReferenceNavigation(host: HTMLElement, isEditable: (
 
   return {
     rememberCaret,
-    begin(view: EditorView, figure: FigureTarget, from: ReturnPoint, position: number | undefined, document: ProseMirrorNode) {
+    begin(view: EditorView, target: ReferenceTarget, from: ReturnPoint, position: number | undefined, document: ProseMirrorNode) {
       if (!isEditable()) return
       dismiss()
-      if (position !== undefined && document === view.state.doc && visibleCaret(view) === position && insert(view, figure.id, position)) return
-      active = { from, figureId: figure.id }
+      if (position !== undefined && document === view.state.doc && visibleCaret(view) === position && insert(view, target.id, position)) return
+      active = { from, objectId: target.id }
       message.textContent = 'Place the reference in your text.'
       cancel.hidden = false
       back.hidden = true
       notice.hidden = false
-      host.classList.add('placing-figure-reference')
+      host.classList.add('placing-object-reference')
       cancel.focus({ preventScroll: true })
     },
     reveal(reference: HTMLElement, from: ReturnPoint) {
@@ -121,25 +121,25 @@ export function createFigureReferenceNavigation(host: HTMLElement, isEditable: (
       reference.querySelector<HTMLAnchorElement>('.structured-cross-reference-link')?.focus({ preventScroll: true })
     },
     place(view: EditorView, event: MouseEvent) {
-      if (!active?.figureId) return false
-      if (!isEditable() || !active.from.figure.isConnected) { dismiss(); return false }
+      if (!active?.objectId) return false
+      if (!isEditable() || !active.from.object.isConnected) { dismiss(); return false }
       if (!(event.target instanceof Element) || !event.target.closest('p, h1, h2, h3, h4, h5, h6')
         || event.target.closest('button, a, input, textarea, select, [contenteditable="false"]')) return false
       const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
-      if (position === undefined || !figureReferenceTextPosition(view.state.doc, position)) return false
-      if (!insert(view, active.figureId, position)) return false
+      if (position === undefined || !objectReferenceTextPosition(view.state.doc, position)) return false
+      if (!insert(view, active.objectId, position)) return false
       dismiss()
       return true
     },
     placeAtSelection(view: EditorView) {
       const selection = view.state.selection
-      if (!active?.figureId || !active.from.figure.isConnected || !isEditable() || !(selection instanceof TextSelection) || !selection.empty) return false
-      if (!insert(view, active.figureId, selection.head)) return false
+      if (!active?.objectId || !active.from.object.isConnected || !isEditable() || !(selection instanceof TextSelection) || !selection.empty) return false
+      if (!insert(view, active.objectId, selection.head)) return false
       dismiss()
       return true
     },
     visibleCaret,
-    checkAccess() { if (active?.figureId && !isEditable()) dismiss() },
+    checkAccess() { if (active?.objectId && !isEditable()) dismiss() },
     dispose() {
       dismiss()
       owner.removeEventListener('keydown', escape, true)
@@ -148,7 +148,7 @@ export function createFigureReferenceNavigation(host: HTMLElement, isEditable: (
   }
 }
 
-type FigureReferenceNavigation = ReturnType<typeof createFigureReferenceNavigation>
+type ObjectReferenceNavigation = ReturnType<typeof createObjectReferenceNavigation>
 let menuCount = 0
 
 function referencesInText(view: EditorView, target: string) {
@@ -170,17 +170,17 @@ function referencesInText(view: EditorView, target: string) {
   return references
 }
 
-export function figureReferenceMenu(view: EditorView, figure: HTMLElement, target: () => FigureTarget,
-  isEditable: () => boolean, navigation: FigureReferenceNavigation, copyReference?: (label: string) => void) {
-  const owner = figure.ownerDocument
+export function objectReferenceMenu(view: EditorView, object: HTMLElement, target: () => ReferenceTarget,
+  isEditable: () => boolean, navigation: ObjectReferenceNavigation, copyReference?: (label: string) => void) {
+  const owner = object.ownerDocument
   const window = owner.defaultView!
   const panel = owner.createElement('div')
-  panel.className = 'figure-reference-menu'
-  panel.id = `figure-reference-menu-${++menuCount}`
+  panel.className = 'object-reference-menu'
+  panel.id = `object-reference-menu-${++menuCount}`
   panel.setAttribute('role', 'dialog')
   panel.tabIndex = -1
   const trigger = button(owner, 'Reference', open)
-  trigger.className = 'figure-reference-trigger'
+  trigger.className = 'object-reference-trigger'
   trigger.setAttribute('aria-controls', panel.id)
   trigger.setAttribute('aria-expanded', 'false')
   trigger.addEventListener('pointerdown', () => navigation.rememberCaret(view))
@@ -212,7 +212,7 @@ export function figureReferenceMenu(view: EditorView, figure: HTMLElement, targe
     const current = target()
     const document = view.state.doc
     const position = navigation.visibleCaret(view)
-    const from = { figure, trigger, name: current.name }
+    const from = { object, trigger, name: current.name }
     panel.setAttribute('aria-label', `${current.name} reference actions`)
     panel.replaceChildren()
     if (isEditable()) {
@@ -220,13 +220,14 @@ export function figureReferenceMenu(view: EditorView, figure: HTMLElement, targe
         close()
         navigation.begin(view, current, from, position, document)
       })
-      const validLabel = !current.label || (current.label.startsWith('fig-') && isCrossReferenceTarget(current.label)
+      const prefix = current.kind === 'table' ? 'tbl-' : 'fig-'
+      const validLabel = !current.label || (current.label.startsWith(prefix) && isCrossReferenceTarget(current.label)
         && resolveSemanticReference(document, current.label).status === 'valid')
       insert.disabled = !validLabel
       panel.append(insert)
       if (!validLabel) {
         const hint = owner.createElement('small')
-        hint.textContent = 'Give this figure a unique fig-… label in Edit.'
+        hint.textContent = `Give this ${current.kind} a unique ${prefix}… label in Edit.`
         panel.append(hint)
       }
     }

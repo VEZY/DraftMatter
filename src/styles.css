@@ -5301,11 +5301,6 @@ kbd {
 .structured-editor-content td { border-bottom: 1px solid var(--line); padding: 9px 10px; text-align: left; vertical-align: top; }
 .structured-editor-content th { background: #f7f9f7; color: #45544d; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
 .structured-table-card { background: #fbfcfb; border: 1px solid #e3e8e5; border-radius: 7px; padding: 8px; }
-.structured-table-header { align-items: center; display: flex; justify-content: space-between; min-height: 24px; padding: 0 4px 5px; }
-.structured-table-label { color: #839089; font-family: Inter, ui-sans-serif, sans-serif; font-size: 8px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
-.structured-table-edit { background: transparent; border: 0; color: #67776e; font-size: 9px; font-weight: 700; padding: 3px 4px; }
-.structured-table-edit:hover { color: var(--sage-dark); text-decoration: underline; text-underline-offset: 2px; }
-.structured-table-edit:disabled { cursor: default; opacity: 0; pointer-events: none; text-decoration: none; }
 .structured-table-scroll { overflow-x: auto; }
 .structured-editor-content .structured-table-card table { margin: 0; }
 .structured-table-card th p,
@@ -5315,8 +5310,7 @@ kbd {
 .structured-table-caption[hidden] { display: none; }
 .structured-table-editor { border-top: 1px solid #e6ebe8; display: grid; gap: 8px; margin: 7px 4px 0; padding-top: 10px; }
 .structured-table-editor[hidden] { display: none; }
-.structured-table-editor label { color: #56635d; display: grid; font-family: Inter, ui-sans-serif, sans-serif; font-size: 9px; font-weight: 700; gap: 4px; }
-.structured-table-editor small { color: #8a958f; font-size: 8px; font-weight: 500; }
+.structured-table-editor label { display: grid; font-family: Inter, ui-sans-serif, sans-serif; font-weight: 700; gap: 4px; }
 .structured-table-input { background: #fff; border: 1px solid #d7dfda; border-radius: 5px; color: #3e4b44; font-family: Inter, ui-sans-serif, sans-serif; font-size: 11px; line-height: 1.5; min-width: 0; padding: 7px 8px; resize: vertical; width: 100%; }
 textarea.structured-table-input { min-height: 62px; }
 .structured-table-input:focus { border-color: #88a193; outline: 2px solid rgba(63, 104, 89, .14); }
@@ -5333,7 +5327,6 @@ textarea.structured-table-input { min-height: 62px; }
 .structured-figure-numberline[hidden] { display: none; }
 .structured-figure-media { background: #fbfcfb; border: 1px solid #e3e8e5; border-radius: 7px; padding: 8px; }
 .structured-figure-header { align-items: center; display: flex; justify-content: space-between; min-height: 24px; padding: 0 4px 5px; }
-.structured-figure-label { color: #839089; font-family: Inter, ui-sans-serif, sans-serif; font-size: 8px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
 .structured-figure-edit { background: transparent; border: 0; color: #67776e; font-size: 9px; font-weight: 700; padding: 3px 4px; }
 .structured-figure-edit:hover { color: var(--sage-dark); text-decoration: underline; text-underline-offset: 2px; }
 .structured-figure-edit:disabled { cursor: default; opacity: 0; pointer-events: none; text-decoration: none; }
@@ -5747,8 +5740,6 @@ img.ProseMirror-separator { border: 0 !important; display: inline !important; he
 .structured-editor-content [data-dm-node="published-value"][role="button"]:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .structured-editor-content [data-dm-node="published-value"]:not([data-status="current"]):not([data-status="missing"]) { background: #fff5e8; box-shadow: inset 0 -2px #d2a05b; color: #805f32; }
 .structured-output-header { color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .08em; margin-bottom: 12px; text-transform: uppercase; }
-.structured-output-reference { background: #fff; border: 1px solid #d7dfda; border-radius: 5px; color: #4f665a; font-size: 8px; font-weight: 700; letter-spacing: 0; margin-left: auto; padding: 5px 7px; text-transform: none; }
-.structured-output-reference:hover { background: #f8faf8; border-color: #bdccc3; color: var(--sage-dark); }
 .structured-output img,
 .structured-output pre { margin-left: 14px; margin-right: 14px; }
 .structured-output pre { background: #f8f9f8; border-radius: 6px; color: #4a5650; font-size: 11px; line-height: 1.55; overflow: auto; padding: 10px 12px; white-space: pre-wrap; }
@@ -5759,7 +5750,7 @@ img.ProseMirror-separator { border: 0 !important; display: inline !important; he
 .structured-output-table .structured-output-content table { margin: 0; width: 100%; }
 .structured-output-caption { color: var(--muted); font: 11px/1.5 Inter, ui-sans-serif, sans-serif; margin: 0; padding: 10px 14px 13px; text-align: left; }
 .structured-output-caption[hidden] { display: none; }
-.structured-output-table > .structured-output-caption { border-bottom: 1px solid var(--line); padding-bottom: 9px; }
+.structured-output-table > .structured-output-caption { padding-bottom: 9px; }
 .structured-output-image > .structured-output-caption { border-top: 1px solid var(--line); }
 .structured-output-label { white-space: nowrap; }
 .structured-output-edit { background: #fff; border: 1px solid #d7dfda; border-radius: 5px; color: #4f665a; font-size: 8px; font-weight: 700; letter-spacing: 0; padding: 5px 7px; text-transform: none; }
@@ -5767,6 +5758,7 @@ img.ProseMirror-separator { border: 0 !important; display: inline !important; he
 .structured-output-editor { border-top: 1px solid var(--line); display: grid; gap: 8px; padding: 12px 14px 14px; }
 .structured-output-editor[hidden] { display: none; }
 .structured-output-editor label { color: #56635d; display: grid; font: 700 9px/1.4 Inter, ui-sans-serif, sans-serif; gap: 4px; }
+.structured-output-editor label[hidden] { display: none; }
 .structured-output-input { background: #fff; border: 1px solid #d7dfda; border-radius: 5px; color: #3e4b44; font: 11px/1.5 Inter, ui-sans-serif, sans-serif; padding: 7px 8px; resize: vertical; width: 100%; }
 textarea.structured-output-input { min-height: 58px; }
 .structured-output-input:focus { border-color: #88a193; outline: 2px solid rgba(63, 104, 89, .14); }
@@ -5788,7 +5780,6 @@ textarea.structured-output-input { min-height: 58px; }
 .semantic-object-references { background: transparent; border: 0; color: #66766e; font: 700 8px/1.3 Inter, ui-sans-serif, sans-serif; margin-left: auto; padding: 4px 5px; white-space: nowrap; }
 .semantic-object-references:hover { color: var(--sage-dark); text-decoration: underline; text-underline-offset: 2px; }
 .semantic-object-references[hidden] { display: none; }
-.structured-output-reference:not([hidden]) + .semantic-object-references { margin-left: 0; }
 .structured-heading-references { background: rgba(255, 255, 255, .94); border: 1px solid #e0e5e2; border-radius: 4px; position: absolute; right: 86px; top: 4px; }
 .semantic-navigation-target { outline: 2px solid #4d7d66 !important; outline-offset: 4px; }
 .structured-manuscript-editor { container-type: inline-size; }
@@ -5875,11 +5866,6 @@ textarea.structured-output-input { min-height: 58px; }
   transition: opacity .14s ease, transform .14s ease;
   width: auto;
   z-index: 11;
-}
-.structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-reference,
-.structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-reference {
-  margin-left: 0;
-  white-space: nowrap;
 }
 .structured-code-cell[data-expanded="false"] + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-label,
 .structured-code-cell[data-expanded="false"] + .structured-block-drag-handle + .structured-output[data-output-kind="markdown"]:not(.values-only) .structured-output-label {
@@ -6858,10 +6844,8 @@ textarea:focus,
 .structured-link-edit,
 .structured-equation-edit,
 .structured-footnote-edit,
-.structured-table-edit,
 .structured-figure-edit,
-.structured-raw-node button,
-.structured-output-reference {
+.structured-raw-node button {
   background: var(--paper);
   border: 1px solid var(--line-strong);
   border-radius: 6px;
@@ -6873,10 +6857,8 @@ textarea:focus,
 .structured-link-edit:hover,
 .structured-equation-edit:hover,
 .structured-footnote-edit:hover,
-.structured-table-edit:hover,
 .structured-figure-edit:hover,
-.structured-raw-node button:hover,
-.structured-output-reference:hover {
+.structured-raw-node button:hover {
   background: var(--smudge);
   border-color: var(--graphite);
   color: var(--graphite);
@@ -8430,9 +8412,40 @@ kbd {
 }
 
 .structured-editor-content .dm-review-paragraph {
+  display: inline;
+}
+/* The prefix proposes a paragraph break before the inserted words. A block
+   span would also force a second, unrequested break after their last word. */
+.structured-editor-content .dm-review-paragraph::before {
+  content: "";
   display: block;
-  margin-block: .65em;
+  margin-top: .65em;
+}
+/* Give a newly proposed, still empty paragraph a real line for the caret. */
+.structured-editor-content .dm-review-paragraph:empty {
+  display: block;
   min-height: 1lh;
+  margin-block: .65em;
+}
+.structured-editor-content .dm-review-paragraph:empty::before {
+  content: none;
+}
+.structured-editor-content p:is(.dm-review-join-next, .dm-review-join-previous) {
+  display: inline;
+  margin: 0;
+}
+.structured-editor-content p.dm-review-join-previous::before {
+  content: attr(data-review-join-separator);
+}
+.structured-editor-content p.dm-review-join-previous:not(.dm-review-join-next)::after {
+  content: "";
+  display: block;
+  margin-bottom: 1.1em;
+}
+.structured-editor-content p.dm-review-join-next > img.ProseMirror-separator:has(+ br.ProseMirror-trailingBreak:last-child),
+.structured-editor-content p.dm-review-join-next > br.ProseMirror-trailingBreak:last-child,
+.structured-editor-content p.dm-review-join-previous > img.ProseMirror-separator:first-child {
+  display: none !important;
 }
 /* A suggestion owns its final visual line, including its own caret filler
    after a soft break. The enclosing paragraph does not need another one. */
@@ -8454,23 +8467,40 @@ kbd {
   display: none;
 }
 
-.structured-figure-header,
-.structured-output-image .structured-output-header {
+.semantic-object-header {
+  align-items: center;
   background: transparent;
   border: 0;
   display: flex;
   gap: .3rem;
-  justify-content: flex-start;
+  justify-content: flex-end;
   margin: 0;
-  min-height: 2rem;
   padding: .2rem .65rem;
 }
 
-:is(.structured-figure-header, .structured-output-image .structured-output-header) > span:first-child {
-  margin-inline-end: auto;
+/* Keep object actions at the top right. Tables can use the same row for the caption. */
+.structured-table-card,
+.structured-output-table:not(.values-only) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+:is(.structured-table-card, .structured-output-table) > .semantic-object-header {
+  align-self: start;
+  grid-area: 1 / 2;
+}
+:is(.structured-table-card, .structured-output-table) > figcaption {
+  align-self: center;
+  border: 0;
+  grid-area: 1 / 1;
+  margin-block: 0;
+  overflow-wrap: anywhere;
+}
+:is(.structured-table-card, .structured-output-table) > :is(.structured-table-scroll, .structured-output-content, .semantic-object-inspector) {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
-:is(.structured-figure-header, .structured-output-image .structured-output-header) > button {
+.semantic-object-header > button {
   background: transparent;
   border: 1px solid transparent;
   border-radius: .35rem;
@@ -8483,13 +8513,13 @@ kbd {
   text-transform: none;
 }
 
-:is(.structured-figure-header, .structured-output-image .structured-output-header) > button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+.semantic-object-header > button:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--smudge);
   border-color: var(--line);
 }
 
-.figure-reference-menu,
-.figure-reference-notice > div {
+.object-reference-menu,
+.object-reference-notice > div {
   background: var(--paper);
   border: 1px solid var(--line-strong);
   border-radius: .55rem;
@@ -8498,7 +8528,7 @@ kbd {
   font: 500 .81rem/1.4 system-ui, sans-serif;
 }
 
-.figure-reference-menu {
+.object-reference-menu {
   display: grid;
   gap: .12rem;
   max-height: min(60vh, 23rem);
@@ -8510,8 +8540,8 @@ kbd {
   z-index: 90;
 }
 
-.figure-reference-menu button,
-.figure-reference-notice button {
+.object-reference-menu button,
+.object-reference-notice button {
   background: transparent;
   border: 0;
   border-radius: .32rem;
@@ -8523,34 +8553,48 @@ kbd {
   text-align: start;
 }
 
-.figure-reference-menu button:is(:hover, :focus-visible),
-.figure-reference-notice button:is(:hover, :focus-visible) {
+.object-reference-menu button:is(:hover, :focus-visible),
+.object-reference-notice button:is(:hover, :focus-visible) {
   background: var(--smudge);
 }
 
-.figure-reference-menu button span { max-width: min(25rem, 76vw); }
-.figure-reference-menu button strong { font-size: .73rem; }
-.figure-reference-menu small { color: var(--muted); padding: 0 .6rem .35rem; }
-.figure-reference-notice { height: 0; position: sticky; top: .8rem; z-index: 14; }
-.figure-reference-notice[hidden], .figure-reference-notice button[hidden] { display: none; }
-.figure-reference-notice > div { align-items: center; display: flex; gap: .55rem; margin-inline-start: auto; padding: .2rem .36rem; width: fit-content; }
-.figure-reference-notice span:not(:empty) { padding-inline-start: .45rem; }
-.placing-figure-reference .structured-editor-content :is(p, h1, h2, h3, h4, h5, h6) { cursor: text; }
+.object-reference-menu button span { max-width: min(25rem, 76vw); }
+.object-reference-menu button strong { font-size: .73rem; }
+.object-reference-menu small { color: var(--muted); padding: 0 .6rem .35rem; }
+.object-reference-notice { height: 0; position: sticky; top: .8rem; z-index: 14; }
+.object-reference-notice[hidden], .object-reference-notice button[hidden] { display: none; }
+.object-reference-notice > div { align-items: center; display: flex; gap: .55rem; margin-inline-start: auto; padding: .2rem .36rem; width: fit-content; }
+.object-reference-notice span:not(:empty) { padding-inline-start: .45rem; }
+.placing-object-reference .structured-editor-content :is(p, h1, h2, h3, h4, h5, h6) { cursor: text; }
 .figure-image-source > label { margin: .55rem; }
-.figure-source-editor:not(:empty) { padding: 0 .55rem .55rem; }
+.output-source-editor:not(:empty) { padding: 0 .55rem .55rem; }
 
-:is(.structured-figure-editor, .structured-output-image .structured-output-editor) label,
-:is(.figure-image-source, .structured-output-image .semantic-object-provenance) > summary {
+:is(.structured-figure-editor, .structured-table-editor, .structured-output-editor) label,
+.semantic-object-provenance > summary {
   color: var(--graphite);
   font-size: .75rem;
 }
 
-:is(.structured-figure-editor, .structured-output-image .structured-output-editor) .semantic-object-numbering-field > small,
-.structured-output-image .semantic-object-inspector-head[hidden] { display: none; }
+
+.semantic-object-provenance .generated-source-note {
+  color: #8c4c18;
+  display: inline-block;
+  font: 500 .7rem/1.45 system-ui, sans-serif;
+  margin-inline-start: .65rem;
+}
+.semantic-object-provenance .generated-source-note[hidden] { display: none; }
+
+@container (max-width: 24rem) {
+  :is(.structured-table-card, .structured-output-table) > .semantic-object-header { grid-area: 1 / 1 / 2 / -1; }
+  :is(.structured-table-card, .structured-output-table) > figcaption { grid-area: 2 / 1 / 3 / -1; }
+  .semantic-object-provenance .generated-source-note { display: block; margin-inline-start: 1rem; }
+}
+
+:is(.structured-figure-editor, .structured-table-editor, .structured-output-editor) .semantic-object-numbering-field > small { display: none; }
 
 @media (pointer: coarse) {
-  :is(.structured-figure-header, .structured-output-image .structured-output-header) > button,
-  .figure-reference-menu button, .figure-reference-notice button { min-height: 2.75rem; }
+  .semantic-object-header > button,
+  .object-reference-menu button, .object-reference-notice button { min-height: 2.75rem; }
 }
 
 .structured-editor-content .dm-review-proposal-comment.dm-review-active {
@@ -9081,10 +9125,10 @@ textarea:focus,
   .review-panel.review-margin {
     bottom: 18px;
     flex-basis: auto;
-    max-height: calc(100dvh - 86px);
-    position: fixed;
+    max-height: none;
+    position: absolute;
     right: 10px;
-    top: 68px;
+    top: 8px;
     width: min(340px, calc(100vw - 20px));
     z-index: 25;
   }

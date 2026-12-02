@@ -365,6 +365,49 @@ describe('full structured manuscript editor', () => {
     expect(view.dom.querySelector('.dm-review-proposal')?.textContent).toBe('s!')
   })
 
+  it.each([
+    ['local', 'backward'], ['local', 'forward'], ['shared', 'backward'], ['shared', 'forward'],
+  ])('keeps the %s caret on the editable side of a %s deletion after capture', async (mode, direction) => {
+    const changed = vi.fn(), notification = vi.fn()
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    const source = '# Introduction\n\nOne last observation.\n\nWe asked whether it works.\n\n## Methods\n\nDifferent paragraph.\n'
+    const document = new Y.Doc(), awareness = new Awareness(document)
+    collaborativeDocuments.push(document); collaborativeAwareness.push(awareness)
+    const collaboration = mode === 'shared' ? { document, awareness } : undefined
+    await act(async () => root.render(<StructuredManuscriptEditor source={source} collaboration={collaboration}
+      onChange={changed} onSuggestionCapture={notification} suggestionMode />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const line = view.dom.querySelectorAll('p')[1]
+    const at = view.posAtDOM(line.firstChild!, 'We asked'.length)
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        view.focus()
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)))
+        view.dispatch(direction === 'backward' ? view.state.tr.delete(at - 1, at) : view.state.tr.delete(at, at + 1))
+        vi.advanceTimersByTime(600)
+      })
+      expect(changed).toHaveBeenCalledOnce()
+      expect(notification).not.toHaveBeenCalled()
+      const { $head } = view.state.selection
+      expect($head.parent.textContent).toBe('We asked whether it works.')
+      // Another Backspace or Delete must reach the next ordinary letter, across typing pauses.
+      if (direction === 'backward') expect($head.nodeBefore?.text?.at(-1)).toBe('e')
+      else expect($head.nodeAfter?.text?.at(0)).toBe('w')
+      await act(async () => {
+        const pos = view.state.selection.head
+        view.dispatch(direction === 'backward' ? view.state.tr.delete(pos - 1, pos) : view.state.tr.delete(pos, pos + 1))
+        vi.advanceTimersByTime(600)
+      })
+      expect(view.state.selection.$head.parent.textContent).toBe('We asked whether it works.')
+      expect(notification).not.toHaveBeenCalled()
+      expect(changed).toHaveBeenCalledTimes(2)
+      const { $head: next } = view.state.selection
+      if (direction === 'backward') expect(next.nodeBefore?.text?.at(-1)).toBe('k')
+      else expect(next.nodeAfter?.text?.at(0)).toBe('h')
+    } finally { vi.useRealTimers() }
+  })
+
   it('inserts at the collapsed browser caret when typing arrives ahead of selectionchange', async () => {
     const setProps = vi.spyOn(EditorView.prototype, 'setProps')
     await act(async () => root.render(<StructuredManuscriptEditor source={'One object.\n'} onChange={vi.fn()} suggestionMode />))
@@ -402,6 +445,24 @@ describe('full structured manuscript editor', () => {
     expect(view.state.selection.$from.parent.textContent).toBe('Next passage.')
     expect(view.state.selection.$from.parentOffset).toBe(4)
     expect(view.dom.querySelector('textarea[data-proposal-id]')).toBeNull()
+  })
+
+  it('keeps a mouse selection later in the same paragraph when capturing a pending deletion', async () => {
+    const changed = vi.fn(), setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(<StructuredManuscriptEditor source={'We asked whether it works.\n\n## Methods\n'} onChange={changed} suggestionMode />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const line = view.dom.querySelector('p')!
+    const at = view.posAtDOM(line.firstChild!, 'We asked'.length)
+    await act(async () => {
+      view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)))
+      view.dispatch(view.state.tr.delete(at - 1, at))
+      const later = view.state.doc.textContent.indexOf('works') + 1
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, later, later + 5)))
+    })
+    expect(changed).toHaveBeenCalledOnce()
+    const { from, to } = view.state.selection
+    expect(view.state.doc.textBetween(from, to)).toBe('works')
   })
 
   it('captures a composed edit without rendering the old document between the draft and suggestion', async () => {
@@ -448,6 +509,25 @@ describe('full structured manuscript editor', () => {
     expect(Y.encodeStateAsUpdate(shared)).toEqual(encoded)
     expect(onChange).not.toHaveBeenCalled(); expect(publish).not.toHaveBeenCalled(); expect(onSuggestion).not.toHaveBeenCalled()
     await act(async () => { expect(editor.current?.undo()).toBe(false) })
+  })
+
+  it('preserves selected prose while a peer suggestion is projected into the same shared paragraph', async () => {
+    const source = '# Introduction\n\nWe asked whether it works.\n\n## Methods\n'
+    const document = new Y.Doc(), awareness = new Awareness(document)
+    collaborativeDocuments.push(document); collaborativeAwareness.push(awareness)
+    const collaboration = { document, awareness, portableSourceIsProjection: true }
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps'), onChange = vi.fn()
+    const render = (text: string) => root.render(<StructuredManuscriptEditor source={text} onChange={onChange} collaboration={collaboration} suggestionMode />)
+    await act(async () => render(source))
+    const view = setProps.mock.contexts[0] as EditorView
+    const position = view.posAtDOM(view.dom.querySelector('p')!.firstChild!, 'We asked whether it '.length)
+    await act(async () => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position, position + 5))))
+    const start = source.indexOf('asked')
+    const peer = createReviewChange(source, { start, end: source.indexOf('works.') + 5, kind: 'delete', author: { id: 'alice', name: 'Alice' } })
+    await act(async () => render(peer.document.source))
+    const { from, to } = view.state.selection
+    expect(view.state.doc.textBetween(from, to)).toBe('works')
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('edits shared wording in the manuscript view without changing the accepted Yjs fragment', async () => {
@@ -1598,8 +1678,8 @@ threshold = 1
       <StructuredManuscriptEditor source={figureOutput} onChange={vi.fn()} onCopyReference={copied} />,
     ))
 
-    await act(async () => container.querySelector<HTMLButtonElement>('.figure-reference-trigger')!.click())
-    const copy = [...document.querySelectorAll<HTMLButtonElement>('.figure-reference-menu button')].find(button => button.textContent === 'Copy reference')!
+    await act(async () => container.querySelector<HTMLButtonElement>('.object-reference-trigger')!.click())
+    const copy = [...document.querySelectorAll<HTMLButtonElement>('.object-reference-menu button')].find(button => button.textContent === 'Copy reference')!
     await act(async () => copy.click())
     expect(copied).toHaveBeenCalledWith('fig-growth-result')
   })
@@ -1621,7 +1701,7 @@ DataFrame(:time => 1:2, :lai => exp.(1:2))
 
     const output = container.querySelector<HTMLElement>('.structured-output-table')!
     expect(output).toBeTruthy()
-    expect(output.querySelector('.structured-output-label')?.textContent).toBe('Table 1')
+    expect(output.querySelector('figcaption')?.textContent).toBe('Table 1.')
     expect([...output.querySelectorAll('th')].map((cell) => cell.textContent)).toEqual(['time', 'lai'])
     expect([...output.querySelectorAll('td')].map((cell) => cell.textContent)).toEqual(['1', '2.71828', '2', '7.38906'])
     expect(output.textContent).not.toContain('Float64')
@@ -1674,9 +1754,9 @@ scatter(1:10)
 
     expect(container.textContent).not.toContain(uuid)
     expect(container.querySelector(`button[aria-label*="${uuid}"]`)).toBeNull()
-    await act(async () => container.querySelector<HTMLButtonElement>('.figure-reference-trigger')!.click())
-    expect(document.querySelector('.figure-reference-menu')?.textContent).not.toContain(uuid)
-    const copy = [...document.querySelectorAll<HTMLButtonElement>('.figure-reference-menu button')].find(button => button.textContent === 'Copy reference')!
+    await act(async () => container.querySelector<HTMLButtonElement>('.object-reference-trigger')!.click())
+    expect(document.querySelector('.object-reference-menu')?.textContent).not.toContain(uuid)
+    const copy = [...document.querySelectorAll<HTMLButtonElement>('.object-reference-menu button')].find(button => button.textContent === 'Copy reference')!
     await act(async () => copy.click())
     expect(copied).toHaveBeenCalledWith(`fig-cell-julia-${uuid}-result`)
   })
@@ -1811,19 +1891,19 @@ See @fig-valid, @fig-missing, @fig-duplicate, and @tbl-mislabeled.
     const reference = container.querySelector<HTMLElement>('.structured-cross-reference[data-target="fig-growth"]')!
     const link = reference.querySelector<HTMLAnchorElement>('.structured-cross-reference-link')!
     const figure = container.querySelector<HTMLElement>('.structured-figure-media#fig-growth')!
-    const reverse = figure.querySelector<HTMLButtonElement>('.figure-reference-trigger')!
+    const reverse = figure.querySelector<HTMLButtonElement>('.object-reference-trigger')!
 
     await act(async () => link.click())
     expect(figure.classList.contains('semantic-navigation-target')).toBe(true)
     expect(document.activeElement).toBe(figure)
 
     await act(async () => reverse.click())
-    const find = [...document.querySelectorAll<HTMLButtonElement>('.figure-reference-menu button')].find(button => button.textContent === 'Find in text (1)')!
+    const find = [...document.querySelectorAll<HTMLButtonElement>('.object-reference-menu button')].find(button => button.textContent === 'Find in text (1)')!
     await act(async () => find.click())
     expect(reference.classList.contains('semantic-navigation-target')).toBe(true)
     expect(document.activeElement).toBe(link)
     expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
-    await act(async () => container.querySelector<HTMLButtonElement>('.figure-reference-notice button:not([hidden])')!.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('.object-reference-notice button:not([hidden])')!.click())
     expect(document.activeElement).toBe(reverse)
   })
 
@@ -1837,8 +1917,8 @@ See @fig-valid, @fig-missing, @fig-duplicate, and @tbl-mislabeled.
     expect(figure.querySelector<HTMLInputElement>('[aria-label="Figure caption"]')?.readOnly).toBe(true)
     expect(figure.querySelector<HTMLButtonElement>('.structured-figure-actions .primary-button')?.hidden).toBe(true)
     expect(figure.querySelector<HTMLDetailsElement>('.figure-image-source')?.open).toBe(false)
-    await act(async () => figure.querySelector<HTMLButtonElement>('.figure-reference-trigger')!.click())
-    const actions = document.querySelector('.figure-reference-menu')?.textContent
+    await act(async () => figure.querySelector<HTMLButtonElement>('.object-reference-trigger')!.click())
+    const actions = document.querySelector('.object-reference-menu')?.textContent
     expect(actions).toContain('Find in text (1)')
     expect(actions).not.toContain('Insert in text')
     expect(changed).not.toHaveBeenCalled()
@@ -1877,8 +1957,8 @@ Compare @fig-first with @fig-second.
     expect(changed[0].indexOf('second.svg')).toBeLessThan(changed[0].indexOf('first.svg'))
     expect(firstReference.querySelector('a')?.textContent).toBe('Figure 2')
     expect(secondReference.querySelector('a')?.textContent).toBe('Figure 1')
-    expect(container.querySelector('#fig-first .structured-figure-label')?.textContent).toBe('Figure 2')
-    expect(container.querySelector('#fig-second .structured-figure-label')?.textContent).toBe('Figure 1')
+    expect(container.querySelector('#fig-first .object-reference-trigger')?.getAttribute('aria-label')).toBe('Reference Figure 2')
+    expect(container.querySelector('#fig-second .object-reference-trigger')?.getAttribute('aria-label')).toBe('Reference Figure 1')
   })
 
   it('marks a reference missing as soon as its object is deleted from an external source update', async () => {
@@ -2112,7 +2192,7 @@ Compare @fig-first with @fig-second.
     expect(table.querySelector<HTMLTableCellElement>('th:nth-child(2)')?.style.textAlign).toBe('right')
     expect(container.querySelector<HTMLAnchorElement>('a[href="#tbl-means"]')?.textContent).toBe('Table 1')
 
-    await act(async () => table.querySelector<HTMLButtonElement>('[aria-label="Edit table tbl-means details"]')?.click())
+    await act(async () => table.querySelector<HTMLButtonElement>('[aria-label="Edit Table 1"]')?.click())
     expect(table.querySelector<HTMLSelectElement>('[aria-label="Table numbering"]')?.value).toBe('numbered')
     const caption = table.querySelector<HTMLTextAreaElement>('[aria-label="Table caption"]')!
     caption.value = ''
