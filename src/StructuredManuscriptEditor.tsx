@@ -5392,8 +5392,9 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     }
     const proposeParagraph = (editor: EditorView) => {
       const {$from, empty } = editor.state.selection
+      const atStart = $from.parentOffset === 0
       if (!empty || $from.depth !== 1 || $from.parent.type !== manuscriptSchema.nodes.paragraph
-        || $from.parentOffset !== $from.parent.content.size || !$from.parent.textContent.trim()) return false
+        || (!atStart && $from.parentOffset !== $from.parent.content.size) || !$from.parent.textContent.trim()) return false
       const source = sourceRef.current
       const accepted = manuscriptView(source)
       const marker = randomId('dmParagraphPosition').replace(/[^A-Za-z0-9]/g, '')
@@ -5408,7 +5409,9 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         const position = accepted.toOriginal(offset, 1)
         const ending = metadataRef.current!.lineEnding
         const change = createReviewChange(source, { start: position, end: position, kind: 'insert', proposal: ending + ending, author: suggestionAuthorRef.current })
-        const target = { id: change.change.id, anchor: 0, head: 0 }
+        const target = atStart
+          ? { acceptedPosition: sharedManuscriptPositions(editor.state.doc).map($from.pos) }
+          : { id: change.change.id, anchor: 0, head: 0 }
         if (collaborationRef.current) publishSharedReview(editor, change.document.source, false, target)
         else {
           applyLocalReviewSource(editor, source, change.document.source, editor.state, undefined, target)

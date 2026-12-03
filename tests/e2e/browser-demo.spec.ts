@@ -650,6 +650,23 @@ for (const timing of ['immediately', 'after the suggestion is saved'] as const) 
   })
 }
 
+test('keeps a tracked paragraph break inserted before existing text', async ({ page }) => {
+  await page.goto('/demo')
+  await setTrackChanges(page)
+  const paragraph = page.locator('.ProseMirror p').filter({ hasText: /^We asked whether/ })
+  await selectRenderedTextWithMouse(page, paragraph, 'We asked')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Enter')
+  const breakWording = paragraph.locator('.dm-review-paragraph')
+  await expect(breakWording).toBeVisible()
+  await expect(breakWording).toHaveText('')
+  await expectManuscriptCaretIn(paragraph)
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(breakWording).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await expect(breakWording).toBeVisible()
+})
+
 test('hides the empty line above an existing suggestion saved at the start of the next paragraph', async ({ page }) => {
   const source = '# Study\n\nThe experiment ends here.\n\nThe following paragraph is unchanged.\n'
   const author = { id: 'dm-local-author', name: 'Local author' }
