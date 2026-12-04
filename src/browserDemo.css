@@ -32,12 +32,25 @@
   gap: 6px 14px;
 }
 
+.browser-demo-notice nav button {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.browser-demo-notice nav button,
 .browser-demo-notice a {
   color: inherit;
   font-weight: 650;
   text-underline-offset: 3px;
 }
 
+.browser-demo-notice nav button:focus-visible,
 .browser-demo-notice a:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 4px;

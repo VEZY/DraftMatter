@@ -235,6 +235,8 @@ describe('DraftMatter desktop home', () => {
     session.registrationEnabled = registrationEnabled
     await act(async () => root.render(<Home {...props} />))
     expect(container.querySelector('h1')?.textContent).toBe('Awaiting an invitation')
+    expect(container.querySelector('header')?.textContent).not.toContain('How to')
+    expect(container.querySelector('a[href="/demo"]')?.textContent).toContain('Try the example')
     expect(container.querySelector('[role="status"]')?.textContent).toBe(`Your account is awaiting an invitation.${registrationEnabled ? ' We’ll email you when access is granted.' : ''}`)
     expect(container.querySelector('.home-app-heading a[href^="mailto:"]') !== null).toBe(!registrationEnabled)
     expect(container.textContent).not.toContain('New draft')

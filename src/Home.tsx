@@ -146,13 +146,12 @@ function DesktopDownloadLink() {
   return <a href="https://www.draftmatter.eu/#download" target="_blank" rel="noopener noreferrer"><Icon name="download" size={16} />Download desktop app</a>
 }
 
-function PendingAlphaHome({ onOpenLegal, onOpenLearn, onSettings }: Pick<HomeProps, 'onOpenLegal' | 'onOpenLearn' | 'onSettings'>) {
+function PendingAlphaHome({ onOpenLegal, onSettings }: Pick<HomeProps, 'onOpenLegal' | 'onSettings'>) {
   const session = useCollaborationSession()
   return (
     <main className="home-catalogue home-app-home">
       <header className="home-catalogue-bar">
         <a className="home-brand" href="/" aria-label="DraftMatter home"><img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" /><span>DraftMatter</span></a>
-        <button className="home-link-button" onClick={onOpenLearn}>How to</button>
         <AccountMenu onSettings={onSettings} />
       </header>
       <div className="home-catalogue-content">
@@ -216,11 +215,10 @@ function AppHome({
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search papers on this computer" />
           </label>
         )}
-        <nav className="home-app-nav" aria-label="DraftMatter help">
+        {!hostedBrowser && <nav className="home-app-nav" aria-label="DraftMatter help">
           {desktopHost.available && <button className="home-link-button" onClick={onConnectAssistants}><Icon name="spark" size={15} />AI connections</button>}
-          <button className="home-link-button" onClick={onOpenLearn}><Icon name="book" size={15} />How to</button>
-          {!hostedBrowser && <button className="home-link-button" onClick={scrollToSetup}><Icon name="settings" size={15} />Set up DraftMatter</button>}
-        </nav>
+          <button className="home-link-button" onClick={scrollToSetup}><Icon name="settings" size={15} />Set up DraftMatter</button>
+        </nav>}
       </header>
 
       <div className="home-catalogue-content">
@@ -525,7 +523,7 @@ export function Home(props: HomeProps) {
       {(session.state === 'signing-in' || session.state === 'loading') && !session.profile
         ? <main className="home-route-status" role="status">Checking your account…</main>
         : session.state === 'pending-approval'
-        ? <PendingAlphaHome onSettings={props.onSettings} onOpenLegal={props.onOpenLegal} onOpenLearn={props.onOpenLearn} />
+        ? <PendingAlphaHome onSettings={props.onSettings} onOpenLegal={props.onOpenLegal} />
         : session.profile
         ? <Catalogue {...props} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />
         : <AppHome {...props} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />}

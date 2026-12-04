@@ -213,7 +213,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
 
   // This document's isolation lasts until a full navigation, even after a
   // browser history change. Account routes must never mount inside the demo.
-  if (demoMode) return <App demoMode initialExperience="complete-example" onNavigateHome={() => window.location.assign('/')} />
+  if (demoMode) return <App demoMode startExampleTour={new URLSearchParams(window.location.search).get('tour') === '1'} initialExperience="complete-example" onNavigateHome={() => window.location.assign('/')} />
 
   // Legal information remains public, including while an invitation is pending.
   if (route.destination === 'legal') return <LegalPage documentId={route.documentId} onNavigate={openLegal} onBack={() => navigate(session.pendingInvitation ? { destination: 'invitation' } : legalReturnRouteRef.current)} />
@@ -252,7 +252,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   }
 
   if (editorRoute.destination === 'example') return withLanguageGuide(<App active={!languagesOverEditor} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onNavigateHome={() => navigate({ destination: 'home' })} />)
-  if (route.destination === 'learn') return <Learn onBack={() => navigate({ destination: 'home' })} onStartTour={() => navigate({ destination: 'tutorial' })} />
+  if (route.destination === 'learn') return <Learn onBack={() => navigate({ destination: 'home' })} onStartTour={() => !desktopHost.available && session.serviceUrl ? window.location.assign('/demo?tour=1') : navigate({ destination: 'tutorial' })} />
   if (route.destination === 'learn-ai') return (
     <>
       <AiLearn onBack={() => navigate({ destination: 'home' })} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />

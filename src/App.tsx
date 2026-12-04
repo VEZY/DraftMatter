@@ -6368,7 +6368,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     <>
     {manuscriptPicker}
     <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
-      {demoMode && <BrowserDemoNotice />}
+      {demoMode && <BrowserDemoNotice onStartTour={() => setExampleTourOpen(true)} />}
       <svg className="app-sketch-defs" aria-hidden="true">
         <defs>
           <filter id="app-pencil-wobble" x="-8%" y="-8%" width="116%" height="116%" colorInterpolationFilters="sRGB">
@@ -8134,7 +8134,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         </div>
       )}
 
-      {exampleTourOpen && <ExampleTour onClose={() => setExampleTourOpen(false)} />}
+      {exampleTourOpen && <ExampleTour browserDemo={demoMode} onClose={() => setExampleTourOpen(false)} />}
 
       {toast && <div className="toast" role="status"><Icon name="check" size={16} /> {toast}</div>}
 

@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import './exampleTour.css'
 
-const steps: ReadonlyArray<{
+const tourSteps: ReadonlyArray<{
   title: string
   detail: string
+  demoDetail?: string
   target: string
   desktopOnly?: boolean
 }> = [
@@ -21,6 +22,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Add a citation',
     detail: 'Place the cursor in the manuscript and choose Cite in the writing toolbar. Search your project references or your local Zotero library, select a reference, and insert it.',
+    demoDetail: 'Place the cursor in the manuscript and choose Cite in the writing toolbar. Search the example’s references and insert a citation.',
     target: '.toolbar-cite-button',
   },
   {
@@ -31,6 +33,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Find your project files',
     detail: 'Choose Files on the left to browse your project folders. Select a file to open a manuscript, insert an image, or download a copy. Sharing and transfers are available below the file tree.',
+    demoDetail: 'Choose Files on the left to browse the example project and preview its files.',
     target: '[aria-label="Files"]',
   },
   {
@@ -53,8 +56,9 @@ const steps: ReadonlyArray<{
   },
 ]
 
-export function ExampleTour({ onClose }: { onClose: () => void }) {
+export function ExampleTour({ onClose, browserDemo = false }: { onClose: () => void; browserDemo?: boolean }) {
   const [index, setIndex] = useState(0)
+  const steps = browserDemo ? tourSteps.filter(item => !item.desktopOnly) : tourSteps
   const step = steps[index]
 
   useEffect(() => {
@@ -77,7 +81,7 @@ export function ExampleTour({ onClose }: { onClose: () => void }) {
       <div className="example-tour-copy">
         <h2 id="example-tour-title">{step.title}</h2>
         {step.desktopOnly && <span className="example-tour-desktop"><Icon name="folder" size={12} />Desktop only</span>}
-        <p>{step.detail}</p>
+        <p>{browserDemo ? step.demoDetail ?? step.detail : step.detail}</p>
       </div>
       <footer>
         <button className="example-tour-skip" onClick={onClose}>Skip tour</button>

@@ -176,6 +176,24 @@ test('registers through the identity provider and keeps pending alpha accounts o
   expect(errors).toEqual([])
 })
 
+test('pending authors can take the tour inside their example paper', async ({ page }) => {
+  await page.addInitScript((service) => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
+  await mockIdentityProvider(page, 'create')
+  const requests = await mockPendingAccount(page, true)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Awaiting an invitation' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'How to', exact: true })).toHaveCount(0)
+  const before = [...requests]
+  await page.getByRole('link', { name: /Try the example while you wait/ }).click()
+  await page.getByRole('button', { name: 'Start guided tour' }).click()
+  await expect(page.getByRole('heading', { name: 'Explore a finished paper' })).toBeVisible()
+  await page.getByRole('button', { name: 'Skip guided tour' }).click()
+  await expect(page.getByRole('textbox', { name: 'Rendered manuscript editor' })).toBeVisible()
+  await expect(page).toHaveURL(/\/demo$/)
+  expect(requests).toEqual(before)
+})
+
 test('continues sign-in when an email verification returns in a separate tab', async ({ page, context }) => {
   await context.addInitScript((service) => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
   const apiRequests = await mockPendingAccount(context)

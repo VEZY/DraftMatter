@@ -30,6 +30,7 @@ for (const width of [1440, 1080, 390]) {
     await expect(page.getByRole('button', { name: 'Settings & account', exact: true })).toHaveCount(0)
     await expect(page.locator('#home-setup')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Collaboration account setup', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'How to', exact: true })).toHaveCount(0)
     const demo = page.locator('.home-app-heading-actions').getByRole('link', { name: 'Try it', exact: true })
     await expect(demo).toHaveAttribute('href', '/demo')
     await expect(demo).toBeInViewport()
@@ -65,6 +66,13 @@ for (const width of [1440, 1080, 390]) {
       await expect(page).toHaveURL(/\/demo$/)
       await expect(page.getByRole('complementary', { name: 'Interactive example' })).toBeVisible()
       await expect(page.getByRole('textbox', { name: 'Rendered manuscript editor' })).toBeVisible({ timeout: 30_000 })
+      await page.getByRole('button', { name: 'Start guided tour' }).click()
+      const tour = page.locator('.example-tour')
+      await expect(tour.getByRole('heading')).toHaveText('Explore a finished paper')
+      for (let step = 1; step < 5; step++) await tour.getByRole('button', { name: 'Next' }).click()
+      await tour.getByRole('button', { name: 'Finish' }).click()
+      await expect(tour).toHaveCount(0)
+      await expect(page).toHaveURL(/\/demo$/)
       expect(serviceRequests).toHaveLength(requestCount)
     }
     // React's development StrictMode may repeat the public bootstrap request.
@@ -119,3 +127,12 @@ for (const width of [1440, 390]) {
     expect([...new Set(serviceRequests)]).toEqual([`${serviceUrl}/config`])
   })
 }
+
+test('the hosted learning guide starts the tour inside the public example', async ({ page }) => {
+  await page.addInitScript((service) => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
+  await page.route(serviceUrl + '/config', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { oidc: { registrationEnabled: false } } }))
+  await page.goto('/learn')
+  await page.getByRole('button', { name: 'Start guided tour' }).click()
+  await expect(page).toHaveURL(/\/demo\?tour=1$/)
+  await expect(page.getByRole('heading', { name: 'Explore a finished paper' })).toBeVisible()
+})
