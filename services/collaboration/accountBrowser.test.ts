@@ -37,12 +37,12 @@ it.skipIf(process.env.DM_TEST_ACCOUNT_BROWSER !== '1')('exports and closes appro
     return fetch(identity+'/admin/realms'+path,{method,headers:{authorization:'Bearer '+master,'content-type':'application/json'},body:value===undefined?undefined:JSON.stringify(value)})
   }
   const seed = await admin('', 'POST', {
-    realm:realmName,enabled:true, roles:{realm:[{name:'alpha'}]},
+    realm:realmName,enabled:true, ...(process.env.DM_TEST_ACCOUNT_THEME ? {accountTheme:'draftmatter',loginTheme:'draftmatter'} : {}), roles:{realm:[{name:'alpha'}]},
     clients:[{clientId:'draftmatter',publicClient:true,standardFlowEnabled:true,directAccessGrantsEnabled:true,redirectUris:[app+'/*'],webOrigins:[app],protocolMappers:[
       {name:'roles',protocol:'openid-connect',protocolMapper:'oidc-usermodel-realm-role-mapper',config:{'claim.name':'draftmatter_roles',multivalued:'true','access.token.claim':'true','jsonType.label':'String'}},
       {name:'audience',protocol:'openid-connect',protocolMapper:'oidc-audience-mapper',config:{'included.custom.audience':'draftmatter','access.token.claim':'true'}},
     ]},{clientId:'account-worker',secret,serviceAccountsEnabled:true}],
-    users:['approved','pending','successor'].map(username => ({username,email:username+'@example.test',emailVerified:true,enabled:true,firstName:username,lastName:'Fixture',credentials,realmRoles:username==='pending'?[]:['alpha']})),
+    users:['approved','pending','successor'].map(username => ({username,email:username+'@example.test',emailVerified:true,enabled:true,firstName:username,lastName:'Fixture',credentials,realmRoles:username==='pending'?['default-roles-'+realmName]:['default-roles-'+realmName,'alpha']})),
   })
   expect(seed.status).toBe(201)
   const base = '/' + realmName
@@ -105,7 +105,23 @@ it.skipIf(process.env.DM_TEST_ACCOUNT_BROWSER !== '1')('exports and closes appro
         await page.locator('#username').fill(username)
         await page.locator('#password').fill(password)
         await page.locator('#kc-login').click()
-        await page.getByText('My account data',{exact:true}).click()
+        await page.getByRole('button',{name:/Account menu/}).click()
+        await page.getByRole('button',{name:'Settings',exact:true}).click()
+        await page.getByLabel('Publication name').fill(username+' Published')
+        await page.getByRole('button',{name:'Save profile'}).click()
+        await page.getByText('Profile saved.').waitFor()
+        await page.getByRole('link',{name:'Password and connections'}).click()
+        const deviceTab = context.waitForEvent('page')
+        await page.getByRole('link',{name:'Manage signed-in devices'}).click()
+        const devices = await deviceTab
+        await devices.getByRole('heading', {name:/Device activity|signed.in devices/i}).first().waitFor()
+        await devices.close()
+        await page.getByRole('button',{name:'Change password'}).click()
+        await page.locator('#password-new').fill(password + '-updated')
+        await page.locator('#password-confirm').fill(password + '-updated')
+        await page.locator('button[type="submit"],input[type="submit"]').first().click()
+        await page.waitForURL(app+'/settings/security')
+        await page.getByRole('link',{name:'My account data',exact:true}).click()
         const download = page.waitForEvent('download')
         await page.getByRole('button',{name:'Download my account archive'}).click()
         const stream = await (await download).createReadStream()
@@ -131,7 +147,7 @@ it.skipIf(process.env.DM_TEST_ACCOUNT_BROWSER !== '1')('exports and closes appro
           expect(invalidated.status).toBe(400)
         }
         expect(await (await admin(base+'/users?exact=true&username='+username)).json()).toEqual([])
-        expect((await pool.query('SELECT id FROM draftmatter_users WHERE email=$1',[username+'@example.test'])).rowCount).toBe(0)
+        expect((await pool.query('SELECT id FROM draftmatter_users WHERE email=$1 AND identity_issuer=$2',[username+'@example.test',issuer])).rowCount).toBe(0)
       } finally {await context.close()}
     }
     await workspaces.authorizeProject(successor,scope.workspaceId,scope.projectId,'edit')

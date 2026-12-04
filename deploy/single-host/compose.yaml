@@ -94,6 +94,7 @@ services:
       JAVA_OPTS_APPEND: -Xms128m -Xmx512m
     volumes:
       - certificates:/run/draftmatter-tls:ro
+      - ./keycloak/themes/draftmatter:/opt/keycloak/themes/draftmatter:ro
       - ${DM_SINGLE_HOST_DIR:?Set DM_SINGLE_HOST_DIR}/realm.json:/opt/keycloak/data/import/draftmatter.json:ro
     depends_on:
       postgres: { condition: service_healthy }

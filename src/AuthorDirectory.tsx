@@ -3,7 +3,7 @@ import { useCollaborationSession } from './collaboration/sessionContext'
 import type { DirectoryAuthor } from './collaboration/serviceClient'
 
 export function AuthorProfileSettings() {
-  const {client, profile, serviceUrl} = useCollaborationSession()
+  const {accountClient: client, accountIdentity: profile, serviceUrl} = useCollaborationSession()
   const [record, setRecord] = useState<DirectoryAuthor | null>()
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -12,8 +12,9 @@ export function AuthorProfileSettings() {
     if (client) void client.authorProfile().then(value => { if (active) setRecord(value) }).catch(() => { if (active) setError('Could not load your profile.') })
     return () => { active = false }
   }, [client])
-  if (!client) return null
-  return <details className="home-advanced"><summary>My author profile</summary>
+  if (!client) return <p>Your author profile is unavailable for this connection.</p>
+  return <div className="settings-fields">
+    {record === undefined && !error && <p role="status">Loading your author profile…</p>}
     {record !== undefined && <form onSubmit={async event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)
@@ -31,7 +32,7 @@ export function AuthorProfileSettings() {
       <p>Anyone can view your publication name, ORCID and affiliations. Co-authors can add them to a paper’s author list. Unpublishing preserves details already copied into papers.</p>
       <button disabled={busy}>Save profile</button>
       {record?.published && <a href={serviceUrl + '/api/authors/' + record.id} target="_blank" rel="noreferrer">View public author page</a>}
-    </form>}{error && <p role="status">{error}</p>}</details>
+    </form>}{error && <p role="status">{error}</p>}</div>
 }
 
 export function AuthorDirectorySearch({onAdd}: {onAdd: (author: DirectoryAuthor) => void}) {

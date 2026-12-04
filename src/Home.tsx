@@ -1,4 +1,4 @@
-import { AuthorProfileSettings } from './AuthorDirectory'
+import { AccountMenu } from './AccountSettings'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
 import { desktopHost } from './desktopHost'
@@ -15,6 +15,7 @@ import { LegalLinks } from './LegalDocuments'
 import { legalConfiguration, type LegalDocumentId } from './legalConfig'
 
 interface HomeProps {
+  onSettings?: () => void
   preferredWorkspaceId?: string
   onOpenDraft: (launch: CollaborationProjectLaunch) => void
   onNewDraft: () => void
@@ -140,73 +141,27 @@ function HomeFeedback({ localProblem }: { localProblem?: string }) {
   )
 }
 
-function AccountDataControls() {
-  const { profile, accountClient: client } = useCollaborationSession()
-  const [notice,setNotice] = useState('')
-  const [confirmEmail,setConfirmEmail] = useState('')
-  const contact = `mailto:${legalConfiguration.contactEmail}`
-  const downloadProfile = async () => {
-    if (!client) return
-    let data: Blob
-    try { data = await client.exportAccount() }
-    catch { setNotice('Export failed. Try again or request a full export by email.'); return }
-    const url = URL.createObjectURL(data)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'draftmatter-account.ndjson'
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-  return <details className="home-advanced">
-    <summary>My account data</summary>
-    {client && <button type="button" onClick={downloadProfile}>Download my account archive</button>}
-    {client && <details><summary>Close my account</summary>
-      <p>Transfer shared workspaces first. Confirming schedules permanent deletion of every hosted workspace where you are the only member, including manuscripts and files. Download your work first. DraftMatter will remove the account and end its sessions.</p>
-      <label>Confirm your account email<input value={confirmEmail} onChange={event => setConfirmEmail(event.target.value)} /></label>
-      <button disabled={!confirmEmail.trim() || Boolean(profile?.email && confirmEmail !== profile.email)} onClick={async () => {
-        try { await client.requestAccountClosure(confirmEmail); setConfirmEmail(''); setNotice('Account deletion scheduled.') }
-        catch (error) { setNotice(error instanceof Error ? error.message : 'Deletion request failed.') }
-      }}>Request deletion</button>
-    </details>}
-    {notice && <p role="status">{notice}</p>}
-    <p>For a full personal data export or account deletion, send a request from your registered address.
-      DraftMatter will verify your identity and review any shared papers with you.</p>
-    <p><a href={contact + '?subject=Request%20my%20DraftMatter%20personal%20data%20export'}>Request full data export by email</a>
-      {' · '}<a href={contact + '?subject=Request%20deletion%20of%20my%20DraftMatter%20account%20and%20personal%20data'}>Request account deletion by email</a></p>
-  </details>
-}
-
 function DesktopDownloadLink() {
   if (desktopHost.available) return null
   return <a href="https://www.draftmatter.eu/#download" target="_blank" rel="noopener noreferrer"><Icon name="download" size={16} />Download desktop app</a>
 }
 
-function PendingAlphaHome({ onOpenLegal, onOpenLearn }: Pick<HomeProps, 'onOpenLegal' | 'onOpenLearn'>) {
+function PendingAlphaHome({ onOpenLegal, onOpenLearn, onSettings }: Pick<HomeProps, 'onOpenLegal' | 'onOpenLearn' | 'onSettings'>) {
   const session = useCollaborationSession()
   return (
     <main className="home-catalogue home-app-home">
       <header className="home-catalogue-bar">
         <a className="home-brand" href="/" aria-label="DraftMatter home"><img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" /><span>DraftMatter</span></a>
         <button className="home-link-button" onClick={onOpenLearn}>How to</button>
-        <div className="home-account" style={{ marginInlineStart: 'auto' }}>
-          <Icon name="users" size={18} /><strong>Signed in</strong>
-          {session.accountUrl && <a href={session.accountUrl} target="_blank" rel="noopener noreferrer">Account settings</a>}
-        </div>
+        <AccountMenu onSettings={onSettings} />
       </header>
       <div className="home-catalogue-content">
         <HomeFeedback />
         <section className="home-catalogue-heading home-app-heading">
           <div><span className="home-kicker">Closed alpha</span><h1>Awaiting an invitation</h1><p role="status">Your account is awaiting an invitation.{session.registrationEnabled ? ' We’ll email you when access is granted.' : ''}</p>{!session.registrationEnabled && <p>For updates, contact <a href={`mailto:${legalConfiguration.contactEmail}`}>{legalConfiguration.contactEmail}</a>.</p>}</div>
-          <div className="home-app-heading-actions"><DesktopDownloadLink /><button onClick={session.signOut}>Sign out / use another account</button></div>
+          <div className="home-app-heading-actions"><DesktopDownloadLink /></div>
         </section>
-        {session.orcidAccountUrl && (
-          <p className="home-orcid-link">
-            <a href={session.orcidAccountUrl} target="_blank" rel="noopener noreferrer">Connect your ORCID iD</a>
-            {' · Optional. You can also do this later in your account settings.'}
-          </p>
-        )}
         <section className="home-browser-actions" aria-label="Try DraftMatter"><a href="/demo"><span><Icon name="spark" size={19} /></span><strong>Try the example while you wait</strong><small>No account needed. Your example is private and resets when you reload.</small><Icon name="arrowRight" size={16} /></a></section>
-        <AccountDataControls />
         <AlphaAccountNotice onOpenLegal={onOpenLegal} />
       </div>
       <AlphaLegalFooter onOpenLegal={onOpenLegal} />
@@ -365,6 +320,7 @@ function AppHome({
 }
 
 function Catalogue({
+  onSettings,
   preferredWorkspaceId,
   onOpenDraft,
   onNewDraft,
@@ -382,7 +338,7 @@ function Catalogue({
   onOpenTutorial,
   onConnectAssistants,
   onOpenLegal,
-}: Pick<HomeProps, 'preferredWorkspaceId' | 'onOpenDraft' | 'onNewDraft' | 'onNewLocalDraft' | 'onClonePaper' | 'onOpenLocalPaper' | 'onOpenLocalProject' | 'onOpenLocalRecent' | 'onForgetLocalRecent' | 'onStartLocalCollaboration' | 'localProjects' | 'localProblem' | 'onOpenLearn' | 'onOpenLanguages' | 'onOpenTutorial' | 'onOpenLegal'> & { onConnectAssistants: () => void }) {
+}: Pick<HomeProps, 'onSettings' | 'preferredWorkspaceId' | 'onOpenDraft' | 'onNewDraft' | 'onNewLocalDraft' | 'onClonePaper' | 'onOpenLocalPaper' | 'onOpenLocalProject' | 'onOpenLocalRecent' | 'onForgetLocalRecent' | 'onStartLocalCollaboration' | 'localProjects' | 'localProblem' | 'onOpenLearn' | 'onOpenLanguages' | 'onOpenTutorial' | 'onOpenLegal'> & { onConnectAssistants: () => void }) {
   const session = useCollaborationSession()
   const [query, setQuery] = useState('')
   const [workspaceId, setWorkspaceId] = useState(() => (
@@ -428,13 +384,7 @@ function Catalogue({
         <button className="home-link-button" onClick={onOpenLanguages}>Languages</button>
         {desktopHost.available && <button className="home-link-button" onClick={onConnectAssistants}>Connect AI</button>}
         <button className="home-link-button" onClick={onOpenLearn}>Help</button>
-        <div className="home-account">
-          <span aria-hidden="true">{accountName.slice(0, 1).toUpperCase()}</span>
-          <span><strong>{accountName}</strong><small>Signed in</small></span>
-          {session.accountUrl && <a href={session.accountUrl} target="_blank" rel="noopener noreferrer">Account settings</a>}
-          {session.orcidAccountUrl && <a href={session.orcidAccountUrl} target="_blank" rel="noopener noreferrer">ORCID settings</a>}
-          <button onClick={session.signOut}>Sign out</button>
-        </div>
+        <AccountMenu onSettings={onSettings} />
       </header>
 
       <div className="home-catalogue-content">
@@ -485,8 +435,6 @@ function Catalogue({
         {desktopHost.available && <LocalProjectsSection projects={localProjects} onOpen={onOpenLocalRecent} onForget={onForgetLocalRecent} onStartCollaboration={onStartLocalCollaboration} onOpenPaper={onOpenLocalPaper} onOpenFolder={onOpenLocalProject} onCreate={onNewLocalDraft} onClone={onClonePaper} />}
         <HomeLearningGuide onStartTour={onOpenTutorial} />
       </div>
-      <AuthorProfileSettings />
-      <AccountDataControls />
       <AlphaLegalFooter onOpenLegal={onOpenLegal} />
     </main>
   )
@@ -577,7 +525,7 @@ export function Home(props: HomeProps) {
       {(session.state === 'signing-in' || session.state === 'loading') && !session.profile
         ? <main className="home-route-status" role="status">Checking your account…</main>
         : session.state === 'pending-approval'
-        ? <PendingAlphaHome onOpenLegal={props.onOpenLegal} onOpenLearn={props.onOpenLearn} />
+        ? <PendingAlphaHome onSettings={props.onSettings} onOpenLegal={props.onOpenLegal} onOpenLearn={props.onOpenLearn} />
         : session.profile
         ? <Catalogue {...props} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />
         : <AppHome {...props} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />}

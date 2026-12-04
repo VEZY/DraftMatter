@@ -1,0 +1,7 @@
+:root {
+  --pf-v5-global--primary-color--100: #355b42;
+  --pf-v5-global--primary-color--200: #294733;
+}
+body { background: #f7f6f1; }
+.pf-v5-c-login__main { border-radius: .75rem; border: 1px solid #d6d7ce; }
+#kc-page-title { font-family: Georgia, serif; }

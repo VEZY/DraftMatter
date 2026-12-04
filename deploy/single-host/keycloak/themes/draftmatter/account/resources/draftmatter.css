@@ -1,0 +1,9 @@
+:root {
+  --pf-v5-global--primary-color--100: #355b42;
+  --pf-v5-global--primary-color--200: #294733;
+  --pf-v5-global--link--Color: #355b42;
+  --pf-v5-global--BackgroundColor--200: #f7f6f1;
+}
+.pf-v5-c-masthead { background: #f7f6f1; border-bottom: 1px solid #d6d7ce; color: #242424; }
+.pf-v5-c-masthead img { height: 2rem; }
+h1.pf-v5-c-title { font-family: Georgia, serif; }

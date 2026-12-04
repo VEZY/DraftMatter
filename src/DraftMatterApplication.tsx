@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorSaveGuard } from './App'
 import { desktopLaunchTarget } from './desktopLaunch'
+import { AccountSettings } from './AccountSettings'
 import { Home } from './Home'
 import { InvitationEntry } from './InvitationEntry'
 import { NewDraftWizard } from './NewDraftWizard'
@@ -143,6 +144,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const home = (preferredWorkspaceId?: string) => (
     <>
       <Home
+        onSettings={() => navigate({ destination: 'settings', section: 'profile' })}
         preferredWorkspaceId={preferredWorkspaceId}
         onOpenDraft={openDraft}
         onNewDraft={() => { setNewDraftLocation('collaborative'); setNewDraftOpen(true) }}
@@ -220,6 +222,11 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
 
   if (!desktopHost.available && session.serviceUrl && !session.profile
     && ['browser-editor', 'local-editor', 'tutorial', 'example'].includes(editorRoute.destination)) return home()
+
+  if (route.destination === 'settings') {
+    if (!session.profile && session.state !== 'pending-approval') return home()
+    return <AccountSettings section={route.section} navigate={section => navigate({ destination: 'settings', section })} onHome={() => navigate({ destination: 'home' })} />
+  }
 
   if (session.state === 'pending-approval') return home()
 

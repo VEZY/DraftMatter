@@ -20,7 +20,7 @@ type WorkspaceApi = Pick<PostgresWorkspaceService,
   & Pick<PostgresWorkspaceService, 'getOnboardingProgress' | 'updateOnboardingProgress'>
   & Pick<PostgresWorkspaceService, 'scheduleWorkspaceDeletion' | 'getWorkspaceDeletion' | 'cancelWorkspaceDeletion'>
   & Pick<PostgresWorkspaceService, 'authorizeProject'>
-  & Partial<Pick<PostgresWorkspaceService, 'authorProfile' | 'saveAuthorProfile' | 'searchAuthors' | 'publicAuthor' | 'transferOwnership' | 'exportAccount' | 'requestAccountClosure'>>
+  & Partial<Pick<PostgresWorkspaceService, 'accountIdentity' | 'authorProfile' | 'saveAuthorProfile' | 'searchAuthors' | 'publicAuthor' | 'transferOwnership' | 'exportAccount' | 'requestAccountClosure'>>
 
 export interface CollaborationHttpApiOptions {
   workspaces: WorkspaceApi
@@ -328,6 +328,10 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       }
       const token = bearer(request)
 
+      if (parts.join('/') === 'api/account/identity' && request.method === 'GET' && options.workspaces.accountIdentity) {
+        const {userId, displayName, email} = await options.workspaces.accountIdentity(token)
+        return json(200, {userId, displayName, email}, headers)
+      }
       if (parts.join('/') === 'api/account/archive' && request.method === 'GET' && options.accountArchive) {
         headers.set('content-type', 'application/x-ndjson')
         headers.set('cache-control', 'no-store')

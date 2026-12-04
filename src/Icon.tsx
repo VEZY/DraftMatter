@@ -5,9 +5,10 @@ type IconName =
   | 'play' | 'check' | 'x' | 'more' | 'plus' | 'download' | 'code' | 'quote'
   | 'link' | 'image' | 'table' | 'undo' | 'redo' | 'eye' | 'clock' | 'branch'
   | 'panelLeft' | 'panelRight' | 'spark' | 'close' | 'arrowRight' | 'command'
-  | 'folder' | 'users' | 'focus' | 'info' | 'review'
+  | 'folder' | 'users' | 'focus' | 'info' | 'review' | 'signOut'
 
 const paths: Record<IconName, React.ReactNode> = {
+  signOut: <><path d="M10 4H5v16h5M9 12h12m-5-5 5 5-5 5"/></>,
   document: <><path d="M6 2.75h8l4 4v14.5H6z"/><path d="M14 2.75v4h4M9 11h6M9 15h6"/></>,
   review: <><path d="M18 8V7l-4-4H5v18h6M14 3v4h4M8.5 10.5h5M8.5 14h2"/><path d="m13 19.5 1-4 5.5-5.5 3 3-5.5 5.5z"/></>,
   message: <><path d="M4 5.5h16v11H9l-5 4z"/><path d="M8 9h8M8 13h5"/></>,

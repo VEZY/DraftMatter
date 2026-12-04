@@ -72,3 +72,5 @@ References: [Keycloak 26.7 server administration](https://www.keycloak.org/docs/
 [realm import behavior](https://www.keycloak.org/server/importExport).
 Profile and migration formats follow the
 [Keycloak 26.7 Admin REST API](https://www.keycloak.org/docs-api/26.7.0/rest-api/index.html).
+
+New realms use the bundled DraftMatter login and account themes. For an existing realm, after deploying the bundle, select **draftmatter** for both **Login theme** and **Account theme** under **Realm settings → Themes** in the **draftmatter** realm.

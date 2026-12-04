@@ -172,7 +172,7 @@ function callbackUri(locationUrl: string) {
 
 export function cleanOidcCallbackUrl(locationUrl: string) {
   const url = new URL(locationUrl)
-  for (const key of ['code', 'state', 'session_state', 'iss', 'error', 'error_description']) url.searchParams.delete(key)
+  for (const key of ['code', 'state', 'session_state', 'iss', 'error', 'error_description', 'kc_action_status', 'kc_action']) url.searchParams.delete(key)
   return url.toString()
 }
 
@@ -225,7 +225,7 @@ export async function prepareOidcAuthorization(
   request: typeof fetch = fetch,
   webCrypto: Crypto = crypto,
   clock: () => number = Date.now,
-  intent: 'sign-in' | 'register' | 'restore' = 'sign-in',
+  intent: 'sign-in' | 'register' | 'restore' | 'password' = 'sign-in',
 ): Promise<OidcAuthorizationRequest> {
   const urls = normalizeCollaborationServiceUrl(serviceUrl)
   const publicConfig = await json<OidcPublicConfig>(request, `${urls.apiUrl}/config`, { credentials: 'omit' })
@@ -272,6 +272,7 @@ export async function prepareOidcAuthorization(
   authorization.searchParams.set('code_challenge', challenge)
   authorization.searchParams.set('code_challenge_method', 'S256')
   if (intent === 'restore') authorization.searchParams.set('prompt', 'none')
+  if (intent === 'password') authorization.searchParams.set('kc_action', 'UPDATE_PASSWORD')
   if (intent === 'register') authorization.searchParams.set('prompt', 'create')
   return { authorizationUrl: authorization.toString(), serviceUrl: urls.apiUrl }
 }

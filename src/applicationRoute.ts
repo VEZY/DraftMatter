@@ -1,9 +1,12 @@
 import type { LegalDocumentId } from './legalConfig'
 
+export type SettingsSection = 'profile' | 'security' | 'data'
+
 export type ApplicationRoute =
   | { destination: 'home'; workspaceId?: string }
   | { destination: 'collaborative-editor'; workspaceId: string; projectId: string }
   | { destination: 'local-editor'; localProjectId: string; startCollaboration?: boolean }
+  | { destination: 'settings'; section: SettingsSection }
   | { destination: 'invitation' }
   | { destination: 'example' }
   | { destination: 'demo' }
@@ -26,6 +29,7 @@ function decoded(value: string | undefined) {
 export function parseApplicationRoute(location: Pick<Location, 'pathname' | 'search'>): ApplicationRoute {
   const parts = location.pathname.split('/').filter(Boolean)
   if (location.pathname === '/demo' || location.pathname === '/demo/') return { destination: 'demo' }
+  if (parts[0] === 'settings') return { destination: 'settings', section: parts[1] === 'security' || parts[1] === 'data' ? parts[1] : 'profile' }
   if (parts[0] === 'legal') {
     const documentId = parts[1]
     return parts.length === 2 && (documentId === 'mentions-legales' || documentId === 'confidentialite' || documentId === 'conditions-utilisation')
@@ -52,6 +56,7 @@ export function parseApplicationRoute(location: Pick<Location, 'pathname' | 'sea
 }
 
 export function applicationRoutePath(route: ApplicationRoute) {
+  if (route.destination === 'settings') return `/settings/${route.section}`
   if (route.destination === 'legal') return `/legal/${route.documentId}`
   if (route.destination === 'collaborative-editor') return `/workspace/${encodeURIComponent(route.workspaceId)}/project/${encodeURIComponent(route.projectId)}`
   if (route.destination === 'local-editor') return `/local/${encodeURIComponent(route.localProjectId)}${route.startCollaboration ? '?start=collaboration' : ''}`

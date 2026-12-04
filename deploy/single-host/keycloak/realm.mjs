@@ -40,6 +40,8 @@ export function buildSingleHostRealm({ appHost, authHost, httpsPort = 443, regis
     realm: REALM,
     enabled: true,
     displayName: 'DraftMatter',
+    loginTheme: 'draftmatter',
+    accountTheme: 'draftmatter',
     sslRequired: 'all',
     resetPasswordAllowed: false,
     ...alphaRealmSettings({ registrationEnabled }),

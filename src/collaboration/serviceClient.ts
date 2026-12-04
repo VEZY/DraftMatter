@@ -158,6 +158,10 @@ export class CollaborationServiceClient {
     return response.json() as Promise<T>
   }
 
+  getAccountIdentity() {
+    return this.call<CollaborationSessionProfile>('/api/account/identity')
+  }
+
   getSession() {
     return this.call<CollaborationSessionProfile>('/api/session')
   }

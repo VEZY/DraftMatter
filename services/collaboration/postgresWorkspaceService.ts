@@ -330,13 +330,13 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
   }
 
   async authorProfile(token: string) {
-    const identity = await this.authenticate(token, 'read')
+    const identity = await this.authenticateAccount(token, 'read')
     const result = await this.pool.query('SELECT public_id AS id, details, published FROM draftmatter_author_profiles WHERE user_id=$1', [identity.userId])
     return result.rows[0] ?? null
   }
 
   async saveAuthorProfile(token: string, input: {details: PublicationAuthor; published: boolean}) {
-    const identity = await this.authenticate(token, 'write')
+    const identity = await this.authenticateAccount(token, 'write')
     if (typeof input?.published !== 'boolean') throw new WorkspaceAccessError('invalid-request', 'Choose a visibility setting.')
     let details: PublicationAuthor
     try { details = normalizeAuthorProfile(input.details) }
