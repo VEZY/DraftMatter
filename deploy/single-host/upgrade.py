@@ -19,7 +19,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from download_release import RELEASES, VERSION, install, trusted
 from stage_update import stage
-from upgrade_checks import check_compatible, check_migrations, public_ready
+from upgrade_checks import IdentityStarting, check_compatible, check_migrations, public_ready
 
 RUNTIME = Path("/etc/draftmatter")
 ARCHIVES = Path("/var/backups/draftmatter")
@@ -27,7 +27,7 @@ PENDING = ".upgrade-in-progress"
 PROJECT = "draftmatter-alpha-production"
 FILES = ("runtime.env", "release.env", "realm.json")
 SCHEDULE = "backup-schedule.env"
-APPS = ("edge", "collaboration")
+APPS = ("keycloak", "edge", "collaboration")
 
 
 def fail(message):
@@ -98,12 +98,19 @@ def verify_running(release, runtime):
         if actual != f"{image} {expected} true":
             fail(f"The running {service} image differs from {release.name}.")
     settings = public_settings(runtime)
-    for attempt in range(8):
+    deadline = time.monotonic() + 180
+    failures = 0
+    while True:
         try:
             public_ready(*settings)
             return
+        except IdentityStarting:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(3)
         except RuntimeError:
-            if attempt == 7:
+            failures += 1
+            if failures >= 8 or time.monotonic() >= deadline:
                 raise
             time.sleep(3)
 
@@ -207,7 +214,13 @@ def recover(runtime, pending, target_version):
     fail(f"Restored and checked {old.name}. Rerun to start a new upgrade.")
 
 
-def upgrade(runtime, target_version, check_only):
+def version_order(version):
+    base, _, qualifier = version.partition("-")
+    channel, _, sequence = qualifier.partition(".")
+    return (*map(int, base.split(".")), ("alpha", "beta", "rc", "").index(channel), int(sequence or "0"))
+
+
+def upgrade(runtime, target_version, check_only, *, no_downgrade=False):
     pending = runtime / PENDING
     if pending.exists():
         if check_only:
@@ -218,6 +231,8 @@ def upgrade(runtime, target_version, check_only):
         if os.path.lexists(runtime / (name + ".next")):
             fail("Another update has staged .next files. Resolve that update first.")
     old = installed_release(runtime)
+    if no_downgrade and target_version != old.name and version_order(target_version) <= version_order(old.name):
+        fail(f"Delegated deployment cannot go from {old.name} to {target_version}. Choose a newer release.")
     print(f"Installed {old.name}. Checking its configuration and running services.", flush=True)
     operator_check(old, runtime)
     verify_running(old, runtime)
@@ -279,6 +294,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--no-downgrade", action="store_true")
     args = parser.parse_args()
     if not VERSION.fullmatch(args.version) or len(args.version) > 100:
         parser.error("Provide an exact server version.")
@@ -301,7 +317,7 @@ def main():
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail("Another deployment is in progress.")
-        upgrade(RUNTIME, args.version, args.check)
+        upgrade(RUNTIME, args.version, args.check, no_downgrade=args.no_downgrade)
 
 
 if __name__ == "__main__":

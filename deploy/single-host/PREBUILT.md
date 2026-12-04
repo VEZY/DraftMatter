@@ -41,7 +41,9 @@ Add `--check` to download and verify the release and images, compare the
 installed configuration and database migrations, and test the public endpoints
 while the app stays online. The full command runs these checks, takes an
 encrypted backup using the existing two-copy rotation, then updates the web
-and collaboration containers. The backup briefly pauses writers. The command
+and collaboration containers and rebinds Keycloak to the verified release’s read-only theme.
+The operator compares the theme tree across releases and allows up to three minutes for
+public identity discovery to become available during activation or rollback. The backup briefly pauses writers. The command
 checks the running image digests, app, identity discovery and sign-up settings
 before reporting success.
 
@@ -60,6 +62,78 @@ require a separate migration. Keycloak administrator operations such as enabling
 ORCID use the [account configuration guide](../../docs/alpha-registration.md).
 The checks verify publicly accessible endpoints. Signing into a specific
 account remains a separate check.
+
+## Delegate checks and releases to a dedicated SSH key
+
+The optional delegated mode uses a separate VPS account, `draftmatter-release`.
+Its SSH key can run the root-owned deployment gateway only. That gateway takes
+one request for an exact version, checks the deployment or installs that
+version, and refuses downgrades. It reuses the standard compatibility, encrypted
+backup, public health and rollback checks. The Mac sends only the requested
+operation and version. The operator tools installed on the VPS supply the code.
+
+### One-time setup
+
+Use reviewed copies of the files from this checkout. On **your Mac**, open a
+terminal in DraftMatter. Create a new key for this purpose and enter its
+passphrase locally when prompted.
+
+```sh
+test ! -e ~/.ssh/draftmatter-release &&
+ssh-keygen -t ed25519 -f ~/.ssh/draftmatter-release -C draftmatter-release
+```
+
+From the same terminal on **your Mac**, copy the public key and operator files
+using your existing administrative SSH configuration. The following block
+assumes the checkout already has `draftmatter.deployHost` and
+`draftmatter.deployIdentity` configured and that the SSH host key is known.
+It uses the Mac's default zsh.
+
+```sh
+dm_admin="$(git config --local --get draftmatter.deployHost)" &&
+dm_admin_key="$(git config --local --get draftmatter.deployIdentity)" &&
+dm_admin_key="${dm_admin_key/#\~/$HOME}" &&
+ssh -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$dm_admin_key" \
+  -- "$dm_admin" 'mkdir -m 700 "$HOME/draftmatter-delegation"' &&
+scp -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$dm_admin_key" \
+  deploy/single-host/{install-delegated,deploy-gateway,upgrade,download_release,upgrade_checks,stage_update}.py \
+  ~/.ssh/draftmatter-release.pub "$dm_admin:draftmatter-delegation/" &&
+ssh -t -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$dm_admin_key" -- "$dm_admin" \
+  'cd "$HOME/draftmatter-delegation" &&
+   sudo /usr/bin/python3 -I -B install-delegated.py draftmatter-release.pub &&
+   sudo -l -U draftmatter-release'
+```
+
+The last command uses your existing administrator credentials on the VPS. Check
+that the new account's only sudo entry is the displayed gateway with no
+arguments. The installer's files and authorized key are owned by root. Keep
+this account out of the `sudo` and `docker` groups. To revoke access, remove the
+dedicated account's root-managed
+`/var/lib/draftmatter-release/.ssh/authorized_keys` file as the VPS
+administrator. Use reviewed administrator changes to update the independent
+operator files.
+
+On **your Mac**, configure the dedicated identity and load the key into the
+SSH agent. Run the check for the already installed version as a setup test
+(replace `0.1.0-alpha.11` if needed).
+
+```sh
+dm_admin="$(git config --local --get draftmatter.deployHost)" &&
+git config --local draftmatter.deployDelegatedHost "draftmatter-release@${dm_admin##*@}" &&
+git config --local draftmatter.deployDelegatedIdentity ~/.ssh/draftmatter-release &&
+ssh-add -t 1200 ~/.ssh/draftmatter-release &&
+npm run deploy:server -- 0.1.0-alpha.11 --delegated --check
+```
+
+### Subsequent releases
+
+With the dedicated key loaded on the Mac, run the following command from the
+checkout (replace the example version with the published version). The command
+includes preflight checks. Add `--check` to run those checks separately.
+
+```sh
+npm run deploy:server -- 0.1.0-alpha.21 --delegated
+```
 
 ## First installation on the VPS
 

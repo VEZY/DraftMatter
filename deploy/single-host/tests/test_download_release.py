@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import tarfile
@@ -40,6 +41,12 @@ class ReleaseDownloadTests(unittest.TestCase):
             data = self.manifest if embedded is None else embedded
             entry.size = len(data)
             tar.addfile(entry, io.BytesIO(data))
+            node = Path(downloader.BUNDLE)
+            for part in downloader.KEYCLOAK_THEME.relative_to(node).parts + ('login',):
+                node = node / part
+                folder = tarfile.TarInfo(str(node))
+                folder.type = tarfile.DIRTYPE
+                tar.addfile(folder)
             if extra:
                 tar.addfile(extra)
         checksums = [f"{hashlib.sha256((self.assets / name).read_bytes()).hexdigest()}  {name}"
@@ -60,6 +67,17 @@ class ReleaseDownloadTests(unittest.TestCase):
         no_network = Mock(side_effect=AssertionError("unexpected download"))
         self.assertEqual(downloader.install(self.base, self.version, no_network), path)
         no_network.assert_not_called()
+
+    def test_new_and_cached_theme_traversable_under_private_operator_umask(self):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        release = downloader.install(self.base, self.version, self.copy)
+        theme = release / downloader.KEYCLOAK_THEME
+        self.assertEqual((theme / 'login').stat().st_mode & 0o777, 0o755)
+        self.assertEqual(theme.parent.stat().st_mode & 0o777, 0o700)
+        theme.chmod(0o700)
+        downloader.install(self.base, self.version, self.copy)
+        self.assertEqual(theme.stat().st_mode & 0o777, 0o755)
 
     def test_incomplete_or_corrupt_download_does_not_install_or_prevent_retry(self):
         with self.assertRaises(OSError):

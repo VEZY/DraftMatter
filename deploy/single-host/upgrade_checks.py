@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from urllib.error import URLError
+from download_release import KEYCLOAK_THEME, trusted
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
@@ -33,12 +34,22 @@ def normalized_compose(directory, manifest, configuration):
 
     # Compare contents as well as mount points. Each bundle has its own absolute
     # checkout path, even when its PostgreSQL config and initialization scripts match.
-    for service in services.values():
+    for service_name, service in services.items():
         for mount in service.get('volumes', []):
             if mount['type'] != 'bind':
                 continue
             source = Path(mount['source'])
-            if source.is_relative_to(directory):
+            if service_name == 'keycloak' and mount.get('target') == '/opt/keycloak/themes/draftmatter':
+                if source != directory / KEYCLOAK_THEME or mount.get('read_only') is not True:
+                    raise RuntimeError("Expected the read-only DraftMatter theme from the verified release.")
+                trusted(source, directory=True)
+                contents = []
+                for entry in sorted(source.rglob('*')):
+                    is_directory = entry.is_dir()
+                    trusted(entry, directory=is_directory)
+                    contents.append((str(entry.relative_to(source)), None if is_directory else sha256(entry.read_bytes()).hexdigest()))
+                mount['source'] = (str(KEYCLOAK_THEME), contents)
+            elif source.is_relative_to(directory):
                 if not source.is_file() or source.is_symlink():
                     raise RuntimeError("An application-only upgrade requires regular release bind files.")
                 mount['source'] = (str(source.relative_to(directory)), sha256(source.read_bytes()).hexdigest())
@@ -111,6 +122,10 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
+class IdentityStarting(RuntimeError):
+    """The public identity endpoint is temporarily unavailable."""
+
+
 def public_ready(app_origin, sync_origin, auth_origin, registration_enabled, orcid_enabled):
     for origin in (app_origin, sync_origin, auth_origin):
         parsed = urlsplit(origin)
@@ -136,9 +151,15 @@ def public_ready(app_origin, sync_origin, auth_origin, registration_enabled, orc
                 if not isinstance(data, dict):
                     raise ValueError()
                 return data
-        except (OSError, URLError, ValueError):
+        except (OSError, URLError, ValueError) as error:
+            if isinstance(error, HTTPError):
+                error.close()
+            if url == discovery_url and isinstance(error, OSError) and (
+                    not isinstance(error, HTTPError) or error.code in (502, 503, 504)):
+                raise IdentityStarting(f"Waiting for Keycloak discovery at {url}.") from None
             raise RuntimeError(f"Public readiness check failed at {url}.") from None
 
+    discovery_url = auth_origin + '/realms/draftmatter/.well-known/openid-configuration'
     if b'id="root"' not in get(app_origin + '/', json_body=False):
         raise RuntimeError("The public application page did not load.")
     config = get(app_origin + '/draftmatter-public-config.json').get('environment')
@@ -153,7 +174,7 @@ def public_ready(app_origin, sync_origin, auth_origin, registration_enabled, orc
             or oidc.get('registrationEnabled') is not registration_enabled
             or oidc.get('orcidLinkingEnabled', False) is not orcid_enabled):
         raise RuntimeError("The collaboration service's public account configuration changed.")
-    discovery = get(issuer + '/.well-known/openid-configuration')
+    discovery = get(discovery_url)
     base = issuer + '/protocol/openid-connect'
     if (discovery.get('issuer') != issuer or discovery.get('jwks_uri') != base + '/certs'
             or discovery.get('authorization_endpoint') != base + '/auth'

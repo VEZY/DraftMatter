@@ -64,17 +64,23 @@ def local_setting(key):
     return result.stdout.removesuffix("\n") or None
 
 
-def ssh_command(host, identity, packed, version, check):
+def ssh_connection(host, identity, delegated=False):
     if not re.fullmatch(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?(?:[A-Za-z0-9_:][A-Za-z0-9_.:-]*|\[[0-9A-Fa-f:]+\])", host):
         raise ValueError("Use an SSH alias, hostname or user@host for --host")
+    ssh = ["ssh", "-T" if delegated else "-t", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
+           "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ControlPath=none"]
+    if delegated:
+        ssh.extend(["-o", "BatchMode=yes"])
+    if identity:
+        ssh.extend(["-o", "IdentitiesOnly=yes", "-i", str(Path(identity).expanduser())])
+    return [*ssh, "--", host]
+
+
+def ssh_command(host, identity, packed, version, check):
     remote = ["/usr/bin/sudo", "--", "/usr/bin/python3", "-I", "-B", "-c", BOOTSTRAP, packed, version]
     if check:
         remote.append("--check")
-    ssh = ["ssh", "-t", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
-           "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ControlPath=none"]
-    if identity:
-        ssh.extend(["-o", "IdentitiesOnly=yes", "-i", str(Path(identity).expanduser())])
-    return [*ssh, "--", host, shlex.join(remote)]
+    return [*ssh_connection(host, identity), shlex.join(remote)]
 
 
 def main():
@@ -84,10 +90,19 @@ def main():
                         "local Git draftmatter.deployHost, then draftmatter-vps)")
     parser.add_argument("--identity", metavar="PATH", help="SSH identity file (default: local Git draftmatter.deployIdentity)")
     parser.add_argument("--check", action="store_true", help="check the upgrade without activating it")
+    parser.add_argument("--delegated", action="store_true", help="use the root-installed deployment gateway with the dedicated SSH key")
     args = parser.parse_args()
     try:
         if len(args.version) > 100 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?", args.version):
             raise ValueError("Choose an exact published server version")
+        if args.delegated:
+            host = args.host or local_setting("draftmatter.deployDelegatedHost")
+            identity = args.identity or local_setting("draftmatter.deployDelegatedIdentity")
+            if not host or not identity:
+                raise ValueError("Configure draftmatter.deployDelegatedHost and draftmatter.deployDelegatedIdentity, or pass --host and --identity")
+            request = f"{'check' if args.check else 'deploy'} {args.version}\n"
+            command = ssh_connection(host, identity, delegated=True)
+            return subprocess.run(command, input=request, text=True).returncode
         host = args.host or os.getenv("DRAFTMATTER_SSH_HOST") or local_setting("draftmatter.deployHost") or "draftmatter-vps"
         identity = args.identity or local_setting("draftmatter.deployIdentity")
         command = ssh_command(host, identity, pack_helpers(TOOLS), args.version, args.check)

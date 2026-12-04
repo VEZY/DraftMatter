@@ -20,6 +20,7 @@ ORIGIN = "https://github.com/VEZY/DraftMatter/releases/download"
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[0-9]+)?")
 MANIFEST = "server-release.json"
 BUNDLE = "draftmatter-server"
+KEYCLOAK_THEME = Path(BUNDLE) / "deploy/single-host/keycloak/themes/draftmatter"
 ARCHIVE_LIMIT = 32 * 1024 * 1024
 
 
@@ -86,6 +87,9 @@ def unpack_or_compare(folder, archive, cached):
                     trusted(path, directory=True)
                 else:
                     path.mkdir(mode=0o755)
+                if Path(member.name).is_relative_to(KEYCLOAK_THEME):
+                    # Keycloak reads this verified subtree through a read-only bind.
+                    path.chmod(0o755)
             elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
                 total_size += member.size
                 if member.size < 0 or total_size > 128 * 1024 * 1024:

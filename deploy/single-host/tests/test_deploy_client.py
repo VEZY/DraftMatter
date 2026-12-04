@@ -109,6 +109,28 @@ class DeployClientTests(unittest.TestCase):
                 self.assertEqual(client.local_setting("draftmatter.deployIdentity"), "/my key")
             self.assertEqual(config.read_bytes(), before)
 
+    def test_delegated_mode_sends_only_the_request_over_standard_input(self):
+        settings = {
+            "draftmatter.deployDelegatedHost": "draftmatter-release@example.org",
+            "draftmatter.deployDelegatedIdentity": "/key",
+        }
+        for check in (False, True):
+            flags = ["--check"] if check else []
+            with self.subTest(check=check), \
+                 patch.object(sys, "argv", ["deploy-server.py", "0.1.0-alpha.11", "--delegated", *flags]), \
+                 patch.object(client, "local_setting", side_effect=settings.get), \
+                 patch.object(client, "pack_helpers", side_effect=AssertionError("No client code may be transferred")), \
+                 patch("subprocess.run") as run:
+                run.return_value.returncode = 17
+                self.assertEqual(client.main(), 17)
+                (argv,), options = run.call_args
+                self.assertEqual(argv[:2], ["ssh", "-T"])
+                self.assertIn("BatchMode=yes", argv)
+                self.assertIn("StrictHostKeyChecking=yes", argv)
+                self.assertEqual(argv[-2:], ["--", settings["draftmatter.deployDelegatedHost"]])
+                action = "check" if check else "deploy"
+                self.assertEqual(options, {"input": f"{action} 0.1.0-alpha.11\n", "text": True})
+
 
 if __name__ == "__main__":
     unittest.main()

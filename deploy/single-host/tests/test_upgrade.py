@@ -13,6 +13,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import upgrade
 
 
+class ReadinessTests(unittest.TestCase):
+    def test_keycloak_can_start_slowly_but_the_wait_is_bounded(self):
+        for failures in (12, 100):
+            elapsed = 0
+
+            def sleep(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+
+            def docker(args, capture):
+                return 'digest' if args[1] == 'image' else 'pin digest true'
+
+            with ExitStack() as stack:
+                for name, value in [('manifest', lambda _: {'images': {'web': 'pin', 'collaboration': 'pin'}}),
+                                    ('compose', lambda *args, **kw: 'a' * 64), ('run', docker),
+                                    ('public_settings', lambda _: ())]:
+                    stack.enter_context(patch.object(upgrade, name, value))
+                stack.enter_context(patch.object(upgrade.time, 'monotonic', lambda: elapsed))
+                stack.enter_context(patch.object(upgrade.time, 'sleep', sleep))
+                stack.enter_context(patch.object(upgrade, 'public_ready',
+                                                 side_effect=[upgrade.IdentityStarting()] * failures + [None]))
+                if failures == 12:
+                    upgrade.verify_running(None, None)
+                    self.assertEqual(elapsed, 36)
+                else:
+                    with self.assertRaises(upgrade.IdentityStarting):
+                        upgrade.verify_running(None, None)
+                    self.assertEqual(elapsed, 180)
+
+
 class DeploymentTests(unittest.TestCase):
     """Real config files, journal, locks and scheduler with simulated host services."""
 
@@ -99,14 +129,14 @@ class DeploymentTests(unittest.TestCase):
             self.assertTrue(capture)
             return '{}'
         if args[0] == 'pull':
-            self.assertEqual(args[1:], ('edge', 'collaboration'))
+            self.assertEqual(args[1:], ('keycloak', 'edge', 'collaboration'))
             self.pull.append(release)
             return
         self.assertEqual(args[0], 'up')
         self.assertIn('--no-deps', args)
         self.assertIn('--no-build', args)
         self.assertIn('--wait', args)
-        self.assertEqual(args[-2:], ('edge', 'collaboration'))
+        self.assertEqual(args[-3:], ('keycloak', 'edge', 'collaboration'))
         self.assertEqual(env, self.runtime)
         self.assertEqual(upgrade.field(env / 'release.env', 'RELEASE_ID'), upgrade.manifest(release)['commit'])
         self.assertTrue((self.archives / '.lock').is_file())
@@ -128,6 +158,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual((self.backups, self.start), (0, []))
         self.assertEqual(self.contents(), self.original)
         self.assert_clean()
+
+    def test_delegated_upgrade_rejects_older_releases_before_staging(self):
+        self.deploy()
+        with self.assertRaisesRegex(RuntimeError, 'cannot go'):
+            upgrade.upgrade(self.runtime, self.old.name, False, no_downgrade=True)
+        self.assertEqual((self.backups, self.start, self.pull), (1, [self.new], [self.new]))
+        self.verify(self.new, self.runtime)
+        self.assert_clean()
+        self.assertLess(upgrade.version_order('0.1.0-alpha.9'), upgrade.version_order('0.1.0-alpha.11'))
+        self.assertLess(upgrade.version_order('0.1.0-rc.2'), upgrade.version_order('0.1.0'))
 
     def test_upgrade_switches_schedule_after_health_and_repeating_is_a_noop(self):
         self.deploy()

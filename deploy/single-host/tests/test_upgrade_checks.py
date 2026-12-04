@@ -52,6 +52,27 @@ class CompatibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'configuration changed'):
             self.check()
 
+    def test_theme_mount_compares_verified_contents_across_release_paths(self):
+        for root, config in ((self.old, self.before), (self.new, self.after)):
+            theme = root / checks.KEYCLOAK_THEME
+            theme.mkdir(parents=True)
+            (theme / 'login.css').write_text('body {}')
+            config['services']['keycloak']['volumes'] = [{
+                'type': 'bind', 'source': str(theme), 'target': '/opt/keycloak/themes/draftmatter', 'read_only': True,
+            }]
+        self.check()
+        mount = self.after['services']['keycloak']['volumes'][0]
+        with patch.dict(mount, read_only=False), self.assertRaisesRegex(RuntimeError, 'read-only'):
+            self.check()
+        asset = self.new / checks.KEYCLOAK_THEME / 'login.css'
+        asset.write_text('a {}')
+        with self.assertRaisesRegex(RuntimeError, 'configuration changed'):
+            self.check()
+        asset.unlink()
+        asset.symlink_to(self.old / checks.KEYCLOAK_THEME / asset.name)
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            self.check()
+
     def test_rejects_changed_database_image_and_changed_registration_or_orcid_flags(self):
         for service, field, key, value in (
                 ('postgres', None, 'image', 'postgres:different'),
@@ -138,6 +159,18 @@ class PublicChecks(unittest.TestCase):
             self.disco: {'issuer': issuer, **{field: issuer + '/protocol/openid-connect/' + suffix
                           for field, suffix in [('authorization_endpoint', 'auth'), ('token_endpoint', 'token'), ('jwks_uri', 'certs')]}},
         }
+
+    @patch.object(checks, 'build_opener')
+    def test_only_transient_discovery_errors_get_the_keycloak_startup_window(self, factory):
+        for status, transient in ((502, True), (503, True), (504, True), (403, False)):
+            def opened(req, timeout):
+                if req.full_url == self.disco:
+                    raise checks.HTTPError(self.disco, status, 'error', {}, None)
+                return Response(req.full_url, self.documents[req.full_url], self.app)
+            factory.return_value.open.side_effect = opened
+            with self.assertRaises(RuntimeError) as error:
+                checks.public_ready(self.app, self.sync, self.auth, True, False)
+            self.assertEqual(isinstance(error.exception, checks.IdentityStarting), transient)
 
     @patch.object(checks, 'build_opener')
     def test_preserves_expected_signup_orcid_and_identity_routes(self, factory):
