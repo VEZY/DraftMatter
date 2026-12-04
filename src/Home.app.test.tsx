@@ -158,8 +158,7 @@ describe('DraftMatter desktop home', () => {
     expect(container.textContent).toContain('Register with your email and a password.')
     expect(container.textContent).toContain('we’ll email you when you’re invited')
     expect(container.textContent).toContain('Open the link your colleague sent')
-    expect(container.textContent).toContain('Export a copy to keep an independent backup')
-    expect(container.textContent).toContain('cloning Git repositories require the desktop app')
+    expect(container.textContent).not.toContain('New browser draft')
     expect(container.textContent).toContain('Keep independent backups')
   })
 
@@ -225,8 +224,8 @@ describe('DraftMatter desktop home', () => {
     session.state = 'signing-in'
     await act(async () => root.render(<Home {...props} />))
     const actions = [...container.querySelectorAll<HTMLButtonElement>('.home-app-heading-actions button')]
-    expect(actions.find((button) => button.textContent === 'Signing in…')?.disabled).toBe(true)
-    expect(actions.find((button) => button.textContent === 'Register')?.disabled).toBe(true)
+    expect(actions).toHaveLength(0)
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Checking your account…')
   })
 
   it.each([false, true])('describes pending approval honestly when registration readiness is %s', async (registrationEnabled) => {
@@ -237,7 +236,7 @@ describe('DraftMatter desktop home', () => {
     await act(async () => root.render(<Home {...props} />))
     expect(container.querySelector('h1')?.textContent).toBe('Awaiting an invitation')
     expect(container.querySelector('[role="status"]')?.textContent).toBe(`Your account is awaiting an invitation.${registrationEnabled ? ' We’ll email you when access is granted.' : ''}`)
-    expect(container.querySelector('a[href^="mailto:"]') !== null).toBe(!registrationEnabled)
+    expect(container.querySelector('.home-app-heading a[href^="mailto:"]') !== null).toBe(!registrationEnabled)
     expect(container.textContent).not.toContain('New draft')
     if (!registrationEnabled) expect(container.textContent).not.toContain('We’ll email you')
   })
