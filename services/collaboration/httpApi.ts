@@ -20,6 +20,7 @@ type WorkspaceApi = Pick<PostgresWorkspaceService,
   & Pick<PostgresWorkspaceService, 'getOnboardingProgress' | 'updateOnboardingProgress'>
   & Pick<PostgresWorkspaceService, 'scheduleWorkspaceDeletion' | 'getWorkspaceDeletion' | 'cancelWorkspaceDeletion'>
   & Pick<PostgresWorkspaceService, 'authorizeProject'>
+  & Partial<Pick<PostgresWorkspaceService, 'authorProfile' | 'saveAuthorProfile' | 'searchAuthors' | 'publicAuthor' | 'transferOwnership' | 'exportAccount' | 'requestAccountClosure'>>
 
 export interface CollaborationHttpApiOptions {
   workspaces: WorkspaceApi
@@ -34,6 +35,8 @@ export interface CollaborationHttpApiOptions {
   identitySecurity?: { requiredAlphaRole: string | null; emailVerificationRequired: boolean }
   maxBodyBytes?: number
   files?: Pick<PostgresProjectFileService, 'list' | 'begin' | 'getUpload' | 'putPart' | 'complete' | 'cancel' | 'readPart' | 'deleteVersion'> & Partial<Pick<PostgresProjectFileService, 'readPreview'>>
+  accountArchive?: (token: string) => Promise<ReadableStream<Uint8Array>>
+  accountErasureEnabled?: boolean
   fileAuthorization?: ProjectAuthorizationService
   maintenanceMetrics?: () => MaintenanceMetrics
   onProjectRestored?: (scope: { workspaceId: string; projectId: string }) => void
@@ -315,7 +318,37 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       }
 
       if (parts[0] !== 'api') throw new CollaborationHttpError(404, 'not-found', 'The requested service endpoint was not found.')
+      if (request.method === 'GET' && parts.length === 3 && parts[1] === 'authors' && options.workspaces.publicAuthor) {
+        const author = await options.workspaces.publicAuthor(parts[2])
+        if (!author) throw new CollaborationHttpError(404, 'not-found', 'Author unavailable.')
+        const escape = (text: string) => text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+        headers.set('content-type','text/html; charset=utf-8')
+        headers.set('cache-control','no-store')
+        return new Response(`<!doctype html><meta charset="utf-8"><title>${escape(author.name)} · DraftMatter</title><main><h1>${escape(author.name)}</h1><p>${escape(author.orcid ?? '')}</p>${author.affiliations.map(a => '<p>'+escape(a)+'</p>').join('')}</main>`, {headers})
+      }
       const token = bearer(request)
+
+      if (parts.join('/') === 'api/account/archive' && request.method === 'GET' && options.accountArchive) {
+        headers.set('content-type', 'application/x-ndjson')
+        headers.set('cache-control', 'no-store')
+        return new Response(await options.accountArchive(token), {headers})
+      }
+      if (parts.join('/') === 'api/account/export' && request.method === 'GET' && options.workspaces.exportAccount)
+        return json(200, await options.workspaces.exportAccount(token), headers)
+      if (parts.join('/') === 'api/account/closure' && request.method === 'POST' && options.workspaces.requestAccountClosure) {
+        if (!options.accountErasureEnabled) throw new CollaborationHttpError(503, 'service-unavailable', 'Automatic account deletion is unavailable on this server.')
+        const confirmation = await body<{email:string; deletePrivateWorkspaces?:boolean}>(request, maximum)
+        if (confirmation?.deletePrivateWorkspaces !== true) throw new CollaborationHttpError(400, 'invalid-request', 'Review the private workspace deletion notice in the updated application before confirming.')
+        return json(202, await options.workspaces.requestAccountClosure(token, confirmation.email), headers)
+      }
+      if (parts.join('/') === 'api/author-profile') {
+        if (request.method === 'GET' && options.workspaces.authorProfile) return json(200, await options.workspaces.authorProfile(token), headers)
+        if (request.method === 'POST' && options.workspaces.saveAuthorProfile) return json(200, await options.workspaces.saveAuthorProfile(token, await body(request, maximum)), headers)
+      }
+      if (parts.join('/') === 'api/authors' && request.method === 'GET' && options.workspaces.searchAuthors)
+        return json(200, await options.workspaces.searchAuthors(token, url.searchParams.get('q') ?? ''), headers)
+      if (parts.length === 4 && parts[1] === 'workspaces' && parts[3] === 'ownership' && request.method === 'POST' && options.workspaces.transferOwnership)
+        return json(200, await options.workspaces.transferOwnership(token, parts[2], (await body<{ successor: string }>(request, maximum)).successor), headers)
 
       if (request.method === 'GET' && parts.length === 2 && parts[1] === 'session') {
         return json(200, await options.workspaces.getCurrentIdentity(token), headers)

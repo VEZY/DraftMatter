@@ -217,6 +217,14 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
     }
   }
 
+  const transfer = async (id: string, label: string) => {
+    if (!window.confirm(`Transfer ownership of ${workspace.name} and all its papers to ${label}? You will become an editor.`)) return
+    setBusy('transfer')
+    try { await client.transferOwnership(workspace.id, id); window.location.reload() }
+    catch { setProblem('Ownership transfer failed. Refresh workspace details before retrying.') }
+    finally { setBusy('') }
+  }
+
   const scheduleDeletion = async () => {
     if (deletionConfirmation !== workspace.name) return
     setBusy('delete-workspace')
@@ -269,7 +277,7 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
             <section><span className="collaboration-section-label">Members · {members.length}</span>{members.map((member) => {
               const access = projectAccess.find((entry) => entry.userId === member.userId)
               const label = member.userId === currentUserId ? 'You' : access?.displayName ?? member.userId
-              return <div className="collaboration-admin-item collaboration-member-access" key={member.userId}><span><strong>{label}</strong><small>{member.role} workspace role{access && access.effectiveRole !== member.role ? ` · ${access.effectiveRole} here` : ''}</small></span>{member.role !== 'owner' && <label><span className="sr-only">Project role for {label}</span><select value={access?.projectRole ?? 'inherit'} onChange={(event) => void changeProjectRole(member.userId, event.target.value as 'inherit' | Exclude<WorkspaceRole, 'owner'>)} disabled={Boolean(busy) || !projectId} aria-label={`Project role for ${label}`}><option value="inherit">Inherit {member.role}</option><option value="editor">Editor here</option><option value="commenter">Commenter here</option><option value="viewer">Viewer here</option></select></label>}{member.userId !== currentUserId && <button onClick={() => void removeMember(member.userId)} disabled={Boolean(busy)}>Remove</button>}</div>
+              return <div className="collaboration-admin-item collaboration-member-access" key={member.userId}><span><strong>{label}</strong><small>{member.role} workspace role{access && access.effectiveRole !== member.role ? ` · ${access.effectiveRole} here` : ''}</small></span>{member.role !== 'owner' && <label><span className="sr-only">Project role for {label}</span><select value={access?.projectRole ?? 'inherit'} onChange={(event) => void changeProjectRole(member.userId, event.target.value as 'inherit' | Exclude<WorkspaceRole, 'owner'>)} disabled={Boolean(busy) || !projectId} aria-label={`Project role for ${label}`}><option value="inherit">Inherit {member.role}</option><option value="editor">Editor here</option><option value="commenter">Commenter here</option><option value="viewer">Viewer here</option></select></label>}{workspace.role === 'owner' && member.userId !== currentUserId && <button disabled={Boolean(busy)} onClick={() => void transfer(member.userId, label)}>Transfer ownership</button>}{member.userId !== currentUserId && <button onClick={() => void removeMember(member.userId)} disabled={Boolean(busy)}>Remove</button>}</div>
             })}</section>
             <section><span className="collaboration-section-label">Open invitations · {invitations.filter((item) => !item.revokedAt && !item.acceptedAt).length}</span>{invitations.filter((item) => !item.revokedAt && !item.acceptedAt).map((invitation) => <div className="collaboration-admin-item" key={invitation.id}><span><strong>{invitation.email ?? 'Share link'}</strong><small>{invitation.role} · expires {new Date(invitation.expiresAt).toLocaleDateString()}</small></span><button onClick={() => void revokeInvitation(invitation.id)} disabled={Boolean(busy)}>Revoke</button></div>)}</section>
           </div>

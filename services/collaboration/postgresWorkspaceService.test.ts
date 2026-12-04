@@ -53,13 +53,13 @@ describe('PostgreSQL workspace authorization', () => {
   it('retries a first-login secondary-index race only for the exact same provider-bound account', async () => {
     const { pool, service } = await database()
     await service.getCurrentIdentity('owner')
-    vi.spyOn(pool, 'query').mockRejectedValueOnce(Object.assign(new Error('Concurrent identity insert'), { code: '23505', constraint: 'draftmatter_identity_subject' }))
+    vi.spyOn(pool, 'query').mockResolvedValueOnce({rows:[],rowCount:0} as never).mockRejectedValueOnce(Object.assign(new Error('Concurrent identity insert'), { code: '23505', constraint: 'draftmatter_identity_subject' }))
     await expect(service.getCurrentIdentity('owner')).resolves.toMatchObject({ userId: 'owner', email: 'owner@example.org' })
     const conflicting = new PostgresWorkspaceService({ pool, identity: { async verify() {
       return { userId: 'different-id', sessionId: 'different-session', issuer: 'https://identity.example.test', subject: 'subject-owner', email: 'another@example.org' }
     } } })
     // Inject the same real PostgreSQL conflict to exercise the non-merging path.
-    vi.spyOn(pool, 'query').mockRejectedValueOnce(Object.assign(new Error('Conflicting provider identity'), { code: '23505', constraint: 'draftmatter_identity_subject' }))
+    vi.spyOn(pool, 'query').mockResolvedValueOnce({rows:[],rowCount:0} as never).mockRejectedValueOnce(Object.assign(new Error('Conflicting provider identity'), { code: '23505', constraint: 'draftmatter_identity_subject' }))
     await expect(conflicting.getCurrentIdentity('fixture')).rejects.toMatchObject({ code: 'unauthenticated' })
     expect((await pool.query('SELECT id, email FROM draftmatter_users')).rows).toEqual([expect.objectContaining({ id: 'owner', email: 'owner@example.org' })])
     await pool.end()

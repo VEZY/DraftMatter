@@ -35,6 +35,14 @@ describe('OIDC collaboration identity verification', () => {
       .sign(privateKey)
   }
 
+  it('allows verified pending accounts to manage their own data while keeping papers gated', async () => {
+    const pending = await token()
+    expect((await alphaVerifier.verifyAccount(pending)).email).toBe('researcher@example.org')
+    await expect(alphaVerifier.verify(pending)).rejects.toMatchObject({code:'alpha_access_pending'})
+    await expect(alphaVerifier.verifyAccount(await token({email_verified:false}))).rejects.toMatchObject({code:'unauthenticated'})
+    await expect(alphaVerifier.verifyAccount(await token({}, 'another-service'))).rejects.toMatchObject({code:'unauthenticated'})
+  })
+
   it('maps provider subjects to safe stable account IDs without exposing the upstream subject', async () => {
     const identity = await verifier.verify(await token())
     expect(identity).toMatchObject({

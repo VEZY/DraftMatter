@@ -1,3 +1,5 @@
+import { AuthorDirectorySearch } from './AuthorDirectory'
+import { updatePublicationAuthorDetails, type PublicationAuthor } from './publicationMetadata'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { desktopHost, type ProjectSnapshot } from './desktopHost'
 import { Icon } from './Icon'
@@ -48,6 +50,20 @@ export function NewDraftWizard({
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState('')
   const [leadAuthor, setLeadAuthor] = useState(() => session.profile?.displayName ?? readUserSettings(localStorage).author.name)
+  const [directoryDetails,setDirectoryDetails] = useState<PublicationAuthor[]>([])
+  const [myProfile,setMyProfile] = useState<PublicationAuthor>()
+  useEffect(() => {
+    let active = true
+    setMyProfile(undefined)
+    setDirectoryDetails([])
+    if (open && session.client) void session.client.authorProfile().then(record => {
+      if (active && record) {
+        setMyProfile(record.details)
+        setLeadAuthor(current => current === session.profile?.displayName ? record.details.name : current)
+      }
+    }).catch(() => {})
+    return () => {active = false}
+  }, [open, session.client, session.profile?.displayName])
   const [additionalAuthors, setAdditionalAuthors] = useState('')
   const [language, setLanguage] = useState<'en' | 'fr'>('en')
   const [citationStyle, setCitationStyle] = useState<'draftmatter-author-date' | 'draftmatter-numeric'>('draftmatter-author-date')
@@ -128,13 +144,15 @@ export function NewDraftWizard({
       if (!importedSource) throw new Error('Choose a manuscript to import.')
       return importedSource
     }
-    return buildNewDraftSource(templateId, {
+    const document = buildNewDraftSource(templateId, {
       title,
       leadAuthor,
       additionalAuthors: splitAuthors(additionalAuthors),
       language,
       citationStyle,
     })
+    const profiles = [myProfile,...directoryDetails]
+    return updatePublicationAuthorDetails(document,[leadAuthor,...splitAuthors(additionalAuthors)].map(name => profiles.find(author => author?.name === name) ?? {name,affiliations:[]}))
   }
 
   const chooseLocalParent = async () => {
@@ -288,6 +306,11 @@ export function NewDraftWizard({
             <label><span>Working title</span><input autoFocus value={title} maxLength={240} onChange={(event) => { setTitle(event.target.value); if (!projectId || projectId === portableDraftId(title)) setProjectId(portableDraftId(event.target.value)) }} required /></label>
             <div className="new-draft-field-row">
               <label><span>Lead author</span><input value={leadAuthor} onChange={(event) => setLeadAuthor(event.target.value)} required /></label>
+              {session.client && <AuthorDirectorySearch onAdd={({details}) => {
+                if ([leadAuthor,...splitAuthors(additionalAuthors)].includes(details.name)) return
+                setDirectoryDetails(current => [...current,details])
+                setAdditionalAuthors(current => [...splitAuthors(current),details.name].join('\n'))
+              }}/>}
               <label><span>Additional authors <small>optional</small></span><textarea value={additionalAuthors} onChange={(event) => setAdditionalAuthors(event.target.value)} placeholder="One per line" /></label>
             </div>
             <div className="new-draft-field-row compact">

@@ -1,3 +1,5 @@
+import type { PublicationAuthor } from '../publicationMetadata'
+export interface DirectoryAuthor { id: string; details: PublicationAuthor; published?: boolean }
 import type {
   CreatedInvitation,
   CollaborationSessionProfile,
@@ -275,6 +277,22 @@ export class CollaborationServiceClient {
 
   restoreBackup(workspaceId: string, projectId: string, backupId: string, targetProjectId: string) {
     return this.call<CollaborationBackupRestore>(`/api/workspaces/${encoded(workspaceId)}/projects/${encoded(projectId)}/backups/${encoded(backupId)}/restore`, { method: 'POST', body: JSON.stringify({ targetProjectId }) })
+  }
+
+  async exportAccount() {
+    const archive = await (await this.authenticatedFetch('/api/account/archive')).blob()
+    const marker = '{"type":"complete"}\n'
+    if (await archive.slice(-marker.length).text() !== marker) throw new Error('The account archive was interrupted. Retry the download.')
+    return archive
+  }
+  requestAccountClosure(email: string) { return this.call('/api/account/closure', {method:'POST',body:JSON.stringify({email, deletePrivateWorkspaces:true})}) }
+  authorProfile() { return this.call<DirectoryAuthor | null>('/api/author-profile') }
+  saveAuthorProfile(details: PublicationAuthor, published: boolean) {
+    return this.call<DirectoryAuthor>('/api/author-profile', { method: 'POST', body: JSON.stringify({ details, published }) })
+  }
+  searchAuthors(query: string) { return this.call<DirectoryAuthor[]>('/api/authors?q=' + encodeURIComponent(query)) }
+  transferOwnership(workspaceId: string, successor: string) {
+    return this.call(`/api/workspaces/${encoded(workspaceId)}/ownership`, { method: 'POST', body: JSON.stringify({ successor }) })
   }
 
   getWorkspaceDeletion(workspaceId: string) {

@@ -1,3 +1,5 @@
+import { normalizeAuthorProfile } from '../../src/authorBank'
+import type { PublicationAuthor } from '../../src/publicationMetadata'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
@@ -253,6 +255,11 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
   private async upsertIdentity(identity: VerifiedCollaborationIdentity) {
     safeId(identity.userId, 'User ID')
     safeId(identity.sessionId, 'Session ID')
+    const closed = await this.pool.query(
+      'SELECT 1 FROM draftmatter_closed_identities WHERE digest=$1',
+      [createHash('sha256').update(identity.userId).digest('hex')],
+    )
+    if (closed.rowCount) throw new WorkspaceAccessError('unauthenticated', 'This account has been closed.')
     const statement = `INSERT INTO draftmatter_users(id, email, display_name, identity_issuer, identity_subject)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (id) DO UPDATE SET
@@ -320,6 +327,116 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     await this.upsertIdentity(identity)
     await this.consumeRateLimit(identity, category)
     return identity
+  }
+
+  async authorProfile(token: string) {
+    const identity = await this.authenticate(token, 'read')
+    const result = await this.pool.query('SELECT public_id AS id, details, published FROM draftmatter_author_profiles WHERE user_id=$1', [identity.userId])
+    return result.rows[0] ?? null
+  }
+
+  async saveAuthorProfile(token: string, input: {details: PublicationAuthor; published: boolean}) {
+    const identity = await this.authenticate(token, 'write')
+    if (typeof input?.published !== 'boolean') throw new WorkspaceAccessError('invalid-request', 'Choose a visibility setting.')
+    let details: PublicationAuthor
+    try { details = normalizeAuthorProfile(input.details) }
+    catch { throw new WorkspaceAccessError('invalid-request', 'Check the name, ORCID and affiliations.') }
+    const result = await this.pool.query(`INSERT INTO draftmatter_author_profiles(user_id, public_id, details, published)
+      VALUES ($1,$2,$3,$4) ON CONFLICT (user_id) DO UPDATE SET details=excluded.details, published=excluded.published
+      RETURNING public_id AS id, details, published`, [identity.userId, randomUUID(), JSON.stringify(details), input.published])
+    return result.rows[0]
+  }
+
+  async searchAuthors(token: string, query: string) {
+    await this.authenticate(token, 'read')
+    if (query.trim().length < 2 || query.length > 240) return []
+    const result = await this.pool.query(`SELECT public_id AS id, details FROM draftmatter_author_profiles
+      WHERE published AND (strpos(lower(details->>'name'),lower($1))>0 OR details->>'orcid'=$1)
+      ORDER BY details->>'name', public_id LIMIT 25`, [query.trim()])
+    return result.rows
+  }
+
+  async publicAuthor(id: string) {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return null
+    return (await this.pool.query('SELECT details FROM draftmatter_author_profiles WHERE public_id=$1 AND published', [id])).rows[0]?.details as PublicationAuthor | undefined
+  }
+
+  private async authenticateAccount(token: string, category: 'read' | 'write') {
+    const identity = await (this.identity.verifyAccount?.(token) ?? this.identity.verify(token))
+    await this.consumeRateLimit(identity, category)
+    await this.upsertIdentity(identity)
+    return identity
+  }
+
+  async accountIdentity(token: string) {
+    return this.authenticateAccount(token,'read')
+  }
+
+  async exportAccount(token: string) {
+    const {userId,email} = await this.authenticateAccount(token, 'read')
+    return transaction(this.pool, async client => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+      const records = {
+        account: 'SELECT id,email,display_name,created_at FROM draftmatter_users WHERE id=$1',
+        profile: 'SELECT public_id,details,published FROM draftmatter_author_profiles WHERE user_id=$1',
+        memberships: 'SELECT workspace_id,role,joined_at,revoked_at FROM draftmatter_memberships WHERE user_id=$1',
+        projectRoles: 'SELECT workspace_id,project_id,role,assigned_at FROM draftmatter_project_roles WHERE user_id=$1',
+        reviews: 'SELECT workspace_id,project_id,status,created_at, CASE WHEN requested_by=$1 THEN message END AS request, CASE WHEN decided_by=$1 THEN decision_note END AS decision FROM draftmatter_review_requests WHERE requested_by=$1 OR reviewer_id=$1 OR decided_by=$1',
+        notifications: 'SELECT workspace_id,project_id,kind,created_at,read_at FROM draftmatter_notifications WHERE user_id=$1',
+        activity: 'SELECT workspace_id,action,occurred_at FROM draftmatter_audit_events WHERE actor_id=$1',
+        uploads: 'SELECT workspace_id,project_id,path,size,state,created_at FROM draftmatter_project_files WHERE created_by=$1',
+        onboarding: 'SELECT completed_task_ids,dismissed,updated_at FROM draftmatter_user_onboarding WHERE user_id=$1',
+        closure: 'SELECT requested_at FROM draftmatter_account_closures WHERE user_id=$1',
+      }
+      const result: Record<string, unknown> = {}
+      for (const [key, sql] of Object.entries(records)) result[key] = (await client.query(sql,[userId])).rows
+      result.invitations = (await client.query('SELECT workspace_id,role,created_at,accepted_at,revoked_at FROM draftmatter_invitations WHERE accepted_by=$1 OR created_by=$1 OR lower(email)=lower($2)',[userId,email ?? null])).rows
+      return result
+    })
+  }
+
+  async requestAccountClosure(token: string, confirmation: string) {
+    const actor = await this.authenticateAccount(token, 'write')
+    if (!actor.email || confirmation !== actor.email) throw new WorkspaceAccessError('invalid-request','Confirm your account email.')
+    const result = await transaction(this.pool, async client => {
+      await client.query('SELECT id FROM draftmatter_users WHERE id=$1 FOR UPDATE',[actor.userId])
+      // Freeze membership changes while classifying workspaces for irreversible cleanup.
+      await client.query('LOCK TABLE draftmatter_memberships IN SHARE ROW EXCLUSIVE MODE')
+      const owned = await client.query<{workspace_id:string}>("SELECT workspace_id FROM draftmatter_memberships WHERE user_id=$1 AND role='owner' AND revoked_at IS NULL ORDER BY workspace_id FOR UPDATE",[actor.userId])
+      for (const {workspace_id} of owned.rows) {
+        const shared = await client.query('SELECT 1 FROM draftmatter_memberships WHERE workspace_id=$1 AND user_id<>$2 AND revoked_at IS NULL LIMIT 1',[workspace_id,actor.userId])
+        if (shared.rowCount) throw new WorkspaceAccessError('invalid-request','Transfer ownership of shared workspaces before requesting deletion.')
+      }
+      for (const {workspace_id} of owned.rows) {
+        const hidden = await client.query('UPDATE draftmatter_workspaces SET deleted_at=CURRENT_TIMESTAMP WHERE id=$1 AND deleted_at IS NULL', [workspace_id])
+        if (!hidden.rowCount) continue
+        await client.query(`INSERT INTO draftmatter_deletion_requests(id, workspace_id, requested_by, requested_at, execute_after)
+          VALUES ($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, [`delete-${this.idFactory()}`, workspace_id, actor.userId])
+      }
+      await client.query('INSERT INTO draftmatter_account_closures(user_id) VALUES ($1) ON CONFLICT DO NOTHING',[actor.userId])
+      await client.query('UPDATE draftmatter_author_profiles SET published=false WHERE user_id=$1',[actor.userId])
+      await client.query("INSERT INTO draftmatter_closed_identities(digest,expires_at) VALUES ($1,CURRENT_TIMESTAMP + interval '1 day') ON CONFLICT DO NOTHING",[createHash('sha256').update(actor.userId).digest('hex')])
+      await client.query("UPDATE draftmatter_memberships SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND role<>'owner' AND revoked_at IS NULL",[actor.userId])
+      return {requested:true}
+    })
+    await this.onMembershipRevoked?.('',actor.userId)
+    return result
+  }
+
+  async transferOwnership(token: string, workspaceId: string, successor: string) {
+    const actor = await this.authenticate(token, 'write')
+    safeId(successor, 'Successor')
+    return transaction(this.pool, async client => {
+      await client.query('SELECT id FROM draftmatter_workspaces WHERE id=$1 FOR UPDATE', [workspaceId])
+      const owner = await this.requireWorkspaceAccess(client, workspaceId, actor.userId, 'manage-members')
+      if (owner.role !== 'owner' || successor === actor.userId) throw new WorkspaceAccessError('forbidden', 'Choose another active workspace member.')
+      if ((await client.query("SELECT 1 FROM draftmatter_deletion_requests WHERE workspace_id=$1 AND status IN ('scheduled','running','failed')", [workspaceId])).rowCount) throw new WorkspaceAccessError('invalid-request', 'Cancel the scheduled deletion first.')
+      await client.query("UPDATE draftmatter_memberships SET role='editor' WHERE workspace_id=$1 AND user_id=$2", [workspaceId,actor.userId])
+      const promoted = await client.query("UPDATE draftmatter_memberships SET role='owner' WHERE workspace_id=$1 AND user_id=$2 AND revoked_at IS NULL", [workspaceId,successor])
+      if (!promoted.rowCount) throw new WorkspaceAccessError('invalid-request', 'The selected member is no longer active.')
+      await this.audit(client,workspaceId,actor.userId,'workspace.ownership_transferred',successor)
+      return { transferred: true }
+    })
   }
 
   async getCurrentIdentity(token: string): Promise<CollaborationSessionProfile> {
@@ -474,6 +591,10 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     if (!name || name.length > 200) throw new WorkspaceAccessError('invalid-request', 'Workspace name must be between 1 and 200 characters.')
     try {
       return await transaction(this.pool, async (client): Promise<WorkspaceRecord> => {
+        await client.query('SELECT id FROM draftmatter_users WHERE id=$1 FOR UPDATE',[identity.userId])
+        if ((await client.query('SELECT 1 FROM draftmatter_account_closures WHERE user_id=$1',[identity.userId])).rowCount) {
+          throw new WorkspaceAccessError('unauthenticated','This account has been closed.')
+        }
         const createdAt = iso(this.clock())
         await client.query('INSERT INTO draftmatter_workspaces(id, name, created_at) VALUES ($1, $2, $3)', [id, name, createdAt])
         await client.query(
@@ -928,6 +1049,8 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
       if (current.email && current.email !== identity.email?.toLowerCase()) {
         throw new WorkspaceAccessError('invitation-unavailable', 'This invitation is invalid, expired, revoked, or already used.')
       }
+      const activeWorkspace = await client.query('SELECT 1 FROM draftmatter_workspaces WHERE id=$1 AND deleted_at IS NULL FOR SHARE', [current.workspace_id])
+      if (!activeWorkspace.rowCount) throw new WorkspaceAccessError('invitation-unavailable', 'This workspace is no longer available.')
       const existing = await client.query<{ role: WorkspaceRole; revoked_at: Date | string | null }>(
         'SELECT role, revoked_at FROM draftmatter_memberships WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
         [current.workspace_id, identity.userId],

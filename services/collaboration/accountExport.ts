@@ -1,0 +1,85 @@
+import { createHash } from 'node:crypto'
+import type { AccountIdentityAdmin } from './accountErasure'
+import type { Pool } from 'pg'
+import type { PostgresWorkspaceService } from './postgresWorkspaceService'
+import type { PostgresProjectFileService } from './projectFiles'
+import type { ObjectStorage } from './objectStorage'
+import { WorkspaceAccessError } from '../../src/collaboration/workspaceService'
+
+export function accountExport(pool: Pool, workspaces: PostgresWorkspaceService, objects: ObjectStorage, files: PostgresProjectFileService, identity?: AccountIdentityAdmin) {
+  return async (token: string) => {
+    const records = await workspaces.exportAccount(token)
+    const session = await workspaces.accountIdentity(token)
+    const provider = session.subject && identity?.read ? await identity.read(session.subject) : undefined
+    let catalogue: Awaited<ReturnType<typeof workspaces.listWorkspaces>> = []
+    try { catalogue = await workspaces.listWorkspaces(token) }
+    catch (error) {
+      if (!(error instanceof WorkspaceAccessError && error.code === 'alpha_access_pending')) throw error
+    }
+    async function* lines() {
+      yield {type:'account', records, provider}
+      for (const workspace of catalogue) {
+        for (const project of await workspaces.listProjects(token,workspace.id)) {
+          const scope = {workspaceId: workspace.id, projectId: project.id}
+          await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+          yield {type:'project',...scope,name:project.name}
+          const checkpoints = await pool.query<{id:string; snapshot_id:string; name:string; created_at:Date}>(
+            'SELECT id,snapshot_id,name,created_at FROM draftmatter_recovery_checkpoints WHERE workspace_id=$1 AND project_id=$2 ORDER BY created_at,id',
+            [scope.workspaceId,scope.projectId],
+          )
+          for (const checkpoint of checkpoints.rows) yield {type:'checkpoint',...scope,...checkpoint}
+          const snapshots = await pool.query<{id:string; object_key:string; sha256:string; through_sequence:string; created_at:Date}>(
+            "SELECT id,object_key,sha256,through_sequence,created_at FROM draftmatter_collaboration_snapshots WHERE workspace_id=$1 AND project_id=$2 AND state='ready' ORDER BY through_sequence,id",
+            [scope.workspaceId,scope.projectId],
+          )
+          for (const snapshot of snapshots.rows) {
+            await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            const {bytes} = await objects.get(snapshot.object_key)
+            if (createHash('sha256').update(bytes).digest('hex') !== snapshot.sha256) throw new Error('Snapshot integrity check failed.')
+            yield {type:'snapshot', ...scope, id:snapshot.id, sequence:snapshot.through_sequence, createdAt:snapshot.created_at, base64:Buffer.from(bytes).toString('base64')}
+          }
+          let sequence = '0'
+          while (true) {
+            await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            const result = await pool.query<{sequence:string; received_at:Date; payload:Buffer}>(
+              'SELECT sequence,received_at,payload FROM draftmatter_collaboration_updates WHERE workspace_id=$1 AND project_id=$2 AND sequence>$3 ORDER BY sequence LIMIT 1',
+              [scope.workspaceId,scope.projectId,sequence],
+            )
+            const update = result.rows[0]
+            if (!update) break
+            sequence = update.sequence
+            yield {type:'update',...scope,sequence,receivedAt:update.received_at,base64:update.payload.toString('base64')}
+          }
+          const versions = await pool.query<{id:string;path:string;size:string;mediaType:string}>(
+            `SELECT id,path,size,media_type AS "mediaType" FROM draftmatter_project_files
+              WHERE workspace_id=$1 AND project_id=$2 AND state='ready' ORDER BY created_at,id`,
+            [scope.workspaceId,scope.projectId],
+          )
+          for (const {id,path,size,mediaType} of versions.rows) {
+            await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            const {rows:parts} = await pool.query<{partNumber:number;size:number;sha256:string}>(
+              `SELECT part_number AS "partNumber",size,sha256 FROM draftmatter_project_file_parts
+                WHERE workspace_id=$1 AND project_id=$2 AND file_id=$3 ORDER BY part_number`,
+              [scope.workspaceId,scope.projectId,id],
+            )
+            yield {type:'file',...scope,id,path,size:Number(size),mediaType,parts}
+            for (const {partNumber} of parts) {
+              const {bytes} = await files.readPart(token,scope,id,partNumber)
+              yield {type:'file-part',...scope,id,partNumber,base64:Buffer.from(bytes).toString('base64')}
+            }
+          }
+        }
+      }
+      yield {type:'complete'}
+    }
+    const iterator = lines()
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const next = await iterator.next()
+        if (next.done) controller.close()
+        else controller.enqueue(new TextEncoder().encode(JSON.stringify(next.value) + '\n'))
+      },
+      async cancel() { await iterator.return(undefined) },
+    })
+  }
+}

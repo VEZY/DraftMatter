@@ -100,7 +100,7 @@ describe('shared collaboration session', () => {
     await expect(latest.createProject('blocked', { id: 'blocked', name: 'Blocked' })).rejects.toThrow(/Sign in/)
     await act(async () => latest.refresh())
     expect(request).toHaveBeenCalledTimes(3)
-    expect(localStorage.length).toBe(0)
+    expect({ ...localStorage }).toEqual({ 'draftmatter.web-session-service': 'https://sync.example.test' })
     expect(sessionStorage.length).toBe(0)
     const logout = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
       expect(this.method).toBe('post')
@@ -109,6 +109,7 @@ describe('shared collaboration session', () => {
     })
     await act(async () => latest.signOut())
     expect(logout).toHaveBeenCalledTimes(1)
+    expect(localStorage.length).toBe(0)
     expect(latest.state).toBe('signed-out')
     expect(sessionStorage.length).toBe(0)
     await act(async () => root.unmount())

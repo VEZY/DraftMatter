@@ -16,6 +16,7 @@ interface OidcDiscovery {
 }
 
 interface OidcTransaction {
+  restore?: boolean
   version: 1
   state: string
   verifier: string
@@ -200,19 +201,21 @@ export async function readOidcAccountCapabilities(serviceUrl: string, request: t
   const urls = normalizeCollaborationServiceUrl(serviceUrl)
   const configuration = await json<OidcPublicConfig>(request, `${urls.apiUrl}/config`, { credentials: 'omit', redirect: 'error' })
   const oidc = configuration.oidc
+  let accountUrl: string | undefined
   let orcidAccountUrl: string | undefined
-  if (oidc?.orcidLinkingEnabled === true && typeof oidc.issuer === 'string') {
+  if (typeof oidc?.issuer === 'string') {
     try {
       const issuer = new URL(secureEndpoint(oidc.issuer, 'OIDC issuer'))
       if (!issuer.search) {
-        issuer.pathname = issuer.pathname.replace(/\/$/, '') + '/account/account-security/linked-accounts'
-        orcidAccountUrl = issuer.href
+        issuer.pathname = issuer.pathname.replace(/\/$/, '') + '/account/'
+        accountUrl = issuer.href
+        if (oidc.orcidLinkingEnabled === true) orcidAccountUrl = new URL('account-security/linked-accounts', accountUrl).href
       }
     } catch {
       // Only offer the optional link when the service supplies a usable issuer.
     }
   }
-  return { registrationEnabled: oidc?.registrationEnabled === true, orcidAccountUrl }
+  return { registrationEnabled: oidc?.registrationEnabled === true, accountUrl, orcidAccountUrl }
 }
 
 export async function prepareOidcAuthorization(
@@ -222,7 +225,7 @@ export async function prepareOidcAuthorization(
   request: typeof fetch = fetch,
   webCrypto: Crypto = crypto,
   clock: () => number = Date.now,
-  intent: 'sign-in' | 'register' = 'sign-in',
+  intent: 'sign-in' | 'register' | 'restore' = 'sign-in',
 ): Promise<OidcAuthorizationRequest> {
   const urls = normalizeCollaborationServiceUrl(serviceUrl)
   const publicConfig = await json<OidcPublicConfig>(request, `${urls.apiUrl}/config`, { credentials: 'omit' })
@@ -247,6 +250,7 @@ export async function prepareOidcAuthorization(
   const redirectUri = callbackUri(locationUrl)
   const transaction: OidcTransaction = {
     version: 1,
+    ...(intent === 'restore' ? { restore: true } : {}),
     state,
     verifier,
     serviceUrl: urls.apiUrl,
@@ -267,6 +271,7 @@ export async function prepareOidcAuthorization(
   authorization.searchParams.set('state', state)
   authorization.searchParams.set('code_challenge', challenge)
   authorization.searchParams.set('code_challenge_method', 'S256')
+  if (intent === 'restore') authorization.searchParams.set('prompt', 'none')
   if (intent === 'register') authorization.searchParams.set('prompt', 'create')
   return { authorizationUrl: authorization.toString(), serviceUrl: urls.apiUrl }
 }
@@ -310,6 +315,7 @@ export async function completeOidcAuthorization(
   }
   if (!code) {
     storage.removeItem(TRANSACTION_KEY)
+    if (transaction.restore && ['login_required', 'interaction_required', 'account_selection_required'].includes(error ?? '')) return null
     throw new Error(callback.searchParams.get('error_description') || `Identity sign-in was not completed (${error}).`)
   }
 

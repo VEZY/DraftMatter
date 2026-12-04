@@ -58,6 +58,14 @@ export class OidcIdentityVerifier implements CollaborationIdentityVerifier {
   }
 
   async verify(token: string): Promise<VerifiedCollaborationIdentity> {
+    return this.verifyIdentity(token, true)
+  }
+
+  verifyAccount(token: string) {
+    return this.verifyIdentity(token, false)
+  }
+
+  private async verifyIdentity(token: string, requireAdmission: boolean): Promise<VerifiedCollaborationIdentity> {
     if (!token || token.length > 16_384) throw new WorkspaceAccessError('unauthenticated', 'The collaboration session is invalid or expired.')
     try {
       const { payload } = await jwtVerify(token, this.keyResolver, {
@@ -75,7 +83,8 @@ export class OidcIdentityVerifier implements CollaborationIdentityVerifier {
       // Email is an authorization boundary for addressed invitations. An absent
       // or truthy-but-nonboolean claim is not evidence of verified ownership.
       const email = payload.email_verified === true ? optionalClaim(payload.email, 320)?.toLowerCase() : undefined
-      if (this.options.requiredAlphaRole) {
+      if (!requireAdmission && !email) throw new WorkspaceAccessError('unauthenticated', 'Verify your account email first.')
+      if (requireAdmission && this.options.requiredAlphaRole) {
         const roles = payload.draftmatter_roles
         // Only the provider-signed role array authorizes admission. Neither an
         // invitation nor user-editable profile text can activate an account.

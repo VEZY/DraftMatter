@@ -218,6 +218,9 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
 
   if (route.destination === 'demo') return <main className="home-route-status"><a href="/demo">Open the interactive example</a></main>
 
+  if (!desktopHost.available && session.serviceUrl && !session.profile
+    && ['browser-editor', 'local-editor', 'tutorial', 'example'].includes(editorRoute.destination)) return home()
+
   if (session.state === 'pending-approval') return home()
 
   if (session.pendingInvitation || route.destination === 'invitation') {

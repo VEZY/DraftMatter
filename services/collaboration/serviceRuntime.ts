@@ -1,3 +1,5 @@
+import { accountExport } from './accountExport'
+import { keycloakAccountAdmin, processAccountErasures } from './accountErasure'
 import { Pool } from 'pg'
 import { PostgresEntitlementService, SignedEntitlementWebhookProcessor } from './entitlements'
 import type { CollaborationServiceConfig } from './config'
@@ -27,6 +29,7 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     maxUpdateBytes: config.maxPayloadBytes,
   })
   const identity = new OidcIdentityVerifier(config.oidc)
+  const accountAdmin = config.accountAdmin && keycloakAccountAdmin(config.accountAdmin.realm, config.accountAdmin.clientId, config.accountAdmin.secret)
   let server: ReturnType<typeof createDraftMatterHocuspocusServer>
   const workspaces = new PostgresWorkspaceService({
     pool,
@@ -79,6 +82,8 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     backups: persistence,
     files,
     fileAuthorization,
+    accountArchive: accountExport(pool, workspaces, objects, files, accountAdmin),
+    accountErasureEnabled: Boolean(accountAdmin),
     onProjectRestored: ({ workspaceId, projectId }) => server?.hocuspocus.closeConnections(`${workspaceId}:${projectId}`),
   })
   server = createDraftMatterHocuspocusServer({
@@ -93,6 +98,20 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
   })
 
   let started = false
+  let accountTimer: NodeJS.Timeout | undefined
+  let accountWork: Promise<void> | undefined
+  const runAccountMaintenance = () => {
+    if (!accountAdmin || accountWork) return
+    accountWork = (async () => {
+      await pool.query(`UPDATE draftmatter_deletion_requests d SET status='scheduled',failure=NULL
+        FROM draftmatter_account_closures c, draftmatter_workspaces w
+        WHERE d.requested_by=c.user_id AND d.workspace_id=w.id AND w.deleted_at IS NOT NULL AND d.status='failed'`)
+      await maintenance.processDeletionRequests()
+      await processAccountErasures(pool,accountAdmin)
+    })().catch(() => {
+      process.stderr.write('DraftMatter account maintenance failed. The worker will retry.\n')
+    }).finally(() => { accountWork = undefined })
+  }
   let maintenanceTimer: NodeJS.Timeout | undefined
   let notificationTimer: NodeJS.Timeout | undefined
   return {
@@ -124,6 +143,11 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
         })
       }, config.maintenanceIntervalMs)
       maintenanceTimer.unref()
+      if (accountAdmin) {
+        runAccountMaintenance()
+        accountTimer = setInterval(runAccountMaintenance, 60_000)
+        accountTimer.unref()
+      }
       if (notificationDelivery) {
         void maintenance.processNotificationDeliveries().catch(() => {
           process.stderr.write(`${JSON.stringify({ level: 'error', event: 'collaboration.notification_delivery_failed' })}\n`)
@@ -144,6 +168,8 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
       }
       let timeout: NodeJS.Timeout | undefined
       try {
+        if (accountTimer) clearInterval(accountTimer)
+        await accountWork
         if (maintenanceTimer) clearInterval(maintenanceTimer)
         maintenanceTimer = undefined
         if (notificationTimer) clearInterval(notificationTimer)

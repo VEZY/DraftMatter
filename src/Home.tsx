@@ -1,3 +1,4 @@
+import { AuthorProfileSettings } from './AuthorDirectory'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
 import { desktopHost } from './desktopHost'
@@ -139,6 +140,42 @@ function HomeFeedback({ localProblem }: { localProblem?: string }) {
   )
 }
 
+function AccountDataControls() {
+  const { profile, accountClient: client } = useCollaborationSession()
+  const [notice,setNotice] = useState('')
+  const [confirmEmail,setConfirmEmail] = useState('')
+  const contact = `mailto:${legalConfiguration.contactEmail}`
+  const downloadProfile = async () => {
+    if (!client) return
+    let data: Blob
+    try { data = await client.exportAccount() }
+    catch { setNotice('Export failed. Try again or request a full export by email.'); return }
+    const url = URL.createObjectURL(data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'draftmatter-account.ndjson'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return <details className="home-advanced">
+    <summary>My account data</summary>
+    {client && <button type="button" onClick={downloadProfile}>Download my account archive</button>}
+    {client && <details><summary>Close my account</summary>
+      <p>Transfer shared workspaces first. Confirming schedules permanent deletion of every hosted workspace where you are the only member, including manuscripts and files. Download your work first. DraftMatter will remove the account and end its sessions.</p>
+      <label>Confirm your account email<input value={confirmEmail} onChange={event => setConfirmEmail(event.target.value)} /></label>
+      <button disabled={!confirmEmail.trim() || Boolean(profile?.email && confirmEmail !== profile.email)} onClick={async () => {
+        try { await client.requestAccountClosure(confirmEmail); setConfirmEmail(''); setNotice('Account deletion scheduled.') }
+        catch (error) { setNotice(error instanceof Error ? error.message : 'Deletion request failed.') }
+      }}>Request deletion</button>
+    </details>}
+    {notice && <p role="status">{notice}</p>}
+    <p>For a full personal data export or account deletion, send a request from your registered address.
+      DraftMatter will verify your identity and review any shared papers with you.</p>
+    <p><a href={contact + '?subject=Request%20my%20DraftMatter%20personal%20data%20export'}>Request full data export by email</a>
+      {' · '}<a href={contact + '?subject=Request%20deletion%20of%20my%20DraftMatter%20account%20and%20personal%20data'}>Request account deletion by email</a></p>
+  </details>
+}
+
 function DesktopDownloadLink() {
   if (desktopHost.available) return null
   return <a href="https://www.draftmatter.eu/#download" target="_blank" rel="noopener noreferrer"><Icon name="download" size={16} />Download desktop app</a>
@@ -151,6 +188,10 @@ function PendingAlphaHome({ onOpenLegal, onOpenLearn }: Pick<HomeProps, 'onOpenL
       <header className="home-catalogue-bar">
         <a className="home-brand" href="/" aria-label="DraftMatter home"><img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" /><span>DraftMatter</span></a>
         <button className="home-link-button" onClick={onOpenLearn}>How to</button>
+        <div className="home-account" style={{ marginInlineStart: 'auto' }}>
+          <Icon name="users" size={18} /><strong>Signed in</strong>
+          {session.accountUrl && <a href={session.accountUrl} target="_blank" rel="noopener noreferrer">Account settings</a>}
+        </div>
       </header>
       <div className="home-catalogue-content">
         <HomeFeedback />
@@ -165,6 +206,7 @@ function PendingAlphaHome({ onOpenLegal, onOpenLearn }: Pick<HomeProps, 'onOpenL
           </p>
         )}
         <section className="home-browser-actions" aria-label="Try DraftMatter"><a href="/demo"><span><Icon name="spark" size={19} /></span><strong>Try the example while you wait</strong><small>No account needed. Your example is private and resets when you reload.</small><Icon name="arrowRight" size={16} /></a></section>
+        <AccountDataControls />
         <AlphaAccountNotice onOpenLegal={onOpenLegal} />
       </div>
       <AlphaLegalFooter onOpenLegal={onOpenLegal} />
@@ -246,7 +288,7 @@ function AppHome({
             </>}
             {desktopHost.available
               ? <button className="home-primary" onClick={onOpenLocalPaper}><Icon name="document" size={16} />Open existing paper</button>
-              : <button className={hostedBrowser ? undefined : 'home-primary'} onClick={onOpenBrowserDraft}><Icon name="plus" size={16} />New browser draft</button>}
+              : !hostedBrowser && <button className="home-primary" onClick={onOpenBrowserDraft}><Icon name="plus" size={16} />New browser draft</button>}
             {!desktopHost.available && !hostedBrowser && <a href="/demo"><Icon name="spark" size={16} />Try it</a>}
             <DesktopDownloadLink />
             {desktopHost.available && <button onClick={onOpenLocalProject}><Icon name="folder" size={16} />Open project folder</button>}
@@ -285,13 +327,13 @@ function AppHome({
               showActions={false}
             />
           </>
-        ) : (
+        ) : !hostedBrowser && (
           <section className="home-browser-actions" aria-label="Browser paper actions">
             <button onClick={onOpenTutorial}><span><Icon name="book" size={19} /></span><strong>Take the guided tour</strong><small>Learn writing, citations, results, and review inside one paper.</small><Icon name="arrowRight" size={16} /></button>
           </section>
         )}
 
-        {!desktopHost.available && <p className="home-browser-storage-note">Browser drafts stay in this browser until you share them. Export a copy to keep an independent backup. Opening folders and cloning Git repositories require the desktop app.</p>}
+        {!desktopHost.available && !hostedBrowser && <p className="home-browser-storage-note">Browser drafts stay in this browser until you share them. Export a copy to keep an independent backup. Opening folders and cloning Git repositories require the desktop app.</p>}
 
         {!hostedBrowser && <section id="home-setup" className="home-app-setup" aria-labelledby="home-setup-title">
           <div className="home-section-title"><h2 id="home-setup-title">Set up DraftMatter</h2></div>
@@ -389,6 +431,7 @@ function Catalogue({
         <div className="home-account">
           <span aria-hidden="true">{accountName.slice(0, 1).toUpperCase()}</span>
           <span><strong>{accountName}</strong><small>Signed in</small></span>
+          {session.accountUrl && <a href={session.accountUrl} target="_blank" rel="noopener noreferrer">Account settings</a>}
           {session.orcidAccountUrl && <a href={session.orcidAccountUrl} target="_blank" rel="noopener noreferrer">ORCID settings</a>}
           <button onClick={session.signOut}>Sign out</button>
         </div>
@@ -442,6 +485,8 @@ function Catalogue({
         {desktopHost.available && <LocalProjectsSection projects={localProjects} onOpen={onOpenLocalRecent} onForget={onForgetLocalRecent} onStartCollaboration={onStartLocalCollaboration} onOpenPaper={onOpenLocalPaper} onOpenFolder={onOpenLocalProject} onCreate={onNewLocalDraft} onClone={onClonePaper} />}
         <HomeLearningGuide onStartTour={onOpenTutorial} />
       </div>
+      <AuthorProfileSettings />
+      <AccountDataControls />
       <AlphaLegalFooter onOpenLegal={onOpenLegal} />
     </main>
   )
@@ -529,7 +574,9 @@ export function Home(props: HomeProps) {
   return (
     <>
       <HomeSketchDefinitions />
-      {session.state === 'pending-approval'
+      {(session.state === 'signing-in' || session.state === 'loading') && !session.profile
+        ? <main className="home-route-status" role="status">Checking your account…</main>
+        : session.state === 'pending-approval'
         ? <PendingAlphaHome onOpenLegal={props.onOpenLegal} onOpenLearn={props.onOpenLearn} />
         : session.profile
         ? <Catalogue {...props} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />

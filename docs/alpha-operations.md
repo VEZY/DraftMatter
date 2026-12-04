@@ -159,3 +159,25 @@ operator work. An urgent security suspension can be necessary before that
 notice period; explain it as soon as practicable and restore export access when
 safe. Do not interpret a shutdown notice as permission to erase an unrelated
 self-hosted deployment or files on a participant's own computer.
+
+## Automatic account cleanup
+
+Enable the account worker with `DM_ACCOUNT_ADMIN_REALM`, `DM_ACCOUNT_ADMIN_CLIENT_ID`,
+and `DM_ACCOUNT_ADMIN_CLIENT_SECRET` in the private collaboration runtime
+configuration. Use the private Keycloak URL for the DraftMatter realm and a
+confidential service-account client in that realm with the `realm-management`
+`manage-users` role. Disable browser and password grants for this client.
+Without these settings, the application rejects automatic deletion requests.
+
+The worker processes confirmed requests shortly after startup and once a minute.
+It removes private workspace storage before revoking Keycloak sessions and
+deleting the identity and application account. Shared manuscripts retain their
+content and author attribution. Backup expiry and reconciliation, historical
+mail and private operator receipts remain subject to the procedures above.
+
+The NDJSON archive contains the account record followed by accessible project
+records, retained Yjs snapshots and updates, file manifests and verified file
+parts. The binary payloads are Base64. Concatenate file parts in part-number
+order to reconstruct a version. The final `complete` record indicates a fully
+transferred archive. Compacted history can only be exported where a snapshot
+or update still exists.

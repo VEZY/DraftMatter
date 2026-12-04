@@ -21,6 +21,7 @@ export interface CollaborationServiceConfig {
     registrationEnabled: boolean
     orcidLinkingEnabled?: boolean
   }
+  accountAdmin?: { realm: string; clientId: string; secret: string }
   identityAdmission?: { token: string; registrationEnabled: boolean }
   webhookSecret: Uint8Array
   notificationDelivery?: {
@@ -176,6 +177,11 @@ export function loadCollaborationServiceConfig(environment: NodeJS.ProcessEnv = 
 
   return {
     environment: mode,
+    ...(environment.DM_ACCOUNT_ADMIN_CLIENT_SECRET ? {accountAdmin: {
+      realm: required(environment,'DM_ACCOUNT_ADMIN_REALM'),
+      clientId: required(environment,'DM_ACCOUNT_ADMIN_CLIENT_ID'),
+      secret: environment.DM_ACCOUNT_ADMIN_CLIENT_SECRET,
+    }} : {}),
     address: environment.DM_ADDRESS?.trim() || '0.0.0.0',
     port: integer(environment, 'DM_PORT', 1234, 1, 65_535),
     database: {

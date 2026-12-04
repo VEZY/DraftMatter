@@ -20,6 +20,7 @@ export interface CollaborationSessionProfile {
 }
 
 export interface CollaborationIdentityVerifier {
+  verifyAccount?(token: string): Promise<VerifiedCollaborationIdentity>
   verify(token: string): Promise<VerifiedCollaborationIdentity>
 }
 

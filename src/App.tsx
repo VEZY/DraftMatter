@@ -1,3 +1,4 @@
+import { AuthorDirectorySearch } from './AuthorDirectory'
 import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { ReviewMargin } from './ReviewMargin'
 import { BrowserDemoNotice } from './BrowserDemoNotice'
@@ -7501,6 +7502,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <button className="icon-button" type="button" onClick={() => setPublicationAuthorsOpen(false)} aria-label="Close manuscript authors"><Icon name="close" /></button>
             </div>
             <div className="publication-authors-body">
+              {collaborationSession?.client && <AuthorDirectorySearch onAdd={author => addRememberedAuthorToManuscript({id: author.id, ...author.details})} />}
               <section className="remembered-author-bank" aria-labelledby="remembered-authors-title">
                 <div><span><strong id="remembered-authors-title">Remembered authors</strong><small>Add a saved profile to this manuscript, or remove profiles you no longer need.</small></span><span>{authorBank.authors.length}</span></div>
                 {authorBank.authors.length ? <div className="remembered-author-list">

@@ -36,13 +36,21 @@ async function fixture(storage = new MemoryProjectFileStorage(), totalQuotaBytes
   await runCollaborationMigrations(pool, migrations)
   let now = Date.parse('2026-11-11T12:00:00Z'), nextId = 0
   const workspaces = new PostgresWorkspaceService({ pool, identity: { async verify(token) { return { userId: token, sessionId: `session-${token}` } } } })
-  for (const workspaceId of [scope.workspaceId, otherScope.workspaceId]) {
-    await workspaces.createWorkspace('owner', { id: workspaceId, name: workspaceId })
-    await workspaces.createProject('owner', workspaceId, { id: 'paper', name: 'Canopy response' })
-  }
-  for (const [user, role] of [['editor', 'editor'], ['reader', 'viewer']] as const) {
-    const invitation = await workspaces.createInvitation('owner', scope.workspaceId, { role })
-    await workspaces.acceptInvitation(user, invitation.token)
+  if (migrationsThrough) {
+    await pool.query("INSERT INTO draftmatter_users(id) VALUES ('owner'),('editor'),('reader')")
+    await pool.query('INSERT INTO draftmatter_workspaces(id,name) VALUES ($1,$1),($2,$2)', [scope.workspaceId, otherScope.workspaceId])
+    await pool.query('INSERT INTO draftmatter_entitlements(workspace_id) VALUES ($1),($2)', [scope.workspaceId, otherScope.workspaceId])
+    await pool.query("INSERT INTO draftmatter_projects(workspace_id,id,name) VALUES ($1,'paper','Canopy response'),($2,'paper','Canopy response')", [scope.workspaceId, otherScope.workspaceId])
+    await pool.query("INSERT INTO draftmatter_memberships(workspace_id,user_id,role) VALUES ($1,'owner','owner'),($2,'owner','owner'),($1,'editor','editor'),($1,'reader','viewer')", [scope.workspaceId, otherScope.workspaceId])
+  } else {
+    for (const workspaceId of [scope.workspaceId, otherScope.workspaceId]) {
+      await workspaces.createWorkspace('owner', { id: workspaceId, name: workspaceId })
+      await workspaces.createProject('owner', workspaceId, { id: 'paper', name: 'Canopy response' })
+    }
+    for (const [user, role] of [['editor', 'editor'], ['reader', 'viewer']] as const) {
+      const invitation = await workspaces.createInvitation('owner', scope.workspaceId, { role })
+      await workspaces.acceptInvitation(user, invitation.token)
+    }
   }
   const authorization = { authorizeProject: (...args: Parameters<typeof workspaces.authorizeProjectFileTransfer>) => workspaces.authorizeProjectFileTransfer(...args) }
   const makeService = (database: Pick<Pool, 'connect' | 'query'> = pool) => new PostgresProjectFileService({ pool: database, storage, authorization, clock: () => now, idFactory: () => String(++nextId), totalQuotaBytes })
@@ -408,7 +416,7 @@ describe('durable shared project files', () => {
       ('forest','paper','file-old','data/old.csv',0,'text/csv','owner','2026-11-10T12:00:00Z','2026-11-10T12:00:00Z','ready','old'),
       ('forest','paper','file-deleted','data/old.csv',0,'text/csv','owner','2026-11-11T12:00:00Z','2026-11-11T12:00:00Z','deleted','deleted'),
       ('forest','paper','file-current','data/current.csv',0,'text/csv','owner','2026-11-11T12:00:00Z','2026-11-11T12:00:00Z','ready','current')`)
-    expect((await runCollaborationMigrations(pool)).applied).toEqual(['012'])
+    expect((await runCollaborationMigrations(pool)).applied).toEqual(['012', '013', '014'])
     expect((await files.list('reader', scope)).heads).toEqual([
       { path: 'data/current.csv', versionId: 'file-current', deleted: false },
       { path: 'data/old.csv', versionId: 'deleted-file-deleted', deleted: true },

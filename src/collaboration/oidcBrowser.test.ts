@@ -46,6 +46,20 @@ describe('browser OIDC Authorization Code + PKCE', () => {
     expect(request.mock.calls[0][1]).toEqual({ credentials: 'omit' })
   })
 
+  it('checks a returning session without prompting and treats an expired login as signed out', async () => {
+    const storage = memoryStorage()
+    const metadata = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ oidc: { issuer: 'https://id.example', clientId: 'app' } }))
+      .mockResolvedValueOnce(Response.json({ issuer: 'https://id.example', authorization_endpoint: 'https://id.example/auth', token_endpoint: 'https://id.example/token' }))
+    const result = await prepareOidcAuthorization('https://sync.example', 'https://app.example/', storage, metadata, crypto, Date.now, 'restore')
+    const params = new URL(result.authorizationUrl).searchParams
+    expect(params.get('prompt')).toBe('none')
+    const exchange = vi.fn()
+    expect(await completeOidcAuthorization('https://app.example/?error=login_required&state=' + params.get('state'), storage, exchange)).toBeNull()
+    expect(exchange).not.toHaveBeenCalled()
+    expect(storage.values.size).toBe(0)
+  })
+
   it('requires a fresh sign-in in another tab or after the original registration expires', async () => {
     const originalTab = memoryStorage()
     const emailTab = memoryStorage()
@@ -85,6 +99,7 @@ describe('browser OIDC Authorization Code + PKCE', () => {
     const config = (orcidLinkingEnabled: unknown, address = issuer) => vi.fn<typeof fetch>()
       .mockResolvedValue(Response.json({ oidc: { issuer: address, orcidLinkingEnabled } }))
     const read = (request: typeof fetch) => readOidcAccountCapabilities('https://sync.example.test', request)
+    expect((await read(config(false))).accountUrl).toBe(issuer + 'account/')
     expect((await read(config(true))).orcidAccountUrl).toBe(issuer + 'account/account-security/linked-accounts')
     expect((await read(config('true'))).orcidAccountUrl).toBeUndefined()
     expect((await read(config(true, 'http://identity.example.test'))).orcidAccountUrl).toBeUndefined()

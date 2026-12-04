@@ -33,6 +33,7 @@ import type {
 import { signInDesktop, signOutDesktop, usesDesktopIdentity } from './oidcDesktop'
 import { publicRuntimeEnvironment } from '../publicRuntimeConfiguration'
 
+const WEB_SESSION_HINT = 'draftmatter.web-session-service'
 const DEVELOPMENT_SERVICE_KEY = 'draftmatter.collaboration.development-service.v1'
 
 export type CollaborationAccountState = 'signed-out' | 'sign-in-required' | 'signing-in' | 'loading' | 'ready' | 'pending-approval' | 'error'
@@ -67,6 +68,7 @@ interface CollaborationSessionContextValue {
   state: CollaborationAccountState
   serviceUrl: string
   registrationEnabled: boolean
+  accountUrl?: string
   orcidAccountUrl?: string
   profile: CollaborationSessionProfile | null
   workspaces: WorkspaceSummary[]
@@ -74,6 +76,7 @@ interface CollaborationSessionContextValue {
   workspaceFailures: WorkspaceCatalogueFailure[]
   pendingInvitation: CollaborationInvitationLink | null
   error: string
+  accountClient?: Pick<CollaborationServiceClient, 'exportAccount' | 'requestAccountClosure'> | null
   client: CollaborationServiceClient | null
   token: CollaborationAccessToken | null
   configureDevelopmentService: (serviceUrl: string) => void
@@ -153,11 +156,12 @@ export function CollaborationSessionProvider({
   const [error, setError] = useState(invitationRejected ? 'This invitation belongs to a different collaboration server. Ask the sender for a link to this DraftMatter service.' : '')
   const [client, setClient] = useState<CollaborationServiceClient | null>(null)
   const [accountCapabilities, setAccountCapabilities] = useState<{
-    serviceUrl: string; registrationEnabled: boolean; orcidAccountUrl?: string
+    serviceUrl: string; registrationEnabled: boolean; accountUrl?: string; orcidAccountUrl?: string
   }>()
   const capabilities = !disabledNetwork && accountCapabilities?.serviceUrl === serviceUrl ? accountCapabilities : undefined
   const registrationEnabled = capabilities?.registrationEnabled === true
   const orcidAccountUrl = capabilities?.orcidAccountUrl
+  const [pendingAccount, setPendingAccount] = useState<Pick<CollaborationServiceClient, 'exportAccount' | 'requestAccountClosure'> | null>(null)
   const tokenRef = useRef<CollaborationAccessToken | null>(null)
   const clientRef = useRef<CollaborationServiceClient | null>(null)
   const callbackStartedRef = useRef(false)
@@ -220,6 +224,7 @@ export function CollaborationSessionProvider({
 
   const clearFailedAccount = useCallback((nextError: unknown, generation: number) => {
     if (generation !== sessionGenerationRef.current) return
+    const previousClient = clientRef.current
     tokenRef.current = null
     clientRef.current = null
     setClient(null)
@@ -228,6 +233,7 @@ export function CollaborationSessionProvider({
     setDrafts([])
     setWorkspaceFailures([])
     const pending = nextError instanceof CollaborationServiceError && nextError.status === 403 && nextError.code === 'alpha_access_pending'
+    setPendingAccount(pending && previousClient ? { exportAccount: () => previousClient.exportAccount(), requestAccountClosure: email => previousClient.requestAccountClosure(email) } : null)
     setState(pending ? 'pending-approval' : 'error')
     setError(pending ? '' : readableError(nextError))
   }, [])
@@ -237,6 +243,7 @@ export function CollaborationSessionProvider({
     const normalized = checkedService(nextServiceUrl)
     endIdentitySessionRef.current?.()
     endIdentitySessionRef.current = endSession
+    setPendingAccount(null)
     const nextClient = new CollaborationServiceClient(normalized, token)
     tokenRef.current = token
     clientRef.current = nextClient
@@ -267,7 +274,12 @@ export function CollaborationSessionProvider({
     const callbackUrl = window.location.href
     window.history.replaceState({}, '', cleanOidcCallbackUrl(callbackUrl))
     void completeOidcAuthorization(callbackUrl, sessionStorage, undefined, undefined, trustedServiceUrl || undefined).then(async (result) => {
-      if (!result) return
+      if (!result) {
+        localStorage.removeItem(WEB_SESSION_HINT)
+        setState('signed-out')
+        return
+      }
+      if (trustedServiceUrl === result.serviceUrl) localStorage.setItem(WEB_SESSION_HINT, trustedServiceUrl)
       if (generation !== sessionGenerationRef.current) { result.endSession?.(); return }
       window.history.replaceState({}, '', result.cleanUrl)
       const retainedInvitation = takePendingCollaborationInvitation(sessionStorage)
@@ -300,7 +312,7 @@ export function CollaborationSessionProvider({
     } catch (nextError) { setError(readableError(nextError)) }
   }
 
-  const beginAuthorization = async (intent: 'sign-in' | 'register') => {
+  const beginAuthorization = async (intent: 'sign-in' | 'register' | 'restore') => {
     if (disabledNetwork || !serviceUrl || state === 'signing-in') {
       if (!serviceUrl) {
         setState('error')
@@ -342,6 +354,14 @@ export function CollaborationSessionProvider({
     }
   }
 
+  const restoreStarted = useRef(false)
+  useEffect(() => {
+    if (restoreStarted.current || callbackStartedRef.current || disabledNetwork || usesDesktopIdentity()
+      || !trustedServiceUrl || trustedServiceUrl !== localStorage.getItem(WEB_SESSION_HINT)) return
+    restoreStarted.current = true
+    void beginAuthorization('restore')
+  }, [trustedServiceUrl, disabledNetwork])
+
   const signIn = () => beginAuthorization('sign-in')
   const register = () => beginAuthorization('register')
 
@@ -359,6 +379,8 @@ export function CollaborationSessionProvider({
   }
 
   const signOut = () => {
+    setPendingAccount(null)
+    localStorage.removeItem(WEB_SESSION_HINT)
     const logout = endIdentitySessionRef.current?.()
     endIdentitySessionRef.current = undefined
     sessionGenerationRef.current++
@@ -458,6 +480,7 @@ export function CollaborationSessionProvider({
     state,
     serviceUrl,
     registrationEnabled,
+    accountUrl: capabilities?.accountUrl,
     orcidAccountUrl,
     profile,
     workspaces,
@@ -466,6 +489,7 @@ export function CollaborationSessionProvider({
     pendingInvitation,
     error,
     client,
+    accountClient: client ?? pendingAccount,
     token: tokenRef.current,
     configureDevelopmentService,
     signIn,
@@ -479,7 +503,7 @@ export function CollaborationSessionProvider({
     createProject,
     projectsForWorkspace,
     launchFor,
-  }), [client, drafts, error, launchFor, pendingInvitation, profile, projectsForWorkspace, registrationEnabled, orcidAccountUrl, serviceUrl, state, workspaceFailures, workspaces])
+  }), [client, pendingAccount, drafts, error, launchFor, pendingInvitation, profile, projectsForWorkspace, registrationEnabled, capabilities?.accountUrl, orcidAccountUrl, serviceUrl, state, workspaceFailures, workspaces])
 
   return <CollaborationSessionContext.Provider value={value}>{children}</CollaborationSessionContext.Provider>
 }
