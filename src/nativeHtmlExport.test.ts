@@ -190,3 +190,26 @@ plot_response()
     expect(html).not.toContain('dm-output:')
   })
 })
+
+it('hides heading attributes and links bracketed object references to their captions', () => {
+  const html = renderNativeHtmlExport([
+    '## Abstract {.unnumbered}', '',
+    'See [@fig-response] and [@tbl-summary].', '',
+    '![Response](response.png){#fig-response}', '',
+    '| Treatment |', '| --- |', '| Control |',
+    ': Summary {#tbl-summary}',
+  ].join('\n'))
+
+  expect(html).toContain('<h2 id="abstract">Abstract</h2>')
+  expect(html).not.toContain('{.unnumbered}')
+  expect(html).toContain('<a class="cross-reference" href="#fig-response">Figure 1</a>')
+  expect(html).toContain('<figure id="fig-response"')
+  expect(html).toContain('<a class="cross-reference" href="#tbl-summary">Table 1</a>')
+  expect(html).toContain('<table id="tbl-summary">')
+})
+
+it('includes source line markers in numbered web and print exports', () => {
+  const html = renderNativeHtmlExport('## Abstract {.unnumbered}\n\nManuscript text.\n', { lineNumbers: true })
+  expect(html).toContain('data-line="1"><h2 id="abstract">Abstract</h2>')
+  expect(html).toContain('data-line="3"><p>Manuscript text.</p>')
+})

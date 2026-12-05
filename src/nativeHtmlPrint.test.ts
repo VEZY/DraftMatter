@@ -49,9 +49,11 @@ describe('native PDF print handoff', () => {
   it('hands the same semantic object projection to the PDF print bridge', async () => {
     vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
     vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(640)
-    document.body.innerHTML = '<main id="application">Editor</main>'
+    document.body.innerHTML = '<main id="application"><div id="fig-generated">Editor</div></main>'
     const requestPrint = vi.fn()
     const html = renderNativeHtmlExport(`## Results
+
+See @fig-generated and @tbl-summary.
 
 ![Accessible generated response](figures/generated.svg){#fig-generated .unnumbered}
 : Reproducible response figure.
@@ -66,9 +68,11 @@ describe('native PDF print handoff', () => {
 
     const printRoot = document.querySelector<HTMLElement>('[data-draftmatter-print-root]')!
     expect(requestPrint).toHaveBeenCalledOnce()
-    expect(printRoot.querySelector('#fig-generated img')?.getAttribute('alt')).toBe('Accessible generated response')
-    expect(printRoot.querySelector('#fig-generated figcaption')?.textContent).toBe('Reproducible response figure.')
-    expect(printRoot.querySelector('#tbl-summary caption')?.textContent).toBe('Summary table.')
+    expect(printRoot.querySelector('#dm-print-fig-generated img')?.getAttribute('alt')).toBe('Accessible generated response')
+    expect(printRoot.querySelector('#dm-print-fig-generated figcaption')?.textContent).toBe('Reproducible response figure.')
+    expect(printRoot.querySelector('#dm-print-tbl-summary caption')?.textContent).toBe('Summary table.')
+    expect([...printRoot.querySelectorAll('a.cross-reference')].map(link => link.getAttribute('href')))
+      .toEqual(['#dm-print-fig-generated', '#dm-print-tbl-summary'])
     expect(printRoot.textContent).not.toContain('Figure 1')
     expect(printRoot.textContent).not.toContain('Table 1')
   })

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-website/
+dist-papers/
 dist-cli/
 dist-service/
 test-results/

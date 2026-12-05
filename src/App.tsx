@@ -84,6 +84,7 @@ import { renderReviewReport } from './reviewExport'
 import { printNativeHtml, renderNativeHtmlExport } from './nativeHtmlExport'
 import { renderDocxExport } from './docxExport'
 import { projectComputationsForPublication } from './publicationComputation'
+import { ZenodoSandboxDialog, type SandboxPaper } from './ZenodoSandboxDialog'
 import { ExternalExportDialog } from './ExternalExportDialog'
 import { ExportFileDialog } from './ExportFileDialog'
 import { SubmissionPackageDialog } from './SubmissionPackageDialog'
@@ -104,7 +105,7 @@ import type { CollaborationCheckpoint, CollaborationClientStatus, CollaborativeE
 import { motionAwareScrollBehavior } from './accessibility'
 import { normalizeProjectRelativePath, projectFilePath } from './projectPaths'
 import { authorInitials, readUserSettings, renameLocalAuthor, saveUserSettings } from './userSettings'
-import { buildPublicationByline, parsePublicationMetadata, updatePublicationAuthorDetails, type PublicationAuthor, type PublicationByline } from './publicationMetadata'
+import { buildPublicationByline, parsePublicationMetadata, publishedPdfUrl, storePreprintDoi, updatePublicationAuthorDetails, type PublicationAuthor, type PublicationByline } from './publicationMetadata'
 import { forgetAuthor, normalizeAuthorProfile, readAuthorBank, rememberAuthors, saveAuthorBank, type RememberedAuthor } from './authorBank'
 import { copyPlainText } from './clipboard'
 import { parseRetainedPublishedValues } from './publishedValues'
@@ -733,6 +734,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [citationIntakePreview, setCitationIntakePreview] = useState<CitationIntakePreview | null>(null)
   const [citationIntakeSelected, setCitationIntakeSelected] = useState<string[]>([])
   const [citationDropActive, setCitationDropActive] = useState(false)
+  const [sandboxPaper, setSandboxPaper] = useState<SandboxPaper>()
   const [exportOpen, setExportOpen] = useState(false)
   const [requireFreshPublication, setRequireFreshPublication] = useState(true)
   const [pendingFileExport, setPendingFileExport] = useState<GeneratedFileExport>()
@@ -4332,7 +4334,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return publicationFreshnessSnapshotProblem(source, executionCellStates)
   }
 
-  const exportPublication = async (kind: 'html' | 'pdf') => {
+  const exportPublication = async (kind: 'html' | 'pdf' | 'zenodo') => {
     const projection = projectCurrentManuscriptSource(manuscriptSource, draft, structuredMode, 'final')
     if (!projection.ok) {
       setDiagnostics((current) => [
@@ -4353,8 +4355,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const [assets, formatted] = await Promise.all([readPublicationAssets(projection.source), preparePublicationCitations(projection.source, structuredClone(citations), citationStyle, citationLocale)])
       const assetProblem = requireFreshPublication ? await publicationAssetFreshnessProblem(assets, executionCellStates) : undefined
       if (assetProblem) throw new Error(assetProblem)
-      const html = renderNativeHtmlExport(projection.source, { title: draft.title, ...formatted, assets, requireAssets: true })
+      const html = renderNativeHtmlExport(projection.source, { title: draft.title, ...formatted, assets, requireAssets: true, lineNumbers: true })
       const base = filename.replace(/\.(qmd|md)$/i, '')
+      if (kind === 'zenodo') {
+        const metadata = parsePublicationMetadata(projection.source)
+        const byline = buildPublicationByline(metadata.authorDetails, metadata.authors)
+        if (!byline.authors.length) throw new Error('Add an author before publishing.')
+        setSandboxPaper({ title: metadata.title || draft.title, authors: byline.authors.map(author => author.name), html })
+        setExportOpen(false)
+        return
+      }
       if (kind === 'html') queueFileExport({
         suggestedName: `${base}.html`,
         bytes: new TextEncoder().encode(html),
@@ -6538,6 +6548,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {runAllButton}
                 {runAllFeedback}
                 <label className="export-freshness-policy"><input type="checkbox" checked={requireFreshPublication} onChange={(event) => setRequireFreshPublication(event.target.checked)} /><span><strong>Require current computed results</strong><small>Block publication when a computed value, figure, or table is missing or stale</small></span></label>
+                {publishedPdfUrl(publicationMetadata.preprintDoi) && <a href={publishedPdfUrl(publicationMetadata.preprintDoi)} target="_blank" rel="noreferrer">Open published PDF</a>}
+                {import.meta.env.VITE_DM_ZENODO_SANDBOX && canEditManuscript && <button onClick={() => void exportPublication('zenodo')}><span><strong>Publish to Zenodo…</strong><small>Sandbox test deposit</small></span><Icon name="arrowRight" /></button>}
                 <button onClick={openSubmissionPreparation}><span><strong>Journal submission…</strong><small>Check and package manuscript files</small></span><Icon name="arrowRight" /></button>
                 <button onClick={() => exportPublication('html')}><span><strong>Web page</strong><small>Clean, styled, and self-contained</small></span><Icon name="arrowRight" /></button>
                 <button onClick={() => exportPublication('pdf')}><span><strong>PDF</strong><small>Print-ready manuscript</small></span><Icon name="arrowRight" /></button>
@@ -6558,6 +6570,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
         </div>
       </header>
+      {sandboxPaper && <ZenodoSandboxDialog paper={sandboxPaper} onPublished={doi => {
+        if (!manuscriptEditAllowedRef.current) return
+        const source = storePreprintDoi(manuscriptSourceRef.current, doi)
+        updateStructuredManuscript(collaborativeEditorBinding?.publishPortableSource?.(source) ?? source)
+      }} close={() => setSandboxPaper(undefined)} />}
       {desktopSession && (saveState === 'conflict' || saveState === 'error') && (
         <div className={`save-alert ${saveState}`} role="alert">
           <Icon name={saveState === 'conflict' ? 'branch' : 'clock'} size={17} />

@@ -1,4 +1,6 @@
 export interface PublicationMetadata {
+  language?: string
+  preprintDoi?: string
   title?: string
   authors: string[]
   authorDetails: PublicationAuthor[]
@@ -252,10 +254,31 @@ function updateAuthorItemName(raw: string, name: string) {
   return `${match[1]}${quotedYaml(name)}${value.suffix}${firstEnding}${rest}`
 }
 
+export function publishedPdfUrl(doi?: string) {
+  const match = /^(10\.5072|10\.5281)\/zenodo\.(\d+)$/.exec(doi ?? '')
+  if (!match) return undefined
+  const host = match[1] === '10.5072' ? 'sandbox.zenodo.org' : 'zenodo.org'
+  return `https://${host}/records/${match[2]}/preview/paper.pdf`
+}
+
+export function storePreprintDoi(source: string, doi: string) {
+  if (!publishedPdfUrl(doi)) throw new Error('Invalid Zenodo preprint DOI.')
+  const fm = publicationFrontmatter(source)
+  const field = 'draftmatter-preprint-doi: ' + doi
+  if (!fm) return '---\n' + field + '\n---\n' + source
+  const existing = fm.lines.slice(1, fm.closingIndex).find(line => /^draftmatter-preprint-doi[ \t]*:/.test(line.content))
+  const start = existing?.start ?? fm.lines[fm.closingIndex].start
+  return source.slice(0, start) + field + fm.ending + source.slice(existing?.end ?? start)
+}
+
 export function parsePublicationMetadata(source: string): PublicationMetadata {
   const frontmatter = publicationFrontmatter(source)
   if (!frontmatter) return { body: source, authors: [], authorDetails: [] }
   const lines = frontmatter.lines.slice(1, frontmatter.closingIndex)
+  const field = (key: string) => {
+    const line = lines.find(line => line.content.split(':', 1)[0].trimEnd() === key)
+    return line && scalar(splitYamlComment(line.content.slice(line.content.indexOf(':') + 1)).content)
+  }
   const title = lines
     .find((line) => /^title[ \t]*:/.test(line.content))
     ?.content.replace(/^title[ \t]*:[ \t]*/, '')
@@ -292,6 +315,8 @@ export function parsePublicationMetadata(source: string): PublicationMetadata {
   }
 
   return {
+    language: field('lang'),
+    preprintDoi: field('draftmatter-preprint-doi'),
     body: source.slice(frontmatter.lines[frontmatter.closingIndex].end),
     title: title === undefined ? undefined : scalar(splitYamlComment(title).content),
     authors,

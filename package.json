@@ -8,6 +8,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "build:papers": "vite build --config integrations/zenodo/vite.reader.mjs",
+    "test:zenodo": "node --test integrations/zenodo/sandbox.test.mjs",
+    "dev:zenodo": "vite --config integrations/zenodo/vite.sandbox.mjs",
     "dev:website": "vite --config vite.website.config.ts",
     "build": "npm run build:collaboration && npm run build:cli && tsc -p tsconfig.app.json --noEmit && vite build",
     "build:website": "npm run check:website && vite build --config vite.website.config.ts",

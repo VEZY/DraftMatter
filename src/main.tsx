@@ -2,6 +2,10 @@ import { initializePublicRuntimeConfiguration } from './publicRuntimeConfigurati
 import { installBrowserDemoStorage, isBrowserDemoLocation } from './browserDemo'
 
 async function startApplication() {
+  if (window.location.hostname === 'papers.draftmatter.eu' || /^\/10\.\d{4,9}\//.test(window.location.pathname) || window.location.pathname === '/papers') {
+    await import('./PaperReader')
+    return
+  }
   // Install before importing anything that might read a manuscript, profile or
   // pending sign-in. A public example must never borrow a visitor's real draft.
   if (isBrowserDemoLocation(window.location)) installBrowserDemoStorage()

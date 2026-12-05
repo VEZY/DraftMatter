@@ -1,3 +1,4 @@
+import { numberPublicationLines } from './publicationPrintLines'
 import { validateCleanProjection } from './document'
 import { formatCrossReferenceTarget } from './crossReference'
 import { parseDisplayEquation } from './displayEquation'
@@ -13,6 +14,7 @@ import { publicationMathml } from './publicationMath'
 import { parseMarkdownImage } from './imageMarkdown'
 
 export interface NativeHtmlExportOptions extends PublicationAssetOptions {
+  lineNumbers?: boolean
   title?: string
   language?: string
   citationLabels?: Record<string, string>
@@ -119,8 +121,8 @@ function renderInline(value: string, options: NativeHtmlExportOptions, footnotes
     } else if (raw.startsWith('$')) {
       const equation = raw.slice(1, -1)
       html += `<span class="equation inline-equation" data-tex="${escapeHtml(equation)}" role="math">${publicationMathml(equation)}</span>`
-    } else if (raw.startsWith('@')) {
-      const id = raw.slice(1)
+    } else if (raw.startsWith('@') || /^\[@(?:fig|tbl|eq|sec)-[\w.:-]+\]$/.test(raw)) {
+      const id = raw.startsWith('@') ? raw.slice(1) : raw.slice(2, -1)
       html += `<a class="cross-reference" href="#${escapeHtml(id)}">${escapeHtml(footnotes?.objectLabels[id] ?? formatCrossReferenceTarget(id))}</a>`
     } else {
       const citekeys = [...raw.matchAll(/@([a-zA-Z0-9_:.+-]+)/g)].map((item) => item[1])
@@ -144,9 +146,14 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
   const lines = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
   const html: string[] = []
   let index = 0
+  let sourceLine = 1
+  const append = (markup: string) => html.push(options.lineNumbers
+    ? `<div class="publication-source-line" data-line="${sourceLine}">${markup}</div>`
+    : markup)
   let insideRetainedOutput = false
   const counters = { figure: 0, table: 0, equation: 0 }
   while (index < lines.length) {
+    sourceLine = index + 1
     const line = lines[index]
     const outputMarker = line.match(/^<!--\s*dm-output:(start|end)\b/)
     if (outputMarker) {
@@ -158,11 +165,14 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
       index += 1
       continue
     }
-    const heading = line.match(/^(#{1,6})\s+(.+?)(?:\s+\{#([a-zA-Z][\w.:-]*)[^}]*\})?\s*$/)
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/)
     if (heading) {
       const level = heading[1].length
-      const label = heading[2]
-      html.push(`<h${level} id="${escapeHtml(heading[3] ?? safeId(label))}">${renderInline(label, options, footnotes)}</h${level}>`)
+      const attributes = heading[2].match(/^(.*?)\s+\{([^}]+)\}$/)
+      const attributed = attributes && /(?:^|\s)(?:#[a-zA-Z]|\.[a-zA-Z]|[a-zA-Z][\w-]*=)/.test(attributes[2]) ? attributes : null
+      const label = attributed?.[1] ?? heading[2]
+      const id = attributed?.[2].match(/(?:^|\s)#([a-zA-Z][\w.:-]*)/)?.[1] ?? safeId(label)
+      append(`<h${level} id="${escapeHtml(id)}">${renderInline(label, options, footnotes)}</h${level}>`)
       index += 1
       continue
     }
@@ -178,7 +188,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
       }
       if (index < lines.length) index += 1
       const language = safeId(fence[2] || 'text')
-      html.push(insideRetainedOutput
+      append(insideRetainedOutput
         ? `<pre class="execution-output"><samp>${escapeHtml(code.join('\n'))}</samp></pre>`
         : `<pre class="source-code"><code class="language-${escapeHtml(language)}">${escapeHtml(code.join('\n'))}</code></pre>`)
       continue
@@ -192,9 +202,9 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
         const id = equation.label ? ` id="${escapeHtml(equation.label)}"` : ''
         const numberMarkup = number ? `<span class="equation-number" aria-label="Equation ${number}">(${number})</span>` : ''
         const captionMarkup = caption ? `<figcaption>${number ? `<strong>Equation ${number}.</strong> ` : ''}${renderInline(caption.captionMarkdown, options, footnotes)}</figcaption>` : ''
-        html.push(`<figure class="equation-figure"><div${id} class="equation display-equation" data-tex="${escapeHtml(equation.tex)}" role="math">${publicationMathml(equation.tex, true)}${numberMarkup}</div>${captionMarkup}</figure>`)
+        append(`<figure class="equation-figure"><div${id} class="equation display-equation" data-tex="${escapeHtml(equation.tex)}" role="math">${publicationMathml(equation.tex, true)}${numberMarkup}</div>${captionMarkup}</figure>`)
       } else {
-        html.push(`<pre class="raw-source" aria-label="Unclosed display equation">${escapeHtml(lines.slice(index, equation.end).join('\n'))}</pre>`)
+        append(`<pre class="raw-source" aria-label="Unclosed display equation">${escapeHtml(lines.slice(index, equation.end).join('\n'))}</pre>`)
       }
       index = equation.end + (caption ? 1 : 0)
       continue
@@ -215,7 +225,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
       const captionMarkup = number || captionText
         ? `<figcaption>${number ? `<strong>Figure ${number}.</strong>` : ''}${captionText ? `${number ? ' ' : ''}${renderInline(captionText, options, footnotes)}` : ''}</figcaption>`
         : ''
-      html.push(url
+      append(url
         ? `<figure${id}><img src="${url}" alt="${escapeHtml(figure.alt)}"${title}>${captionMarkup}</figure>`
         : `<figure${id} class="missing-asset">${captionMarkup || `<figcaption>${escapeHtml(figure.alt)}</figcaption>`}<p>Unsafe or missing asset path</p></figure>`)
       index += caption ? 2 : 1
@@ -239,7 +249,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
       const captionMarkup = number || caption
         ? `<caption>${number ? `<strong>Table ${number}.</strong>` : ''}${caption ? `${number ? ' ' : ''}${renderInline(caption.captionMarkdown, options, footnotes)}` : ''}</caption>`
         : ''
-      html.push(`<div class="table-wrap"><table${id}>${captionMarkup}<thead><tr>${headers.map((cell, cellIndex) => `<th${alignment(cellIndex)}>${renderInline(cell, options, footnotes)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((_header, cellIndex) => `<td${alignment(cellIndex)}>${renderInline(row[cellIndex] ?? '', options, footnotes)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`)
+      append(`<div class="table-wrap"><table${id}>${captionMarkup}<thead><tr>${headers.map((cell, cellIndex) => `<th${alignment(cellIndex)}>${renderInline(cell, options, footnotes)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((_header, cellIndex) => `<td${alignment(cellIndex)}>${renderInline(row[cellIndex] ?? '', options, footnotes)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`)
       continue
     }
     if (/^\s*(?:[-+*]|\d+[.)])\s+/.test(line)) {
@@ -250,7 +260,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
         index += 1
       }
       const tag = ordered ? 'ol' : 'ul'
-      html.push(`<${tag}>${items.map((item) => `<li>${renderInline(item, options, footnotes)}</li>`).join('')}</${tag}>`)
+      append(`<${tag}>${items.map((item) => `<li>${renderInline(item, options, footnotes)}</li>`).join('')}</${tag}>`)
       continue
     }
     if (/^\s*>/.test(line)) {
@@ -259,7 +269,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
         quote.push(lines[index].replace(/^\s*>\s?/, ''))
         index += 1
       }
-      html.push(`<blockquote>${renderInline(quote.join(' '), options, footnotes)}</blockquote>`)
+      append(`<blockquote>${renderInline(quote.join(' '), options, footnotes)}</blockquote>`)
       continue
     }
     if (/^\s*(?:<[^>]+>|:{3,}\s*\{)/.test(line)) {
@@ -269,7 +279,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
         raw.push(lines[index])
         index += 1
       }
-      html.push(`<pre class="raw-source" aria-label="Escaped raw source">${escapeHtml(raw.join('\n'))}</pre>`)
+      append(`<pre class="raw-source" aria-label="Escaped raw source">${escapeHtml(raw.join('\n'))}</pre>`)
       continue
     }
     const paragraph = [line]
@@ -278,7 +288,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
       paragraph.push(lines[index])
       index += 1
     }
-    html.push(`<p>${renderInline(paragraph.join('\n'), options, footnotes)}</p>`)
+    append(`<p>${renderInline(paragraph.join('\n'), options, footnotes)}</p>`)
   }
   return html.join('\n')
 }
@@ -316,14 +326,27 @@ export function renderNativeHtmlExport(source: string, options: NativeHtmlExport
   const renderedBody = renderBody(resolvedFootnotes.body, options, footnoteContext)
   const footnotes = renderFootnotes(resolvedFootnotes, options, footnoteContext)
   return `<!doctype html>
-<html lang="${escapeHtml(options.language ?? 'en')}">
+<html lang="${escapeHtml(options.language ?? metadata.language ?? 'en')}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${authors.meta}
 <style>
-:root{color-scheme:light;--ink:#26312c;--muted:#69756f;--line:#dfe4e0;--paper:#fff;--wash:#f5f7f5;--accent:#466b59}*{box-sizing:border-box}html{background:var(--wash);font-family:Georgia,"Times New Roman",serif;color:var(--ink);line-height:1.65}body{background:var(--paper);box-shadow:0 10px 40px rgba(31,44,37,.08);margin:40px auto;max-width:840px;padding:72px 84px}h1,h2,h3,h4,h5,h6{font-family:Inter,system-ui,sans-serif;line-height:1.25;margin:1.8em 0 .65em}h1{font-size:2.35rem;margin-top:0}h2{border-bottom:1px solid var(--line);font-size:1.35rem;padding-bottom:.35em}p{margin:.75em 0}.authors{color:var(--muted);font-family:Inter,system-ui,sans-serif;margin-top:-1.4rem}.author{white-space:nowrap}.affiliation-references{font-size:.7em;margin-left:.08em;vertical-align:super}.affiliation-references a{text-decoration:none}.orcid{font-size:.72em;white-space:nowrap}.affiliations{color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.76rem;line-height:1.4;margin:-.35rem 0 1.4rem;padding-left:1.35rem}.affiliations li{padding-left:.15rem}.byline{break-inside:avoid}a{color:var(--accent)}cite{font-style:normal;color:#385e4c}.equation{font-family:"STIX Two Math",Cambria,serif}.equation-figure{margin:1.4rem 0}.display-equation{margin:0;overflow:auto;position:relative;text-align:center}.equation-number{font-family:Inter,system-ui,sans-serif;font-size:.82rem;position:absolute;right:0}figure{margin:1.6rem 0}figure img{display:block;height:auto;max-width:100%}figcaption{color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.82rem;margin-top:.45rem}.source-code,.execution-output{background:#f7f8f7;border:0;border-radius:3px;margin:1rem 0;overflow:auto;padding:.65rem .8rem;white-space:pre-wrap}.source-code code,.execution-output samp,.raw-source{font-family:"SFMono-Regular",Consolas,monospace;font-size:.78rem}.execution-output samp{color:var(--ink)}.raw-source{background:#fff8f3;border-left:3px solid #c98b65;overflow:auto;padding:.75rem}.table-wrap{overflow-x:auto}table{border-collapse:collapse;margin:1.25rem 0;width:100%}caption{caption-side:top;color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.82rem;padding-bottom:.45rem;text-align:left}th,td{border-bottom:1px solid var(--line);padding:.5rem;text-align:left}th{font-family:Inter,system-ui,sans-serif;font-size:.82rem}blockquote{border-left:3px solid #afbeb6;color:#53615a;margin:1.2rem 0;padding:.2rem 1rem}.footnote-reference{font-size:.75em;text-decoration:none;vertical-align:super}.footnotes{color:#46534c;font-size:.85rem;margin-top:2rem}.footnotes hr{border:0;border-top:1px solid var(--line);margin:0 0 1rem;width:28%}.footnotes li{padding-left:.25rem}.footnote-backref{text-decoration:none}.missing-footnote{color:#8b4f36}.bibliography p{font-size:.9rem;padding-left:1.5rem;text-indent:-1.5rem}@media print{html{background:#fff}body{box-shadow:none;margin:0;max-width:none;padding:0}@page{margin:18mm 16mm}a{color:inherit;text-decoration:none}h1{font-size:2.1rem}h1,h2,h3{break-after:avoid}h2{margin-top:1.2em}.display-equation,figure,table{margin-top:1rem;margin-bottom:1rem}.source-code,.execution-output,figure,table,.footnotes li,.bibliography p{break-inside:avoid}.bibliography h2{margin-top:1em}}@media(max-width:700px){body{box-shadow:none;margin:0;padding:36px 24px}}
+:root{color-scheme:light;--ink:#26312c;--muted:#69756f;--line:#dfe4e0;--paper:#fff;--wash:#f5f7f5;--accent:#466b59}*{box-sizing:border-box}html{background:var(--wash);font-family:Georgia,"Times New Roman",serif;color:var(--ink);line-height:1.65}body{background:var(--paper);box-shadow:0 10px 40px rgba(31,44,37,.08);margin:40px auto;max-width:840px;padding:72px 84px}h1,h2,h3,h4,h5,h6{font-family:Inter,system-ui,sans-serif;line-height:1.25;margin:1.8em 0 .65em}h1{font-size:2.35rem;margin-top:0}h2{border-bottom:1px solid var(--line);font-size:1.35rem;padding-bottom:.35em}p{margin:.75em 0}.authors{color:var(--muted);font-family:Inter,system-ui,sans-serif;margin-top:-1.4rem}.author{white-space:nowrap}.affiliation-references{font-size:.7em;margin-left:.08em;vertical-align:super}.affiliation-references a{text-decoration:none}.orcid{font-size:.72em;white-space:nowrap}.affiliations{color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.76rem;line-height:1.4;margin:-.35rem 0 1.4rem;padding-left:1.35rem}.affiliations li{padding-left:.15rem}.byline{break-inside:avoid}a{color:var(--accent)}cite{font-style:normal;color:#385e4c}.equation{font-family:"STIX Two Math",Cambria,serif}.equation-figure{margin:1.4rem 0}.display-equation{margin:0;overflow:auto;position:relative;text-align:center}.equation-number{font-family:Inter,system-ui,sans-serif;font-size:.82rem;position:absolute;right:0}figure{margin:1.6rem 0}figure img{display:block;height:auto;max-width:100%}figcaption{color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.82rem;margin-top:.45rem}.source-code,.execution-output{background:#f7f8f7;border:0;border-radius:3px;margin:1rem 0;overflow:auto;padding:.65rem .8rem;white-space:pre-wrap}.source-code code,.execution-output samp,.raw-source{font-family:"SFMono-Regular",Consolas,monospace;font-size:.78rem}.execution-output samp{color:var(--ink)}.raw-source{background:#fff8f3;border-left:3px solid #c98b65;overflow:auto;padding:.75rem}.table-wrap{overflow-x:auto}table{border-collapse:collapse;margin:1.25rem 0;width:100%}caption{caption-side:top;color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.82rem;padding-bottom:.45rem;text-align:left}th,td{border-bottom:1px solid var(--line);padding:.5rem;text-align:left}th{font-family:Inter,system-ui,sans-serif;font-size:.82rem}blockquote{border-left:3px solid #afbeb6;color:#53615a;margin:1.2rem 0;padding:.2rem 1rem}.footnote-reference{font-size:.75em;text-decoration:none;vertical-align:super}.footnotes{color:#46534c;font-size:.85rem;margin-top:2rem}.footnotes hr{border:0;border-top:1px solid var(--line);margin:0 0 1rem;width:28%}.footnotes li{padding-left:.25rem}.footnote-backref{text-decoration:none}.missing-footnote{color:#8b4f36}.bibliography p{font-size:.9rem;padding-left:1.5rem;text-indent:-1.5rem}@media print{html{background:#fff}body{box-shadow:none;margin:0;max-width:none;padding:0}@page{margin:18mm 16mm}a{color:inherit;text-decoration:none}h1{font-size:2.1rem}h1,h2,h3{break-after:avoid}h2{margin-top:1.2em}.display-equation,figure,table{margin-top:1rem;margin-bottom:1rem}.source-code,.execution-output,figure,table,.footnotes li,.bibliography p{break-inside:avoid}.bibliography h2{margin-top:1em}}@media screen and (max-width:700px){body{box-shadow:none;margin:0;padding:36px 24px}}
+.publication-source-line{position:relative;display:flow-root;padding-inline-start:2.8rem}
+.publication-source-line::before{content:attr(data-line);position:absolute;inset-inline-start:0;top:.8rem;color:var(--muted);font:11px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+@media print{
+  @page{size:A4}
+  main p{margin-block:.28em;text-align:justify;text-align-last:start;-webkit-hyphens:auto;hyphens:auto}
+  main p :is(code,math){-webkit-hyphens:none;hyphens:none}
+  main :is(h1,h2,h3,h4,h5,h6){margin-block:.7em .22em}
+  .publication-source-line:has(> :is(h1,h2,h3,h4,h5,h6)) + .publication-source-line > :is(h2,h3,h4,h5,h6){margin-block-start:.25em}
+  main:has(> .publication-source-line){width:178mm}
+  .publication-source-line::before{content:none}
+  .print-line-start{position:relative}
+  .print-line-start::before{content:attr(data-print-line);position:absolute;right:calc(100% + var(--line-inset) - 1.8rem);top:50%;transform:translateY(-50%);color:var(--muted);font:10px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .publication-source-line:has(> :is(h1,h2,h3)){break-after:avoid}}
 </style>
 </head>
 <body>
@@ -348,21 +371,40 @@ export async function printNativeHtml(
   document.querySelectorAll('[data-draftmatter-print-root], [data-draftmatter-print-style]').forEach((node) => node.remove())
   const previousTitle = document.title
   const printRoot = document.createElement('section')
+  printRoot.lang = parsed.documentElement.lang
   printRoot.dataset.draftmatterPrintRoot = 'true'
   printRoot.style.display = 'none'
   printRoot.innerHTML = publicationBody
+  // The editor and the print view can contain the same object IDs.
+  const printIds = new Map([...printRoot.querySelectorAll('[id]')].map(element => [element.id, `dm-print-${element.id}`]))
+  for (const element of printRoot.querySelectorAll('[id]')) element.id = printIds.get(element.id)!
+  for (const anchor of printRoot.querySelectorAll('a[href^="#"]')) {
+    const target = printIds.get(anchor.getAttribute('href')!.slice(1))
+    if (target) anchor.setAttribute('href', `#${target}`)
+  }
+  for (const element of printRoot.querySelectorAll('[aria-labelledby]')) {
+    const ids = element.getAttribute('aria-labelledby')!.split(/\s+/)
+    element.setAttribute('aria-labelledby', ids.map(id => printIds.get(id) ?? id).join(' '))
+  }
+
   const printStyle = document.createElement('style')
   printStyle.dataset.draftmatterPrintStyle = 'true'
   printStyle.media = 'print'
-  printStyle.textContent = `${publicationStyles}\nbody > *:not([data-draftmatter-print-root]){display:none!important}[data-draftmatter-print-root]{display:block!important}`
+  printStyle.textContent = `${publicationStyles}\nhtml:root,body{height:auto;min-width:0;overflow:visible}body > *:not([data-draftmatter-print-root]){display:none!important}[data-draftmatter-print-root]{display:block!important}`
   document.head.append(printStyle)
   document.body.append(printRoot)
   document.title = parsed.title || previousTitle
 
+  // Keep the editor's viewport, toolbar and typography rules out of the PDF.
+  const editorSheets = [...document.styleSheets].filter(sheet => sheet.ownerNode !== printStyle && !sheet.disabled)
+  const beforePrint = () => { for (const sheet of editorSheets) sheet.disabled = true }
+  window.addEventListener('beforeprint', beforePrint)
   let cleaned = false
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
+    window.removeEventListener('beforeprint', beforePrint)
+    for (const sheet of editorSheets) sheet.disabled = false
     printRoot.remove()
     printStyle.remove()
     document.title = previousTitle
@@ -379,6 +421,27 @@ export async function printNativeHtml(
       if (!image.naturalWidth) throw new Error('A publication figure could not be loaded for printing.')
     }))
     if (document.fonts?.ready) await document.fonts.ready
+    if (printRoot.querySelector('.publication-source-line')) {
+      // The native print dialog may measure before print media becomes active.
+      // Lay out a script-free copy at the same A4 text width first.
+      const frame = document.createElement('iframe')
+      frame.setAttribute('sandbox', 'allow-same-origin')
+      frame.setAttribute('aria-hidden', 'true')
+      frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:178mm;height:1px;border:0;visibility:hidden'
+      document.body.append(frame)
+      try {
+        const copy = frame.contentDocument!
+        const styles = copy.createElement('style')
+        styles.textContent = publicationStyles.replaceAll('@media print', '@media all')
+          .replaceAll('@media screen and', '@media print and')
+        copy.documentElement.lang = printRoot.lang
+        copy.head.append(styles)
+        copy.body.innerHTML = printRoot.innerHTML
+        await copy.fonts.ready
+        numberPublicationLines(copy)
+        printRoot.innerHTML = copy.body.innerHTML
+      } finally { frame.remove() }
+    }
     await requestPrint()
     window.setTimeout(cleanup, 60_000)
   } catch (error) {
