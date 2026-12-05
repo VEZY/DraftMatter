@@ -5,13 +5,13 @@ test.describe('built-in complete example', () => {
     await page.goto('/tutorial')
 
     const tour = page.locator('.example-tour')
-    await expect(tour).toContainText('Explore a finished paper')
+    await expect(tour).toContainText('Explore this paper')
     await tour.getByRole('button', { name: 'Next' }).click()
 
     await expect(tour).toContainText('Find any tool in seconds')
     await expect(tour).toContainText('Press ⌘P (Ctrl+P on Windows and Linux)')
     await expect(page.locator('.command-button')).toHaveClass(/example-tour-target/)
-    await expect(tour.locator('.example-tour-progress > span')).toHaveCount(8)
+    await expect(tour.locator('.example-tour-progress > span')).toHaveCount(17)
   })
 
   test('prioritizes action search and keeps compact tools accessible across header breakpoints', async ({ page }) => {

@@ -187,7 +187,7 @@ test('pending authors can take the tour inside their example paper', async ({ pa
   const before = [...requests]
   await page.getByRole('link', { name: /Try the example while you wait/ }).click()
   await page.getByRole('button', { name: 'Start guided tour' }).click()
-  await expect(page.getByRole('heading', { name: 'Explore a finished paper' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Explore this paper' })).toBeVisible()
   await page.getByRole('button', { name: 'Skip guided tour' }).click()
   await expect(page.getByRole('textbox', { name: 'Rendered manuscript editor' })).toBeVisible()
   await expect(page).toHaveURL(/\/demo$/)

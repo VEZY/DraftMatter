@@ -26,7 +26,7 @@ describe('complete example guided tour', () => {
     const close = vi.fn()
     await act(async () => root.render(<ExampleTour onClose={close} />))
 
-    expect(container.textContent).toContain('Explore a finished paper')
+    expect(container.textContent).toContain('Explore this paper')
     expect(container.querySelector('.structured-manuscript')?.classList).toContain('example-tour-target')
 
     const next = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Next'))!
@@ -34,25 +34,15 @@ describe('complete example guided tour', () => {
     expect(container.textContent).toContain('Find any tool in seconds')
     expect(container.textContent).toContain('Press ⌘P (Ctrl+P on Windows and Linux)')
     expect(container.querySelector('.command-button')?.classList).toContain('example-tour-target')
-    expect(container.querySelectorAll('.example-tour-progress > span')).toHaveLength(8)
-
-    await act(async () => next().click())
-    expect(container.textContent).toContain('Add a citation')
+    for (const title of ['Write a section', 'Add an author', 'Add a citation']) {
+      await act(async () => next().click())
+      expect(container.querySelector('h2')?.textContent).toBe(title)
+    }
+    expect(container.textContent).toContain('Ctrl+Shift+C')
     expect(container.querySelector('.toolbar-cite-button')?.classList).toContain('example-tour-target')
-
     await act(async () => next().click())
-    expect(container.textContent).toContain('Add a figure')
-    expect(container.textContent).toContain('drop an image directly into the manuscript')
-    expect(container.textContent).not.toContain('Desktop only')
-
-    await act(async () => next().click())
-    expect(container.textContent).toContain('Find your project files')
-    expect(container.querySelector('[aria-label="Files"]')?.classList).toContain('example-tour-target')
-    expect(container.textContent).not.toContain('Desktop only')
-
-    await act(async () => next().click())
-    expect(container.textContent).toContain('Optional: create a figure from code')
-    expect(container.textContent).toContain('Desktop only')
+    expect(container.querySelector('h2')?.textContent).toBe('Add figures, tables, and equations')
+    expect(container.querySelector('[aria-label="Insert"]')?.classList).toContain('example-tour-target')
 
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Skip guided tour"]')!.click())
     expect(close).toHaveBeenCalledOnce()

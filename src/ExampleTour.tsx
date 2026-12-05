@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import './exampleTour.css'
 
-const tourSteps: ReadonlyArray<{
+const steps: ReadonlyArray<{
   title: string
   detail: string
   demoDetail?: string
@@ -10,7 +10,7 @@ const tourSteps: ReadonlyArray<{
   desktopOnly?: boolean
 }> = [
   {
-    title: 'Explore a finished paper',
+    title: 'Explore this paper',
     detail: 'Explore writing, citations, figures, tables, equations, and review in one manuscript. Code is optional; you can write a complete paper without running it.',
     target: '.structured-manuscript',
   },
@@ -20,14 +20,24 @@ const tourSteps: ReadonlyArray<{
     target: '.command-button',
   },
   {
+    title: 'Write a section',
+    detail: 'Open Outline and choose Add section. Give it a heading, then click below it and type a paragraph. DraftMatter saves your text as Markdown: a second-level heading is written as “## Methods”.',
+    target: '[aria-label="Outline"]',
+  },
+  {
+    title: 'Add an author',
+    detail: 'Click the author count above the title to edit the author list. Add a name and affiliation, and an ORCID if available. The list determines how authors appear on the paper.',
+    target: '.publication-authors-trigger',
+  },
+  {
     title: 'Add a citation',
-    detail: 'Place the cursor in the manuscript and choose Cite in the writing toolbar. Search your project references or your local Zotero library, select a reference, and insert it.',
-    demoDetail: 'Place the cursor in the manuscript and choose Cite in the writing toolbar. Search the example’s references and insert a citation.',
+    detail: 'Place the cursor in the manuscript and choose Cite, or press ⌘⇧C on Mac (Ctrl+Shift+C on Windows or Linux). Search your project references or your local Zotero library, select a reference, and insert it.',
+    demoDetail: 'Place the cursor in the manuscript and choose Cite, or press ⌘⇧C on Mac (Ctrl+Shift+C on Windows or Linux). Search the example’s references and insert a citation.',
     target: '.toolbar-cite-button',
   },
   {
-    title: 'Add a figure',
-    detail: 'Choose Insert → Figure to pick an image, or drop an image directly into the manuscript. Add a caption and a description. Figures, editable tables, and equation previews work in the browser too.',
+    title: 'Add figures, tables, and equations',
+    detail: 'Choose Insert → Figure for an image and caption, Table for editable rows and columns, or Equation for math. Use Cross-reference to refer to the object in a sentence.',
     target: '[aria-label="Insert"]',
   },
   {
@@ -37,28 +47,64 @@ const tourSteps: ReadonlyArray<{
     target: '[aria-label="Files"]',
   },
   {
-    title: 'Optional: create a figure from code',
-    detail: 'In a local desktop copy, choose Insert → Reproducible figure, select a language, and add your code. Choose Run; DraftMatter helps prepare the language before continuing the computation.',
-    target: '[aria-label="Insert"]',
-    desktopOnly: true,
+    title: 'Find text in the manuscript',
+    detail: 'Press ⌘F on Mac or Ctrl+F on Windows or Linux. Move between matches with the arrows. Expand the search box to replace text, or narrow a search by case, whole word, or regular expression.',
+    target: '[aria-label="Find in document"]',
   },
   {
-    title: 'Optional: manage analysis packages',
-    detail: 'Open Code & computation in a local desktop project to manage packages for Python, R, or Julia. Writing, inserting images, and editing tables do not need this setup.',
+    title: 'Write in focus mode',
+    detail: 'Choose Focus mode in the left sidebar to hide the surrounding panels. Press Escape or choose Leave focus to bring the tools back.',
+    target: '[aria-label="Enter focus mode"]',
+  },
+  {
+    title: 'Review changes and comments',
+    detail: 'Open Review and turn on Track changes, then edit a sentence to suggest a revision. Use the check mark to accept or the cross to reject and move to the next suggestion. To ask a question, select the relevant text and choose Add comment.',
+    target: '.review-controls',
+  },
+  {
+    title: 'Revisit an earlier version',
+    detail: 'Open History to preview and compare manuscript versions. Choose Save version to keep a milestone. For a local project, the optional Git panel also lets you commit changes across project files.',
+    target: '[aria-label="History"]',
+  },
+  {
+    title: 'Set up a language',
+    detail: 'To run code, open a local project copy in DraftMatter Desktop. In Code & computation, trust the project after reviewing its code. Choose Check beside R, Python, or Julia, then expand that language to select its environment.',
     target: '.topbar-code-workspace',
     desktopOnly: true,
   },
   {
-    title: 'Optional: insert a computed value',
-    detail: 'Create and run a named calculation, then choose Insert → Computed value to place its saved result in the text. Collaborators can read it online without running the code.',
+    title: 'Reuse code with a setup cell',
+    detail: 'In Code & computation, choose Add shared setup for the language you use. Put imports, helper functions, or data loading here. This optional cell runs first in a fresh session for that language and stays outside the manuscript.',
+    target: '.topbar-code-workspace',
+    desktopOnly: true,
+  },
+  {
+    title: 'Insert a reproducible result',
+    detail: 'Under Insert → Reproducibility, choose Computed value for a number in a sentence, or Reproducible figure or Reproducible table for a displayed result. Select a language and run the cell in your desktop project to save its output.',
     target: '[aria-label="Insert"]',
     desktopOnly: true,
+  },
+  {
+    title: 'Edit and rerun a calculation',
+    detail: 'Click a computed value to see its source, or choose Edit on a generated figure or table. Change the code in your desktop project and run it again. Use Run all cells to refresh results from fresh sessions.',
+    target: '.topbar-code-workspace',
+    desktopOnly: true,
+  },
+  {
+    title: 'Invite a collaborator',
+    detail: 'With an activated account, open a shared paper, or choose Start collaboration on a local project. As owner, open collaboration, enter your colleague’s email, choose their role, and create an invitation. Copy the link and send it to them so they can sign in and open the paper.',
+    demoDetail: 'This example is private to your tab. To write together, sign in with an activated account and open a shared paper, or use Start collaboration on a desktop project. As owner, choose an email and role, create an invitation, and send the link to your co-author.',
+    target: '.collaboration-toggle',
+  },
+  {
+    title: 'Export your manuscript',
+    detail: 'Choose Export → PDF for a print-ready copy or Word document for an editable file. Choose Journal submission to check the manuscript and prepare the files for upload to the journal.',
+    target: '[aria-label="Export"]',
   },
 ]
 
 export function ExampleTour({ onClose, browserDemo = false }: { onClose: () => void; browserDemo?: boolean }) {
   const [index, setIndex] = useState(0)
-  const steps = browserDemo ? tourSteps.filter(item => !item.desktopOnly) : tourSteps
   const step = steps[index]
 
   useEffect(() => {

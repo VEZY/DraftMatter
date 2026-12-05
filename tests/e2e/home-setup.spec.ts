@@ -68,8 +68,29 @@ for (const width of [1440, 1080, 390]) {
       await expect(page.getByRole('textbox', { name: 'Rendered manuscript editor' })).toBeVisible({ timeout: 30_000 })
       await page.getByRole('button', { name: 'Start guided tour' }).click()
       const tour = page.locator('.example-tour')
-      await expect(tour.getByRole('heading')).toHaveText('Explore a finished paper')
-      for (let step = 1; step < 5; step++) await tour.getByRole('button', { name: 'Next' }).click()
+      await expect(tour.getByRole('heading')).toHaveText('Explore this paper')
+      for (const title of [
+        'Find any tool in seconds',
+        'Write a section',
+        'Add an author',
+        'Add a citation',
+        'Add figures, tables, and equations',
+        'Find your project files',
+        'Find text in the manuscript',
+        'Write in focus mode',
+        'Review changes and comments',
+        'Revisit an earlier version',
+        'Set up a language',
+        'Reuse code with a setup cell',
+        'Insert a reproducible result',
+        'Edit and rerun a calculation',
+        'Invite a collaborator',
+        'Export your manuscript',
+      ]) {
+        await tour.getByRole('button', { name: 'Next' }).click()
+        await expect(tour.getByRole('heading')).toHaveText(title)
+        await expect(page.locator('.example-tour-target')).toHaveCount(1)
+      }
       await tour.getByRole('button', { name: 'Finish' }).click()
       await expect(tour).toHaveCount(0)
       await expect(page).toHaveURL(/\/demo$/)
@@ -134,5 +155,5 @@ test('the hosted learning guide starts the tour inside the public example', asyn
   await page.goto('/learn')
   await page.getByRole('button', { name: 'Start guided tour' }).click()
   await expect(page).toHaveURL(/\/demo\?tour=1$/)
-  await expect(page.getByRole('heading', { name: 'Explore a finished paper' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Explore this paper' })).toBeVisible()
 })

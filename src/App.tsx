@@ -6809,7 +6809,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <div className="toolbar-insert-wrap">
               <button className="toolbar-insert-button" aria-label="Insert" aria-expanded={insertMenuOpen} onClick={() => setInsertMenuOpen((open) => !open)} disabled={!canEditManuscript}><Icon name="plus" size={15} /><span>Insert</span><Icon name="chevronDown" size={12} /></button>
               {insertMenuOpen && <div className="toolbar-insert-menu popover">
-                <button onClick={() => { setInsertMenuOpen(false); openCitationPicker() }}><Icon name="quote" size={15} /><span><strong>Citation</strong><small>Zotero or project references</small></span></button>
                 <button onClick={() => { setInsertMenuOpen(false); openInsertBlock('figure') }}><Icon name="image" size={15} /><span><strong>Figure</strong><small>Image and caption</small></span></button>
                 <button onClick={() => { setInsertMenuOpen(false); openInsertBlock('table') }}><Icon name="table" size={15} /><span><strong>Table</strong><small>Editable rows and columns</small></span></button>
                 <button onClick={() => { setInsertMenuOpen(false); openInsertBlock('equation-inline') }}><span className="toolbar-symbol" aria-hidden="true">∑</span><span><strong>Equation</strong><small>Inline or display mathematics</small></span></button>
