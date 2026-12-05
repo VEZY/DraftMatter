@@ -296,7 +296,7 @@ export interface StructuredManuscriptEditorProps {
   onComputedValueSelect?: SelectComputedValue
   onReviewSelectionChange?: (selection: StructuredReviewSelection | null) => void
   onReviewContextMenu?: (selection: StructuredReviewSelection, point: { x: number; y: number }) => void
-  onReviewAnchorSelect?: (anchorId: string, reviewId?: string) => void
+  onReviewAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void
   onCommandRequest?: () => void
   suggestionMode?: boolean
   suggestionAuthor?: { id: string; name: string }
@@ -886,7 +886,7 @@ function reviewDecorations(
   authorId?: string,
   activeReviewId?: string,
   activeAnchorId?: string,
-  onAnchorSelect?: (anchorId: string, reviewId?: string) => void,
+  onAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void,
 
 ) {
   if (!index.records.size) return []
@@ -995,16 +995,16 @@ function reviewDecorations(
         marker.className = `dm-review-margin-marker dm-review-${open ? 'open' : visibleThreads[0].status}${active ? ' dm-review-active' : ''}`
         marker.dataset.reviewAnchor = anchorId
         marker.dataset.commentCount = String(visibleThreads.length)
-        marker.setAttribute('aria-label', visibleThreads.length === 1 ? 'Open comment at this text' : `Open ${visibleThreads.length} comments at this text`)
+        marker.setAttribute('aria-label', active ? 'Hide comments at this text' : visibleThreads.length === 1 ? 'Open comment at this text' : `Open ${visibleThreads.length} comments at this text`)
         marker.setAttribute('aria-pressed', String(active))
-        marker.title = visibleThreads.length === 1 ? 'Open comment' : `Open ${visibleThreads.length} comments`
+        marker.title = active ? 'Hide comments' : visibleThreads.length === 1 ? 'Open comment' : `Open ${visibleThreads.length} comments`
         marker.addEventListener('click', (event) => {
           event.preventDefault()
           event.stopPropagation()
           const selectedThread = visibleThreads.find((thread) => thread.id === activeReviewId)
             ?? visibleThreads.find((thread) => thread.status === 'open')
             ?? visibleThreads[0]
-          onAnchorSelect?.(anchorId, selectedThread.id)
+          onAnchorSelect?.(anchorId, selectedThread.id, true)
         })
         const glyph = globalThis.document.createElement('span')
         glyph.className = 'dm-review-margin-marker-glyph'
@@ -5625,7 +5625,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             authorFilter,
             activeReview,
             activeAnchor,
-            (anchorId, reviewId) => onReviewAnchorSelectRef.current?.(anchorId, reviewId),
+            (anchorId, reviewId, toggle) => onReviewAnchorSelectRef.current?.(anchorId, reviewId, toggle),
           ),
           ...blockHandleDecorations(state.doc, readOnly, (sourceId, direction) => {
             moveBlockByKeyboard(viewRef.current ?? view, sourceId, direction)

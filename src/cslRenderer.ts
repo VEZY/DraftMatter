@@ -218,7 +218,10 @@ export function citationRecordToCsl(record: CitationRecord): Record<string, unkn
       ? record.cslData
       : {},
   )
-  const authors = (Array.isArray(record.authors) ? record.authors : []).map(authorToCsl).filter(Boolean)
+  const literalNames = new Set((Array.isArray(base.author) ? base.author : []).map(name => name.literal).filter(Boolean))
+  const authors = (Array.isArray(record.authors) ? record.authors : []).map(author =>
+    literalNames.has(author) ? { literal: author } : authorToCsl(author),
+  ).filter(Boolean)
   const citekey = cslString(record.citekey) ?? 'unidentified-reference'
   const type = cslString(record.type) ?? 'article'
   const title = cslString(record.title) ?? 'Untitled reference'

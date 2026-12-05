@@ -397,7 +397,13 @@ export async function printNativeHtml(
 
   // Keep the editor's viewport, toolbar and typography rules out of the PDF.
   const editorSheets = [...document.styleSheets].filter(sheet => sheet.ownerNode !== printStyle && !sheet.disabled)
-  const beforePrint = () => { for (const sheet of editorSheets) sheet.disabled = true }
+  const beforePrint = () => {
+    for (const sheet of editorSheets) sheet.disabled = true
+    // Measure the actual print root when the browser has activated print
+    // media. Some native dialogs fire beforeprint earlier and use the copy
+    // already measured below.
+    if (printRoot.getBoundingClientRect().width) numberPublicationLines(document, printRoot)
+  }
   window.addEventListener('beforeprint', beforePrint)
   let cleaned = false
   const cleanup = () => {
@@ -439,7 +445,9 @@ export async function printNativeHtml(
         copy.body.innerHTML = printRoot.innerHTML
         await copy.fonts.ready
         numberPublicationLines(copy)
-        printRoot.innerHTML = copy.body.innerHTML
+        // Move the measured nodes intact. Serializing and reparsing can change
+        // shaping at text-node boundaries, particularly at automatic hyphens.
+        printRoot.replaceChildren(...copy.body.childNodes)
       } finally { frame.remove() }
     }
     await requestPrint()

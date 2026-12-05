@@ -112,9 +112,9 @@ test.describe('DM-P4-05 modeled review alternatives', () => {
   })
 })
 
-test('changing markup keeps the Limitations section at its reading position in the complete example', async ({ page }) => {
+test('changing markup keeps the Scope section at its reading position in the complete example', async ({ page }) => {
   await page.goto('/demo')
-  const heading = page.getByRole('heading', { name: 'Limitations', exact: true })
+  const heading = page.getByRole('heading', { name: 'Scope', exact: true })
   await heading.evaluate(element => element.scrollIntoView({ block: 'center' }))
   const top = () => heading.evaluate(element => element.getBoundingClientRect().top)
   const before = await top()

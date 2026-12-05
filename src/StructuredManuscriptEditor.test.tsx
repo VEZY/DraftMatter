@@ -770,7 +770,7 @@ describe('full structured manuscript editor', () => {
     await act(async () => marginMarker.click())
     await act(async () => container.querySelector('img')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 24, clientY: 36 })))
     expect(inspect).toHaveBeenCalledOnce()
-    expect(selectReview).toHaveBeenCalledWith('dm-comment', 'dm-comment')
+    expect(selectReview).toHaveBeenCalledWith('dm-comment', 'dm-comment', true)
     expect(openReviewMenu).toHaveBeenCalledWith({ quote: 'Growth', occurrence: 0 }, { x: 24, y: 36 })
     expect(asset).toHaveBeenCalledWith('figures/growth.svg')
   })

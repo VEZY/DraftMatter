@@ -12,6 +12,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Explore this paper',
     detail: 'Explore writing, citations, figures, tables, equations, and review in one manuscript. Code is optional; you can write a complete paper without running it.',
+    demoDetail: 'Why do the two percentages in the abstract differ? Click either number to inspect its calculation. The results table and figure show what changed when the original authors helped.',
     target: '.structured-manuscript',
   },
   {
@@ -43,7 +44,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Find your project files',
     detail: 'Choose Files on the left to browse your project folders. Select a file to open a manuscript, insert an image, or download a copy. Sharing and transfers are available below the file tree.',
-    demoDetail: 'Choose Files on the left to browse the example project and preview its files.',
+    demoDetail: 'Choose Files, open the data folder, then select outcomes.csv. Its three rows contain the article counts used for both percentages in the abstract.',
     target: '[aria-label="Files"]',
   },
   {
@@ -59,6 +60,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Review changes and comments',
     detail: 'Open Review and turn on Track changes, then edit a sentence to suggest a revision. Use the check mark to accept or the cross to reject and move to the next suggestion. To ask a question, select the relevant text and choose Add comment.',
+    demoDetail: 'In the discussion, compare the proposed wording about a majority with the two results. Accept it with the check mark or reject it with the cross. Turn on Track changes to propose your own wording, or select a phrase and choose Add comment.',
     target: '.review-controls',
   },
   {

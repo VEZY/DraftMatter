@@ -208,16 +208,16 @@ test.describe('ordinary writing and portable figure files', () => {
     const bytes = await readFile(downloadPath!)
     expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
     const files = storedZipFiles(bytes)
-    for (const path of ['.draftmatter/project.json', 'complete-example.qmd', 'references.json', 'data/canopy.csv', 'data/allocation.csv', 'data/model-predictions.csv', 'figures/python-canopy.svg', 'figures/r-allocation.svg', 'figures/julia-model.svg']) {
+    for (const path of ['.draftmatter/project.json', 'complete-example.qmd', 'references.json', 'data/outcomes.csv', 'data/README.md', 'figures/reproduction.svg', 'README.md']) {
       expect(files.has(path), `${path} should be included`).toBe(true)
       expect(files.get(path)!.length).toBeGreaterThan(0)
     }
     const config = JSON.parse(files.get('.draftmatter/project.json')!.toString('utf8'))
     expect(config).toMatchObject({ schemaVersion: 1, name: 'Complete example paper', mainDocument: 'complete-example.qmd' })
     const manuscript = files.get(config.mainDocument)!.toString('utf8')
-    expect(manuscript).toContain('figures/python-canopy.svg')
+    expect(manuscript).toContain('figures/reproduction.svg')
     expect(manuscript).toContain('bibliography: references.json')
     expect(manuscript).not.toContain('data:image')
-    expect(JSON.parse(files.get('references.json')!.toString('utf8'))).toHaveLength(2)
+    expect(JSON.parse(files.get('references.json')!.toString('utf8'))).toHaveLength(5)
   })
 })

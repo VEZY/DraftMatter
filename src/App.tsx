@@ -124,14 +124,7 @@ import { KernelConsole, type KernelCellFailure, type KernelConsoleRestartEpochs,
 import { DESKTOP_RESULT_NOTE } from './retainedOutputPresentation'
 import { ManagedCodeCellEditor } from './ManagedCodeCellEditor'
 import sampleFigure from './fixtures/canopy-response.svg?raw'
-import completeExampleSource from './fixtures/projects/alpha-article/paper.qmd?raw'
-import completeExampleReferences from './fixtures/projects/alpha-article/references.json?raw'
-import completeExamplePythonFigure from './fixtures/projects/alpha-article/figures/python-canopy.svg?raw'
-import completeExampleRFigure from './fixtures/projects/alpha-article/figures/r-allocation.svg?raw'
-import completeExampleJuliaFigure from './fixtures/projects/alpha-article/figures/julia-model.svg?raw'
-import completeExampleCanopyData from './fixtures/projects/alpha-article/data/canopy.csv?raw'
-import completeExampleAllocationData from './fixtures/projects/alpha-article/data/allocation.csv?raw'
-import completeExamplePredictionData from './fixtures/projects/alpha-article/data/model-predictions.csv?raw'
+import { builtInExamples, exampleRuns, inspectableExample, savedExampleId, type BuiltInExampleId } from './builtInExamples'
 
 const STRUCTURED_SOURCE_KEY = 'draftmatter.structured-source.v1'
 const STRUCTURED_MODE_KEY = 'draftmatter.structured-mode.v1'
@@ -151,37 +144,23 @@ const MANUSCRIPT_VIEWS = [
   { mode: 'original', label: 'Original text', icon: 'history', title: 'Preview the manuscript before pending changes' },
   { mode: 'final', label: 'Final preview', icon: 'eye', title: 'Preview the manuscript with pending changes accepted' },
 ] as const
-const completeExampleBibliography = parseBibliographyFile('references.json', completeExampleReferences, 'project-file')
-const completeExampleCitations = completeExampleBibliography.records.map((record) => ({
-  ...record,
-  availability: 'cached' as const,
-}))
-const completeExampleAssetUrls: Record<string, string> = {
-  'figures/python-canopy.svg': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(completeExamplePythonFigure)}`,
-  'figures/r-allocation.svg': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(completeExampleRFigure)}`,
-  'figures/julia-model.svg': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(completeExampleJuliaFigure)}`,
-}
-const completeExampleProjectFiles = [
-  { path: 'data/canopy.csv', content: completeExampleCanopyData },
-  { path: 'data/allocation.csv', content: completeExampleAllocationData },
-  { path: 'data/model-predictions.csv', content: completeExamplePredictionData },
-  { path: 'figures/python-canopy.svg', content: completeExamplePythonFigure },
-  { path: 'figures/r-allocation.svg', content: completeExampleRFigure },
-  { path: 'figures/julia-model.svg', content: completeExampleJuliaFigure },
-]
-
 interface PortableFileOpenOptions {
   projectName?: string
   citations?: CitationRecord[]
   bibliographyDiagnostics?: DocumentDiagnostic[]
   citationStyle?: CitationStyleId
   citationLocale?: CitationLocale
-  builtInProject?: 'complete-example'
+  builtInProject?: BuiltInExampleId
   successMessage?: string
 }
 
 function executionObjectPresentation(cell: ExecutableCell) {
   const reference = typeof cell.attributes.reference === 'string' ? cell.attributes.reference : undefined
+  if (typeof cell.attributes.caption === 'string') return {
+    label: reference,
+    caption: cell.attributes.caption,
+    alt: typeof cell.attributes.alt === 'string' ? cell.attributes.alt : undefined,
+  }
   if (cell.id === PRIMARY_EXECUTION_CELL) return {
     label: reference ?? 'fig-canopy-result',
     alt: 'Canopy response over twelve weeks',
@@ -433,7 +412,8 @@ function getInitialProjectMeta() {
 }
 
 function getInitialCitations(): CitationRecord[] {
-  if (localStorage.getItem(BUILT_IN_PROJECT_KEY) === 'complete-example') return completeExampleCitations
+  const example = savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
+  if (example) return builtInExamples[example].citations
   try {
     const saved = JSON.parse(localStorage.getItem(CITATIONS_KEY) ?? '[]')
     return Array.isArray(saved) && saved.length ? mergeCitationRecords(sampleCitations, saved) : sampleCitations
@@ -700,7 +680,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [selectedReviewAuthor, setSelectedReviewAuthor] = useState<{ id: string; name: string }>()
   const reviewAuthorFilter = selectedReviewAuthor?.id ?? 'all'
   const [activeReviewId, setActiveReviewId] = useState<string>()
-  const [rightPanelOpen, setRightPanelOpen] = useState(true)
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => !window.matchMedia?.('(max-width: 980px)').matches)
+  useEffect(() => {
+    const overlay = window.matchMedia?.('(max-width: 980px)')
+    const updateLayout = (event: MediaQueryListEvent) => setRightPanelOpen(!event.matches)
+    overlay?.addEventListener?.('change', updateLayout)
+    return () => overlay?.removeEventListener?.('change', updateLayout)
+  }, [])
   const [reviewOptionsOpen, setReviewOptionsOpen] = useState(false)
   const reviewOptionsId = useId()
   const reviewTrackingStatusId = useId()
@@ -775,11 +761,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const browserAssetScopeRef = useRef(browserAssetScope)
   browserAssetScopeRef.current = browserAssetScope
   const [exampleTourOpen, setExampleTourOpen] = useState(startExampleTour)
-  const [builtInProject, setBuiltInProject] = useState<'complete-example' | null>(() =>
-    initialExperience !== 'browser-new' && localStorage.getItem(BUILT_IN_PROJECT_KEY) === 'complete-example' ? 'complete-example' : null
+  const [builtInProject, setBuiltInProject] = useState<BuiltInExampleId | null>(() =>
+    initialExperience === 'browser-new' ? null : savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
   )
   const [projectChecksOpen, setProjectChecksOpen] = useState(false)
   const [agentIntegrationOpen, setAgentIntegrationOpen] = useState(false)
+  const { files: completeExampleProjectFiles, urls: completeExampleAssetUrls, references: completeExampleReferences } =
+    builtInExamples[builtInProject ?? 'inspectable-paper']
   const [agentIntegrationStatus, setAgentIntegrationStatus] = useState<AgentIntegrationStatus>()
   const [agentIntegrationTrust, setAgentIntegrationTrust] = useState<ExecutionTrustStatus>()
   const [agentIntegrationBusy, setAgentIntegrationBusy] = useState(false)
@@ -1455,7 +1443,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setDesktopSession(next)
   }
 
-  const replaceBuiltInProject = (next: 'complete-example' | null) => {
+  const replaceBuiltInProject = (next: BuiltInExampleId | null) => {
     if (next) localStorage.setItem(BUILT_IN_PROJECT_KEY, next)
     else localStorage.removeItem(BUILT_IN_PROJECT_KEY)
     setBuiltInProject(next)
@@ -2212,7 +2200,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const sharedManuscript = Boolean(activeCollaborationLaunch || collaborationSessionActive)
   const executionBoundaryKind = desktopSession
     ? 'desktop'
-    : builtInProject === 'complete-example'
+    : builtInProject
       ? 'template'
       : sharedManuscript
         ? desktopHost.available ? 'shared-desktop' : 'shared-browser'
@@ -2401,7 +2389,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     void (async () => {
       let tracker = executionTrackerRef.current
       if (!tracker || executionTrackerRootRef.current !== trackerRoot) {
-        tracker = await ExecutionFreshnessTracker.create(executableCells)
+        tracker = await ExecutionFreshnessTracker.create(executableCells, exampleRuns(builtInProject).map(run => run.manifest))
         if (cancelled) return
         executionTrackerRef.current = tracker
         executionTrackerRootRef.current = trackerRoot
@@ -2413,7 +2401,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setCleanRunCertification(tracker.cleanRunCertification())
     })()
     return () => { cancelled = true }
-  }, [desktopSession?.root, filename, manuscriptSource])
+  }, [desktopSession?.root, filename, manuscriptSource, builtInProject])
 
   useEffect(() => {
     const root = desktopSession?.root
@@ -4234,7 +4222,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const download = (kind: 'reviewed' | 'final' | 'original' | 'report') => {
-    if (kind === 'reviewed' && (builtInProject === 'complete-example' || browserProjectImages.length || sharedResources.images.length)) {
+    if (kind === 'reviewed' && (builtInProject || browserProjectImages.length || sharedResources.images.length)) {
       void downloadProjectCopy()
       return
     }
@@ -4288,7 +4276,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const shared = sharedResources.images.find((image) => image.path === path)
       if (shared) return [{ path, bytes: base64ToBytes(shared.base64), mimeType: shared.mimeType }]
       if (path === 'figures/generated/fig-canopy.svg' && !collaborationLaunch) return [{ path, bytes: new TextEncoder().encode(sampleFigure), mimeType: 'image/svg+xml' }]
-      const fixture = builtInProject === 'complete-example' ? completeExampleProjectFiles.find((file) => file.path === path) : undefined
+      const fixture = builtInProject ? completeExampleProjectFiles.find((file) => file.path === path) : undefined
       return fixture ? [{ path, bytes: new TextEncoder().encode(fixture.content), mimeType: 'image/svg+xml' }] : []
     })
     const missing = paths.filter((path) => !known.some((asset) => asset.path === path))
@@ -4303,7 +4291,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const downloadProjectCopy = async () => {
     try {
       const files = new Map<string, string | Uint8Array>()
-      if (builtInProject === 'complete-example') for (const file of completeExampleProjectFiles) files.set(file.path, file.content)
+      if (builtInProject) {
+        for (const file of completeExampleProjectFiles) files.set(file.path, file.content)
+        for (const run of exampleRuns(builtInProject)) files.set(run.path, serializeExecutionManifest(run.manifest))
+      }
       for (const image of [...browserProjectImages, ...sharedResources.images]) files.set(image.path, base64ToBytes(image.base64))
       for (const asset of await readPublicationAssets(manuscriptSource)) files.set(asset.path, asset.bytes)
       const bibliography = citations.length ? {
@@ -4539,7 +4530,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(anchorId))
   }
 
-  const selectReviewAnchor = (anchorId: string, reviewId?: string) => {
+  const selectReviewAnchor = (anchorId: string, reviewId?: string, toggle = false) => {
+    if (toggle && rightPanelOpen && !focusMode && reviewId === activeReviewId) {
+      setRightPanelOpen(false)
+      return
+    }
     showReviewPanel()
     const candidates = reviewQueue.filter((item) => item.anchorId === anchorId)
     const id = reviewId ?? candidates.find((candidate) => candidate.id === activeReviewId)?.id ?? candidates[0]?.id
@@ -4570,7 +4565,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const parsed = parsePortableDocument(source, initialDraft)
     const nextName = file.name.replace(/\.(qmd|md)$/i, '')
     const cacheResult = readCitationCache(localStorage, `browser:${file.name}`)
-    const executionTracker = await ExecutionFreshnessTracker.create(parsed.executableCells)
+    const executionTracker = await ExecutionFreshnessTracker.create(parsed.executableCells, exampleRuns(options.builtInProject).map(run => run.manifest))
     if (!await flushDraftBeforeLeave()) return
     const previousRevision = draftRevisionRef.current
     await resetKernelSessions()
@@ -4652,15 +4647,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     try {
       await openPortableFile({
         name: COMPLETE_EXAMPLE_FILENAME,
-        size: new TextEncoder().encode(completeExampleSource).byteLength,
-        text: async () => completeExampleSource,
+        size: new TextEncoder().encode(inspectableExample.source).byteLength,
+        text: async () => inspectableExample.source,
       } as File, {
         projectName: COMPLETE_EXAMPLE_PROJECT_NAME,
-        citations: completeExampleCitations,
-        bibliographyDiagnostics: completeExampleBibliography.diagnostics,
+        citations: inspectableExample.citations,
+        bibliographyDiagnostics: inspectableExample.bibliography.diagnostics,
         citationStyle: 'draftmatter-author-date',
         citationLocale: 'en-US',
-        builtInProject: 'complete-example',
+        builtInProject: 'inspectable-paper',
         successMessage: 'Opened the complete example · editable browser copy',
       })
     } catch (error) {
@@ -5199,7 +5194,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         expectedHash: document.hash,
       })
     }
-    if (builtInProject === 'complete-example') {
+    if (builtInProject) {
       const encoder = new TextEncoder()
       await desktopHost.seedProjectFiles(project.root, completeExampleProjectFiles.map((file) => ({
         path: file.path,
@@ -5207,7 +5202,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       })))
     }
     const copiedImages = [...new Map([...browserProjectImages, ...sharedResources.images].map((image) => [image.path, image])).values()]
-      .filter((image) => builtInProject !== 'complete-example' || !completeExampleProjectFiles.some((file) => file.path === image.path))
+      .filter((image) => !builtInProject || !completeExampleProjectFiles.some((file) => file.path === image.path))
+      for (const { manifest } of exampleRuns(builtInProject)) {
+        await desktopHost.saveExecutionManifest({
+          root: project.root, cellId: manifest.cellId,
+          content: serializeExecutionManifest(manifest), expectedHash: null,
+        })
+      }
     if (copiedImages.length) {
       await desktopHost.seedProjectFiles(project.root, copiedImages.map((image) => ({ path: image.path, bytes: [...base64ToBytes(image.base64)] })))
     }
@@ -6419,7 +6420,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   <span className="project-file-icon"><Icon name="document" size={17} /></span>
                   <span><strong>{desktopSession?.path ?? filename}</strong><small title={desktopSession?.root}>{desktopSession
                     ? 'Project folder · saved on disk'
-                    : builtInProject === 'complete-example'
+                    : builtInProject
                       ? 'Built-in example · copy before execution'
                       : sharedManuscript
                         ? desktopHost.available ? 'Shared online manuscript · local project not created' : 'Shared online manuscript'
@@ -6656,8 +6657,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             source={manuscriptSource}
             browserImages={browserProjectImages}
             sharedImages={sharedResources.images}
-            builtInFiles={builtInProject === 'complete-example' ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
-            location={desktopSession ? 'local' : collaborationSessionActive ? 'online' : builtInProject === 'complete-example' ? 'example' : 'browser'}
+            builtInFiles={builtInProject ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
+            location={desktopSession ? 'local' : collaborationSessionActive ? 'online' : builtInProject ? 'example' : 'browser'}
             projectName={projectName}
             collaborationFileContext={collaborationFileService}
             synchronizationPanel={selectiveSync.active ? <SelectiveSyncPanel model={selectiveSync} /> : desktopProject ? <div className="selective-sync-disconnected"><strong>Keep selected files in sync</strong><p>Connect this project to its collaboration server to synchronize the manuscript, figures, and references. Choose additional files after connecting.</p><button onClick={() => { setProjectFilesOpen(false); if (!desktopProject.config.collaboration && collaborationSession) setStartCollaborationOpen(true); else setCollaborationOpen(true) }}>Connect project…</button></div> : undefined}
@@ -6762,13 +6763,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         <ProjectDocumentWorkspace
           workspaceRef={fileWorkspaceRef}
           onManuscriptActiveChange={setManuscriptFileActive}
-          scope={desktopProject?.root ?? `${builtInProject === 'complete-example' ? 'example' : browserAssetScope}:${activeCollaborationLaunch?.serviceUrl ?? ''}:${activeCollaborationLaunch?.workspaceId ?? ''}:${activeCollaborationLaunch?.projectId ?? ''}`}
+          scope={desktopProject?.root ?? `${builtInProject ?? browserAssetScope}:${activeCollaborationLaunch?.serviceUrl ?? ''}:${activeCollaborationLaunch?.workspaceId ?? ''}:${activeCollaborationLaunch?.projectId ?? ''}`}
           root={desktopProject?.root}
           manuscriptPath={desktopSession?.path ?? filename}
           context={collaborationFileService}
           images={browserProjectImages}
           sharedImages={sharedResources.images}
-          bundledFiles={builtInProject === 'complete-example' ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
+          bundledFiles={builtInProject ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
           onNotice={setToast}
           onInsertFigure={canEditManuscript ? async (path, bytes, online) => {
             fileWorkspaceRef.current?.showManuscript()
@@ -6942,8 +6943,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               onFormatCodeCell={formatCodeCell}
               markupView={markupView}
               reviewAuthorId={reviewAuthorFilter === 'all' ? undefined : reviewAuthorFilter}
-              activeReviewId={activeReviewId}
-              activeReviewAnchorId={activeReviewAnchorId}
+              activeReviewId={rightPanelOpen && !focusMode ? activeReviewId : undefined}
+              activeReviewAnchorId={rightPanelOpen && !focusMode ? activeReviewAnchorId : undefined}
               collaboration={collaborativeEditorBinding}
               readOnly={!canEditManuscript}
               resolveAssetUrl={(path) => sharedResources.images.some((image) => image.path === path)
@@ -6952,7 +6953,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 ? (() => { const image = browserProjectImages.find((item) => item.path === path)!; return `data:${image.mimeType};base64,${image.base64}` })()
                 : desktopSession
                 ? localFigureImages.urls[normalizeProjectRelativePath(path) ?? ''] ?? 'data:,'
-                : builtInProject === 'complete-example'
+                : builtInProject
                   ? completeExampleAssetUrls[path] ?? path
                   : path === 'figures/generated/fig-canopy.svg' ? '/fixtures/canopy-response.svg' : path}
             />
@@ -7453,7 +7454,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           onCreateComputation={desktopSession && canEditManuscript ? () => openInsertBlock('values-cell') : undefined}
           semanticObjects={semanticObjects}
           onImportFigure={async (file) => (await importFigureFiles([file]))[0]}
-          availableFigures={[...new Set([...browserProjectImages.map((image) => image.path), ...sharedResources.images.map((image) => image.path), ...(builtInProject === 'complete-example' ? completeExampleProjectFiles.filter((file) => file.path.startsWith('figures/')).map((file) => file.path) : [])])].map((path) => ({ path }))}
+          availableFigures={[...new Set([...browserProjectImages.map((image) => image.path), ...sharedResources.images.map((image) => image.path), ...(builtInProject ? completeExampleProjectFiles.filter((file) => file.path.startsWith('figures/')).map((file) => file.path) : [])])].map((path) => ({ path }))}
         />
       )}
 
@@ -7693,9 +7694,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <div className="execution-dialog-head">
               <span className="execution-shield"><Icon name="folder" size={19} /></span>
               <div>
-                <span className="eyebrow">{builtInProject === 'complete-example' ? 'Copy the example' : 'Local execution'}</span>
+                <span className="eyebrow">{builtInProject ? 'Copy the example' : 'Local execution'}</span>
                 <h2 id="local-execution-copy-title">Create a local project copy</h2>
-                <p>{builtInProject === 'complete-example'
+                <p>{builtInProject
                   ? 'DraftMatter will copy the complete manuscript, references, data, and retained figures. The built-in template stays unchanged.'
                   : 'The shared manuscript remains online for collaboration. Its code runs only from a local project that you explicitly trust.'}</p>
               </div>

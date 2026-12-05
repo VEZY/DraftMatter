@@ -73,7 +73,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   assert.equal((await context.request.get(origin + '/api/zenodo/callback?state=bad&code=no')).status(), 403)
   await page.goto(origin + '/demo')
   await page.getByRole('button', { name: 'Export', exact: true }).click()
-  await page.getByRole('checkbox', { name: /Require current/ }).uncheck()
+  await expect(page.getByRole('checkbox', { name: /Require current/ })).toBeChecked()
   // Intercept the system dialog while exercising the ordinary PDF menu entry.
   await page.evaluate(() => { window.print = () => {} })
   await page.getByRole('button', { name: /PDF Print-ready/ }).click()
@@ -88,7 +88,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await page.getByRole('button', { name: /Publish to Zenodo/ }).click()
   const dialog = page.getByRole('dialog', { name: /Publish a preprint|Preprint published/ })
-  await expect(dialog).toContainText('Ada Researcher').catch(async error => { throw Error(error.message + ' ' + await page.locator('.toast').allTextContents()) })
+  await expect(dialog).toContainText('Rémi Vezy').catch(async error => { throw Error(error.message + ' ' + await page.locator('.toast').allTextContents()) })
   const popupPromise = context.waitForEvent('page')
   await dialog.getByText('Connect Zenodo').click()
   const popup = await popupPromise
@@ -120,7 +120,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       if (bytes === files.get('paper.pdf')) {
         const height = pdfPage.view[3]
         assert.equal(items.some(item => item.str === String(pageIndex) && item.transform[5] > height - 50), pageIndex > 1)
-        assert.equal(items.some(item => item.str?.includes('Ada Researcher et al.') && item.transform[5] > height - 50), pageIndex > 1)
+        assert.equal(items.some(item => item.str?.includes('Rémi Vezy') && item.transform[5] > height - 50), pageIndex > 1)
         assert.ok(items.some(item => item.str?.includes(origin + '/' + doi) && item.transform[5] < 50))
         assert.ok(items.some(item => item.str === doi && item.transform[5] < 50))
         assert.ok(links.filter(link => link.url === origin + '/' + doi && link.rect[3] < 50).length >= 2, 'Footer links to the reader on every page')
@@ -153,14 +153,14 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await dialog.getByRole('link', { name: 'View Zenodo record' }).click()
   const notice = await publicTab
   await notice.getByRole('link', { name: 'Read this paper on DraftMatter' }).click()
-  await expect(notice.frameLocator('iframe').getByRole('heading', { name: /cross-language analysis of synthetic/i }).first()).toBeVisible()
+  await expect(notice.frameLocator('iframe').getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' }).first()).toBeVisible()
   await notice.close()
   await dialog.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await expect(page.getByRole('link', {name: 'Open published PDF'})).toHaveAttribute('href', previewUrl)
   for (const id of [doi, '10.5072/zenodo.41']) {
     await page.goto(origin + '/' + id)
-    await expect(page.frameLocator('iframe').getByRole('heading', { name: /cross-language analysis of synthetic/i }).first()).toBeVisible()
+    await expect(page.frameLocator('iframe').getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' }).first()).toBeVisible()
     await expect(page.getByRole('link', { name: 'Open PDF', exact: true })).toHaveAttribute('href', previewUrl)
     await expect(page.getByText('Download PDF')).toHaveAttribute('href', sandbox + '/api/records/42/files/paper.pdf/content')
   }

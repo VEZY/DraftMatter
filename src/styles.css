@@ -9127,9 +9127,9 @@ textarea:focus,
     flex-basis: auto;
     max-height: none;
     position: absolute;
-    right: 10px;
+    right: 56px;
     top: 8px;
-    width: min(340px, calc(100vw - 20px));
+    width: min(310px, calc(100% - 68px));
     z-index: 25;
   }
 
@@ -9148,8 +9148,6 @@ textarea:focus,
 @media (max-width: 700px) {
   .review-panel.review-margin {
     bottom: 12px;
-    right: 8px;
-    width: min(340px, calc(100vw - 16px));
   }
 }
 

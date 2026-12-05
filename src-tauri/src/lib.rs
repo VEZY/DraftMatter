@@ -1129,7 +1129,8 @@ fn seed_project_files_impl(
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if !matches!(
+        let is_readme = safe.file_name() == Some(OsStr::new("README.md"));
+        let supported_asset = matches!(
             extension.as_str(),
             "csv"
                 | "tsv"
@@ -1144,9 +1145,10 @@ fn seed_project_files_impl(
                 | "pdf"
                 | "eps"
                 | "webp"
-        ) {
+        );
+        if !is_readme && !supported_asset {
             return Err(HostError::UnsupportedFile(format!(
-                "Project copy files must use a supported data, bibliography, or figure format: {}",
+                "Project copies accept README.md files and supported data, bibliography, or figure formats: {}",
                 file.path
             )));
         }
@@ -5152,7 +5154,10 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(written, vec!["data/canopy.csv", "figures/canopy.svg"]);
+        assert_eq!(
+            written,
+            vec!["data/canopy.csv", "data/README.md", "figures/canopy.svg"]
+        );
         assert_eq!(
             fs::read(root.join("data/canopy.csv")).unwrap(),
             b"week,value\n1,2\n"
@@ -5161,6 +5166,10 @@ mod tests {
             seed_project_files_impl(
                 root.to_str().unwrap(),
                 &[ProjectSeedFile {
+                ProjectSeedFile {
+                    path: "data/README.md".into(),
+                    bytes: b"# Source notes".to_vec(),
+                },
                     path: "../outside.csv".into(),
                     bytes: Vec::new()
                 }],

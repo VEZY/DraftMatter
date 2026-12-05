@@ -629,10 +629,6 @@
   height: 7px;
 }
 
-.home-hero-product-preview .home-demo-figure text {
-  font-size: 5.5px;
-}
-
 .home-hero-product-preview .home-demo-figure figcaption,
 .home-hero-product-preview .home-demo-table-title {
   color: var(--lead);
@@ -2020,37 +2016,11 @@
   white-space: pre;
 }
 
-.home-demo-figure svg {
+.home-demo-figure > img {
   width: 100%;
   height: auto;
   display: block;
   overflow: visible;
-}
-
-.home-demo-chart-grid path {
-  fill: none;
-  stroke: #e4e8e6;
-  stroke-width: 1;
-}
-
-.home-demo-chart-control,
-.home-demo-chart-treatment {
-  fill: none;
-  stroke: #909b96;
-  stroke-width: 2.5;
-}
-
-.home-demo-chart-treatment {
-  stroke: #4f806c;
-}
-
-.home-demo-chart-points circle {
-  fill: #4f806c;
-}
-
-.home-demo-figure text {
-  fill: #8a938f;
-  font: 10px Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
 .home-demo-figure figcaption,
@@ -4184,27 +4154,6 @@
   transform: rotate(.6deg);
 }
 
-.home-demo-chart-grid path,
-.home-demo-chart-control,
-.home-demo-chart-treatment,
-.home-demo-chart-points {
-  filter: url("#home-pencil-wobble-deep");
-}
-
-.home-demo-chart-control,
-.home-demo-chart-treatment {
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.home-demo-chart-control {
-  stroke-width: 2.15;
-}
-
-.home-demo-chart-treatment {
-  stroke-width: 2.75;
-}
-
 .home-showcase-intro,
 .home-section-intro {
   position: relative;
@@ -5237,22 +5186,6 @@
   color: var(--home-ink);
 }
 
-.home-demo-chart-grid path {
-  stroke: var(--home-line-soft);
-}
-
-.home-demo-chart-control {
-  stroke: var(--home-muted);
-}
-
-.home-demo-chart-treatment {
-  stroke: var(--home-sage);
-}
-
-.home-demo-chart-points circle {
-  fill: var(--home-sage);
-}
-
 .home-demo-revision del {
   color: var(--home-rust);
   text-decoration-color: var(--home-rust);
@@ -6059,14 +5992,6 @@
   background:
     linear-gradient(178deg, transparent 0 20%, var(--home-yellow-marker) 22% 90%, transparent 92%);
   box-shadow: none;
-}
-
-.home-demo-chart-treatment {
-  stroke: var(--home-blue-pen);
-}
-
-.home-demo-chart-points circle {
-  fill: var(--home-blue-pen);
 }
 
 .home-demo-comment {

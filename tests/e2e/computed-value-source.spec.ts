@@ -5,15 +5,15 @@ import { startSharedManuscript } from './shared-manuscript'
 test('the example opens the producing code beside each value and navigates to its source', async ({ page }, testInfo) => {
   await page.goto('/demo')
   const editor = page.getByRole('textbox', { name: 'Rendered manuscript editor', exact: true })
-  const values = editor.getByRole('button', { name: /^Inspect computed value canopy_reduction:/ })
-  await expect(values).toHaveCount(3)
+  const values = editor.getByRole('button', { name: /^Inspect computed value unaided_rate:/ })
+  await expect(values).toHaveCount(2)
   const occurrence = values.nth(1)
   await occurrence.evaluate((element) => element.scrollIntoView({ block: 'center' }))
   await occurrence.hover()
-  const dialog = page.getByRole('dialog', { name: 'Computed value canopy_reduction', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Computed value unaided_rate', exact: true })
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('3 occurrences')
-  await expect(dialog.locator('.cm-content')).toContainText('publish("canopy_reduction", reduction')
+  await expect(dialog).toContainText('2 occurrences')
+  await expect(dialog.locator('.cm-content')).toContainText('unaided_rate')
   await expect(dialog.getByRole('button', { name: 'Save & run' })).toHaveCount(0)
   await expect(dialog.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')
   // The panel can flip when the occurrence is near the bottom of the window.
@@ -31,7 +31,7 @@ test('the example opens the producing code beside each value and navigates to it
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
 
-  const row = page.locator('.code-workspace-drawer [data-cell-id="cell-python-values"]')
+  const row = page.locator('.code-workspace-drawer [data-cell-id="cell-julia-values"]')
   const closeDrawer = page.getByRole('button', { name: 'Close Code and computation' })
   for (const shortcut of ['contextmenu', 'Control+Enter', 'Meta+Enter', 'Control+Click', 'Meta+Click'] as const) {
     if (shortcut === 'contextmenu') {

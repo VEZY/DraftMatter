@@ -41,17 +41,15 @@ test('shows generated table code only inside Source with one execution message i
   await expect(header).toBeVisible()
   await expect(header).not.toContainText('Table 1')
   const caption = table.locator('figcaption')
-  await expect(caption).toContainText('Table 1. Week-12')
+  await expect(caption).toContainText('Table 1.')
   const captionBox = (await caption.boundingBox())!
   const actionsBox = (await header.boundingBox())!
   expect(actionsBox.x).toBeGreaterThanOrEqual(captionBox.x + captionBox.width - 1)
   expect(Math.abs((actionsBox.y + actionsBox.height / 2) - (captionBox.y + captionBox.height / 2))).toBeLessThan(20)
-  for (const language of ['python', 'r', 'julia']) {
-    for (const kind of ['figure', 'table']) {
-      const producer = page.locator(`.structured-code-cell[data-dm-id="cell-${language}-${kind}"]`)
-      await expect(producer).toBeAttached()
-      await expect(producer).toBeHidden()
-    }
+  for (const cellId of ['cell-python-table', 'cell-r-figure']) {
+    const producer = page.locator(`.structured-code-cell[data-dm-id="${cellId}"]`)
+    await expect(producer).toBeAttached()
+    await expect(producer).toBeHidden()
   }
   await expect(table.locator('.output-source-editor .cm-editor')).toHaveCount(0)
   await table.getByRole('button', { name: 'Edit Table 1' }).click()

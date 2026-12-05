@@ -83,12 +83,12 @@ test('finds multiple figure references by section and returns to the figure', as
 
 test('shows generated figure code only inside Source with one execution message in the example', async ({ page }) => {
   await page.goto('/demo')
-  const figure = page.locator('.structured-output-image').filter({ has: page.getByRole('button', { name: 'Reference Figure 2' }) })
-  await expect(figure.getByRole('button', { name: 'Reference Figure 2' })).toBeVisible()
+  const figure = page.locator('.structured-output-image').filter({ has: page.getByRole('button', { name: 'Reference Figure 1' }) })
+  await expect(figure.getByRole('button', { name: 'Reference Figure 1' })).toBeVisible()
   const row = figure.locator('.structured-output-header')
   await expect(row.getByRole('button')).toHaveText(['Reference', 'Edit'])
-  await expect(row).not.toContainText('Figure 2')
-  await expect(figure.locator('figcaption')).toContainText('Figure 2.')
+  await expect(row).not.toContainText('Figure 1')
+  await expect(figure.locator('figcaption')).toContainText('Figure 1.')
   const referenceBox = (await row.getByRole('button').first().boundingBox())!
   const editBox = (await row.getByRole('button').last().boundingBox())!
   const rowBox = (await row.boundingBox())!
@@ -97,7 +97,7 @@ test('shows generated figure code only inside Source with one execution message 
   expect(referenceBox.x).toBeGreaterThan(rowBox.x + rowBox.width / 2)
   expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(imageBox.y + 1)
   await expect(figure.locator('.output-source-editor .cm-editor')).toHaveCount(0)
-  await figure.getByRole('button', { name: 'Edit Figure 2' }).click()
+  await figure.getByRole('button', { name: 'Edit Figure 1' }).click()
   await expect(figure.getByRole('textbox', { name: 'Generated output caption' })).toBeVisible()
   const source = figure.locator('details').filter({ hasText: 'Source · Generated in R' })
   await expect(source).not.toHaveAttribute('open')

@@ -39,8 +39,8 @@ async function waitForChangeCount(page: import('@playwright/test').Page, count: 
 test('resuming a saved suggestion with rapid multiline typing keeps every letter and the caret in the introduction', async ({ page }) => {
   await page.goto('/demo')
   await setTrackChanges(page)
-  const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'Drought phenotyping is a useful demonstration' })
-  await selectRenderedTextWithMouse(page, paragraph, 'a single runtime.')
+  const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'One approach is to write a paper' })
+  await selectRenderedTextWithMouse(page, paragraph, 'comparing the result.')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.type(' right here')
   const wording = paragraph.locator('.dm-review-wording')
