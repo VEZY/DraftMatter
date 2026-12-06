@@ -8824,6 +8824,12 @@ textarea:focus,
   opacity: 1;
 }
 
+.review-margin .portable-comment-bubble[aria-current="true"] {
+  background: #edf5f0;
+  border-color: #57816a;
+  box-shadow: inset 3px 0 #39674e;
+}
+
 .review-margin .portable-comment-header {
   align-items: flex-start;
   display: flex;

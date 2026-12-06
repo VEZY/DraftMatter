@@ -698,6 +698,21 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [suggestionMode, setSuggestionMode] = useState(false)
   const [selectedReviewAuthor, setSelectedReviewAuthor] = useState<{ id: string; name: string }>()
   const reviewAuthorFilter = selectedReviewAuthor?.id ?? 'all'
+  const [focusedThreadId, setFocusedThreadId] = useState<string>()
+  useEffect(() => {
+    if (!focusedThreadId) return
+    const clearOutsideThread = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      if (target.closest('.dm-review-margin-marker')) return
+      if (target.closest('[data-review-balloon]')?.getAttribute('data-review-balloon') !== focusedThreadId) {
+        setFocusedThreadId(undefined)
+      }
+    }
+    window.addEventListener('pointerdown', clearOutsideThread, true)
+    return () => window.removeEventListener('pointerdown', clearOutsideThread, true)
+  }, [focusedThreadId])
+  const [railNavigation, setRailNavigation] = useState<{ id: string }>()
   const [activeReviewId, setActiveReviewId] = useState<string>()
   const [rightPanelOpen, setRightPanelOpen] = useState(() => !window.matchMedia?.('(max-width: 980px)').matches)
   useEffect(() => {
@@ -4551,16 +4566,23 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const selectReviewAnchor = (anchorId: string, reviewId?: string, toggle = false) => {
-    if (toggle && rightPanelOpen && !focusMode && reviewId === activeReviewId) {
-      setRightPanelOpen(false)
-      return
+    if (toggle && rightPanelOpen && !focusMode && reviewId === activeReviewId && reviewId === focusedThreadId) {
+      const card = globalThis.document.getElementById(`review-item-${reviewId}`)
+      const viewport = card?.closest('.review-scroll')?.getBoundingClientRect()
+      const bounds = card?.getBoundingClientRect()
+      if (viewport && bounds && bounds.top >= viewport.top && bounds.top + 32 <= viewport.bottom) {
+        setFocusedThreadId(undefined)
+        setRightPanelOpen(false)
+        return
+      }
     }
     showReviewPanel()
     const candidates = reviewQueue.filter((item) => item.anchorId === anchorId)
     const id = reviewId ?? candidates.find((candidate) => candidate.id === activeReviewId)?.id ?? candidates[0]?.id
     if (!id) return
     setActiveReviewId(id)
-    requestAnimationFrame(() => globalThis.document.getElementById(`review-item-${id}`)?.scrollIntoView({ block: 'nearest' }))
+    setFocusedThreadId(id)
+    setRailNavigation({ id })
   }
 
   const liveDocumentSwitchBlocked = () => {
@@ -7364,7 +7386,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           <ReviewMargin editorRef={editorAreaRef} display={markupView} manuscriptActive={manuscriptFileActive}
             visible={!focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
-            <AlignedReviewRail editorRef={editorAreaRef}>
+            <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === activeReviewId ? railNavigation : undefined}>
 
               {demoReviewAvailable && (reviewAuthorFilter === 'all' || reviewAuthorFilter === 'dm-a01' || reviewAuthorFilter === 'dm-a02') && <>
               <div className="conflict-card" data-review-balloon="dm-c01" data-review-balloon-anchor={demoAliceChange?.anchorId}>
@@ -7403,6 +7425,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 source={manuscriptSource}
                 excludeIds={demoReviewAvailable ? ['dm-c01', 'dm-c02'] : []}
                 authorId={reviewAuthorFilter === 'all' ? undefined : reviewAuthorFilter}
+                focusedThreadId={focusedThreadId}
                 activeId={activeReviewId}
                 navigationItems={reviewQueue}
                 localAuthor={activeReviewAuthor}
