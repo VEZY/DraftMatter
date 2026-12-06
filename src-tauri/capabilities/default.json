@@ -11,6 +11,7 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
+        { "url": "https://www.draftmatter.eu/#download" },
         { "url": "https://*/account/account-security/linked-accounts" },
         { "url": "http://localhost:*/realms/draftmatter/account/account-security/linked-accounts" },
         { "url": "http://127.0.0.1:*/realms/draftmatter/account/account-security/linked-accounts" },

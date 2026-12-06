@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
+mod desktop_update;
 mod code_formatting;
 mod collaboration_checkpoint;
 mod agent_host;
@@ -3986,6 +3987,8 @@ pub fn run() {
         .manage(KernelProcessRegistry::default())
         .manage(project_file_download::DownloadRegistry::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(desktop_update::PendingUpdate::default())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             oidc_desktop::open_identity_authorization,
@@ -4025,6 +4028,8 @@ pub fn run() {
             project_file_download::save_project_file_download,
             project_file_download::cancel_project_file_download,
             print_publication,
+            desktop_update::prepare_desktop_update,
+            desktop_update::install_desktop_update,
             acquire_citations,
             document_status,
             set_main_document,

@@ -1,3 +1,4 @@
+import { DesktopUpdateNotice } from './DesktopUpdateNotice'
 import { isTauri } from '@tauri-apps/api/core'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorSaveGuard } from './App'
@@ -322,5 +323,8 @@ export function DraftMatterApplication({ collaboration }: DraftMatterApplication
   }, [desktop])
 
   if (!desktopLaunchReady) return <div className="home-route-status" role="status">Opening DraftMatter…</div>
-  return <CollaborationSessionProvider key={sessionGeneration} {...collaboration} disabledNetwork={demoMode || collaboration?.disabledNetwork}><Suspense fallback={<div className="home-route-status" role="status">Opening manuscript…</div>}><ApplicationRouter saveBeforeLeaveRef={saveBeforeLeaveRef} demoMode={demoMode} /></Suspense></CollaborationSessionProvider>
+  const routes = <Suspense fallback={<div className="home-route-status" role="status">Opening manuscript…</div>}><ApplicationRouter saveBeforeLeaveRef={saveBeforeLeaveRef} demoMode={demoMode} /></Suspense>
+  return <CollaborationSessionProvider key={sessionGeneration} {...collaboration} disabledNetwork={demoMode || collaboration?.disabledNetwork}>
+    {desktop && !demoMode ? <DesktopUpdateNotice save={async () => (await saveBeforeLeaveRef.current?.()) !== false}>{routes}</DesktopUpdateNotice> : routes}
+  </CollaborationSessionProvider>
 }

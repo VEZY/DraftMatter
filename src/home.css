@@ -7343,3 +7343,39 @@
     font-size: 1rem;
   }
 }
+
+.desktop-update-notice { position: relative; }
+.desktop-update-notice .desktop-update-trigger {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 9px;
+  background: #e2eee6;
+  color: #305b42;
+}
+.home-catalogue-bar .desktop-update-options { inset: calc(100% + 6px) 0 auto auto; }
+.app-rail .desktop-update-options button { width: auto; height: auto; padding: 6px 9px; }
+.app-rail .desktop-update-options button::after,
+.app-rail .desktop-update-trigger[aria-expanded=true]::after { display: none; }
+.desktop-update-options {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% + 10px);
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 6px;
+  width: min(240px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid #ccd9d0;
+  border-radius: 12px;
+  background: white;
+  color: #26312c;
+  box-shadow: 0 4px 20px #26312c20;
+}
+.desktop-update-options strong,
+.desktop-update-options small { flex-basis: 100%; }
+@media print { .desktop-update-notice { display: none; } }

@@ -1,3 +1,4 @@
+import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AuthorDirectorySearch } from './AuthorDirectory'
 import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { ReviewMargin } from './ReviewMargin'
@@ -509,7 +510,7 @@ function CitationRecordInspector({
       {(record.doi || record.url || record.sourceIdentity?.provider === 'zotero') && (
         <div className="citation-record-links">
           {record.doi && <button onClick={() => onOpenLink({ kind: 'doi', value: record.doi! })}><Icon name="link" size={13} /> Open DOI</button>}
-          {record.url && <button onClick={() => onOpenLink({ kind: 'record-url', value: record.url! })}><Icon name="arrowRight" size={13} /> Source page</button>}
+          {record.url && <button onClick={() => onOpenLink({ kind: 'record-url', value: record.url! })}><Icon name="arrowRight" size={13} /> {record.type.startsWith('article') ? 'Read article online' : 'View online'}</button>}
           {record.sourceIdentity?.provider === 'zotero' && <button onClick={() => onOpenLink({ kind: 'zotero-item', value: record.sourceIdentity!.itemKey })}><Icon name="book" size={13} /> Show in Zotero</button>}
         </div>
       )}
@@ -546,6 +547,24 @@ function citationSourceBadge(record?: CitationRecord) {
 function StatusPill({ status }: { status: SuggestionStatus }) {
   const label = status === 'needs-rebase' ? 'Needs rebase' : status[0].toUpperCase() + status.slice(1)
   return <span className={`status-pill status-${status}`}>{label}</span>
+}
+
+function CitationFormSelect({ narrative, legacy, disabled, onChange }: {
+  narrative: boolean
+  legacy?: boolean
+  disabled: boolean
+  onChange: (narrative: boolean) => void
+}) {
+  return (
+    <label className="citation-form-choice">Citation form{' '}
+      <select value={legacy ? 'legacy' : narrative ? 'narrative' : 'parenthetical'} disabled={disabled}
+        onChange={(event) => onChange(event.target.value === 'narrative')}>
+        {legacy && <option value="legacy" disabled>Custom · author omitted</option>}
+        <option value="parenthetical">Parenthetical · (Author, year)</option>
+        <option value="narrative">Narrative · Author (year)</option>
+      </select>
+    </label>
+  )
 }
 
 function CitationFormattingControls({
@@ -5829,9 +5848,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setCitationOpen(true)
   }
 
-  const updateCitationItem = (citekey: string, patch: Partial<CitationItem>) => {
+  const updateCitationItems = (items: CitationItem[]) => {
     if (!canEditManuscript) return
-    const items = detailCitationItems.map((item) => item.citekey === citekey ? { ...item, ...patch } : item)
     if (structuredMode && structuredCitationSelection) {
       const rendered = formatCitationCluster(citations, items)
       if (structuredEditorRef.current?.replaceCitation(structuredCitationSelection.id, items, rendered)) {
@@ -5841,6 +5859,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
     updateDraft(applyDraftCitationTransaction(draft, items))
   }
+
+  const updateCitationItem = (citekey: string, patch: Partial<CitationItem>) =>
+    updateCitationItems(detailCitationItems.map(item => item.citekey === citekey ? { ...item, ...patch } : item))
+
+  const citationFormControl = <CitationFormSelect narrative={Boolean(detailCitationItems[0]?.narrative)}
+    legacy={detailCitationItems.some(item => item.suppressAuthor)} disabled={!canEditManuscript}
+    onChange={narrative => updateCitationItems(detailCitationItems.map(item => ({ ...item, narrative, suppressAuthor: false })))} />
 
   const removeCitationItem = (citekey: string) => {
     if (!canEditManuscript) return
@@ -6638,6 +6663,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {kernelConsoleDirty && <i title="Interactive state present" />}
               </button>
             )}
+            <DesktopUpdateButton />
             <button data-label="Settings" aria-label="Settings" onClick={openSettings} aria-haspopup="dialog" aria-expanded={settingsOpen}><Icon name="settings" /></button>
           </div>
         </nav>
@@ -7003,7 +7029,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                     <label><span>Prefix</span><input value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
                     <label><span>Locator</span><input value={activeCitationItem.locator ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { locator: event.target.value })} placeholder="e.g. p. 18" readOnly={!canEditManuscript} /></label>
                     <label className="citation-suffix"><span>Suffix</span><input value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
-                    <label className="citation-suppress"><input type="checkbox" checked={activeCitationItem.suppressAuthor ?? false} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suppressAuthor: event.target.checked })} disabled={!canEditManuscript} /><span>Suppress author</span></label>
+                    {citationFormControl}
                   </div>
                 )}
                 <CitationFormattingControls style={citationStyle} locale={citationLocale} onStyleChange={changeCitationStyle} onLocaleChange={changeCitationLocale} compact disabled={!canEditManuscript} />
@@ -7065,7 +7091,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                       <label><span>Prefix</span><input value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
                       <label><span>Locator</span><input value={activeCitationItem.locator ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { locator: event.target.value })} placeholder="e.g. p. 18" readOnly={!canEditManuscript} /></label>
                       <label className="citation-suffix"><span>Suffix</span><input value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
-                      <label className="citation-suppress"><input type="checkbox" checked={activeCitationItem.suppressAuthor ?? false} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suppressAuthor: event.target.checked })} disabled={!canEditManuscript} /><span>Suppress author</span></label>
+                      {citationFormControl}
                     </div>
                   )}
                   <CitationFormattingControls style={citationStyle} locale={citationLocale} onStyleChange={changeCitationStyle} onLocaleChange={changeCitationLocale} compact disabled={!canEditManuscript} />
@@ -8020,12 +8046,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               })}
               {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms, open Zotero, search Crossref, or import a bibliography file.</p></div>}
             </div>
-            <label className="citation-form-choice">Citation form{' '}
-              <select value={narrativeCitation ? 'narrative' : 'parenthetical'} onChange={(event) => setNarrativeCitation(event.target.value === 'narrative')}>
-                <option value="parenthetical">Parenthetical · (Author, year)</option>
-                <option value="narrative">Narrative · Author (year)</option>
-              </select>
-            </label>
+            <CitationFormSelect narrative={narrativeCitation} onChange={setNarrativeCitation} disabled={!canEditManuscript} />
             <div className="picker-footer">
               <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Select</span><span><kbd>⌘</kbd><kbd>↵</kbd> Confirm</span>
               <button onClick={() => bibliographyInputRef.current?.click()}><Icon name="book" size={12} /> Import</button>

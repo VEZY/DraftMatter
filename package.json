@@ -56,7 +56,7 @@
     "test:release": "npm run release:verify && npm run check && npm test && npm run test:e2e && npm run test:e2e:website && npm run build && npm run test:cli && npm run test:mcp && npm run test:agent-adapters && npm run test:agent-performance && npm run validate:agent-skill && npm run compliance:check",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build",
+    "desktop:build": "node scripts/build-local-desktop.mjs",
     "deploy:single-host:init": "node scripts/init-single-host.mjs",
     "deploy:single-host:check": "node scripts/check-single-host.mjs",
     "test:deployment": "vitest run services/collaboration/singleHost*.test.mjs services/collaboration/serverRelease*.test.mjs services/collaboration/rehearsalOrchestration.test.mjs services/collaboration/migrationPackaging.test.mjs services/collaboration/productionDeployment.test.mjs src/publicRuntimeConfiguration.test.ts --maxWorkers=1 && node --test deploy/single-host/backup/backup.test.mjs",
