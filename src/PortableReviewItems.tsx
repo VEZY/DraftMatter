@@ -64,6 +64,7 @@ export function PortableReviewItems({
   excludeIds = [],
   authorId,
   activeId: controlledActiveId,
+  focusedThreadId,
   navigationItems,
   localAuthor = DEFAULT_USER_SETTINGS.author,
   onActiveIdChange,
@@ -83,6 +84,7 @@ export function PortableReviewItems({
   source: string
   excludeIds?: string[]
   authorId?: string
+  focusedThreadId?: string
   activeId?: string
   navigationItems?: ReviewQueueItem[]
   localAuthor?: LocalAuthorIdentity
@@ -456,7 +458,7 @@ export function PortableReviewItems({
         const collapsed = resolved ? !expandedResolvedThreadIds.includes(item.id) : collapsedThreadIds.includes(item.id)
         const contentId = `review-comment-content-${item.id}`
         return (
-          <div className={`comment-card portable-review-card portable-comment-bubble ${active ? 'active' : ''} ${thread.status === 'resolved' ? 'resolved' : ''} ${collapsed ? 'collapsed' : ''}`} id={`review-item-${item.id}`} data-review-balloon={item.id} data-review-balloon-anchor={item.anchorId} key={item.id} onClick={() => setActiveId(item.id)}>
+          <div aria-current={active && focusedThreadId === item.id ? true : undefined} className={`comment-card portable-review-card portable-comment-bubble ${active ? 'active' : ''} ${thread.status === 'resolved' ? 'resolved' : ''} ${collapsed ? 'collapsed' : ''}`} id={`review-item-${item.id}`} data-review-balloon={item.id} data-review-balloon-anchor={item.anchorId} key={item.id} onClick={() => setActiveId(item.id)}>
             <div className="portable-comment-header">
               <div className="comment-author"><span className="avatar avatar-clay avatar-small">{initials(item.authorName)}</span><span><strong>{item.authorName}</strong><small><ReviewTimestamp value={thread.createdAt} verb="Created" fallback={item.kind === 'unplaced-thread' ? 'Location needs attention' : 'Comment'} /></small></span></div>
               {resolved && <div className="portable-comment-resolved-actions"><span className="portable-comment-resolved-label"><Icon name="check" size={12} /> Resolved</span>{canDecide && item.kind !== 'unplaced-thread' && <button className="portable-comment-reopen" aria-label="Reopen comment" onClick={() => changeThreadStatus(item.id, 'open')}>Reopen</button>}</div>}

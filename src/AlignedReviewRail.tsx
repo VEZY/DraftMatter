@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { alignReviewBalloons, type ReviewBalloonMeasurement } from './reviewBalloonAlignment'
 
 const BALLOON_SELECTOR = '[data-review-balloon][data-review-balloon-anchor], [data-review-balloon][data-review-balloon-target-top]'
@@ -10,13 +10,17 @@ function numbered(value: number) {
 
 export function AlignedReviewRail({
   editorRef,
+  navigation,
   children,
 }: {
   editorRef: RefObject<HTMLElement | null>
+  navigation?: { id: string }
   children: ReactNode
 }) {
   const railRef = useRef<HTMLDivElement>(null)
   const spacerRef = useRef<HTMLDivElement>(null)
+  const scrollOffset = useRef(0)
+  const pendingNavigation = useRef(navigation)
   const frameRef = useRef<number | undefined>(undefined)
   const resizeObserverRef = useRef<ResizeObserver | undefined>(undefined)
 
@@ -97,8 +101,22 @@ export function AlignedReviewRail({
       layout.bottom + (footer?.offsetHeight ?? 0) + 40,
     )
     spacer.style.height = `${alignmentHeight}px`
-    rail.scrollTop = Math.min(editor.scrollTop, Math.max(0, rail.scrollHeight - rail.clientHeight))
+    const target = pendingNavigation.current && balloonById.get(pendingNavigation.current.id)
+    if (target && rail.clientHeight) {
+      const anchor = anchors.get(target.dataset.reviewBalloonAnchor ?? '')
+      const anchorTop = anchor ? anchor.getBoundingClientRect().top - railRect.top : 8
+      const top = Math.max(8, Math.min(anchorTop, rail.clientHeight - target.offsetHeight - 8))
+      scrollOffset.current = rail.scrollTop + target.getBoundingClientRect().top - railRect.top - top - editor.scrollTop
+      pendingNavigation.current = undefined
+    }
+    rail.scrollTop = Math.min(editor.scrollTop + scrollOffset.current, Math.max(0, rail.scrollHeight - rail.clientHeight))
   }, [editorRef])
+
+  useLayoutEffect(() => {
+    pendingNavigation.current = navigation
+    scrollOffset.current = 0
+    align()
+  }, [align, navigation])
 
   const schedule = useCallback(() => {
     if (frameRef.current !== undefined) return
@@ -116,7 +134,7 @@ export function AlignedReviewRail({
     let active = true
 
     const syncScroll = () => {
-      rail.scrollTop = Math.min(editor.scrollTop, Math.max(0, rail.scrollHeight - rail.clientHeight))
+      rail.scrollTop = Math.min(editor.scrollTop + scrollOffset.current, Math.max(0, rail.scrollHeight - rail.clientHeight))
     }
     const mutations = new MutationObserver(schedule)
     mutations.observe(editor, { childList: true, characterData: true, subtree: true })
