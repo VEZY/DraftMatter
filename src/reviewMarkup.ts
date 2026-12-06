@@ -577,6 +577,23 @@ function rewrittenMessageBlock(raw: string, block: ReturnType<typeof literalBloc
   return `${fence}${header.slice(marker.length)}${ending}${message}${ending}${fence}${ending}`
 }
 
+export function reviseThreadMessage(document: ReviewMarkupDocument, threadId: string, position: number,
+  expected: ReviewThreadMessage, authorId: string, content: string | null) {
+  const thread = document.threads.find(item => item.id === threadId)
+  const current = thread?.messageRecords[position]
+  if (!thread || thread.status !== 'open' || !current || JSON.stringify(current) !== JSON.stringify(expected)
+    || (current.authorId ?? (position === 0 ? thread.authorId : undefined)) !== authorId) {
+    throw new Error('This message has changed. Reopen it before editing.')
+  }
+  if (content === null && position === 0) throw new Error('The discussion needs its opening comment.')
+  if (content !== null && (!content.trim() || content.length > 20000)) throw new Error('Enter a message of up to 20,000 characters.')
+  const block = literalBlocks(thread.raw).filter(item => item.className === 'dm-message')[position]
+  const ending = thread.raw.slice(block.start, block.contentStart).match(/(\r\n|\n|\r)$/)![0]
+  const replacement = content === null ? '' : rewrittenMessageBlock(thread.raw, block, content)
+    ?? thread.raw.slice(block.start, block.contentStart) + content + ending + thread.raw.slice(block.contentEnd, block.end)
+  return parseReviewMarkup(document.source.slice(0, thread.start + block.start) + replacement + document.source.slice(thread.start + block.end))
+}
+
 export interface ReviewThreadMessageUpdateOptions {
   defaultAuthorId?: string
   authorIds?: (string | undefined)[]

@@ -391,12 +391,29 @@ export class CollaborativeDocument {
       upsertMap(this.threads, threads)
       const knownMessages = new Map(this.threadMessages.entries())
       for (const thread of this.threads.values()) {
-        for (const message of storedThreadMessages(thread)) knownMessages.set(message.id, message)
+        for (const message of storedThreadMessages(thread)) if (!knownMessages.has(message.id)) knownMessages.set(message.id, message)
       }
       upsertMap(this.threadMessages, newPortableMessages(threadMessages, knownMessages))
       upsertMap(this.threadStatuses, threadStatuses)
       upsertMap(this.decisions, decisions.filter((decision) => !this.decisions.has(decision.id)))
     }, origin)
+  }
+
+  reviseThreadMessage(threadId: string, position: number, authorId: string, previous: ReviewThreadMessage, content: string | null) {
+    const thread = this.threads.get(threadId)
+    if (!thread) throw new Error('The discussion has changed.')
+    const records = new Map(storedThreadMessages(thread).map(message => [message.id, message]))
+    for (const [id, message] of this.threadMessages) if (message.threadId === threadId) records.set(id, message)
+    const current = sortedThreadMessages([...records.values()])[position]
+    if (!current || (current.authorId ?? (position === 0 ? thread.authorId : undefined)) !== authorId
+      || current.content !== previous.content || current.timestamp !== previous.timestamp) throw new Error('The message has changed.')
+    if (content !== null) this.threadMessages.set(current.id, { ...current, content })
+    else {
+      if (!position) throw new Error('The discussion needs its opening comment.')
+      const embeddedIndex = storedThreadMessages(thread).findIndex(message => message.id === current.id)
+      if (embeddedIndex >= 0) this.threads.set(threadId, { ...thread, messages: thread.messages.filter((_, i) => i !== embeddedIndex) })
+      this.threadMessages.delete(current.id)
+    }
   }
 
   get source() {

@@ -322,3 +322,21 @@ describe('Yjs collaboration document', () => {
     collaboration.destroy()
   })
 })
+
+it('synchronizes editing the opening comment and removing one reply while preserving later replies', () => {
+  const { left, right } = peersFrom(commentThreadSource)
+  try {
+    let source = projectCollaborationPortableSource(left)
+    const thread = parseReviewMarkup(source).threads[0]
+    for (const text of ['C', 'Keep this reply']) {
+      source = appendReviewThreadMessage(parseReviewMarkup(source), thread.id, { authorId: thread.authorId, message: text }).document.source
+    }
+    left.reconcilePortableSource(source)
+    const messages = parseReviewMarkup(projectCollaborationPortableSource(left)).threads[0].messageRecords
+    left.reviseThreadMessage(thread.id, 0, thread.authorId, messages[0], 'Corrected opening')
+    left.reviseThreadMessage(thread.id, 1, thread.authorId, messages[1], null)
+    left.reconcilePortableSource(projectCollaborationPortableSource(left))
+    syncCollaborativeDocuments(left, right)
+    expect(parseReviewMarkup(projectCollaborationPortableSource(right)).threads[0].messages).toEqual(['Corrected opening', 'Keep this reply'])
+  } finally { left.destroy(); right.destroy() }
+})

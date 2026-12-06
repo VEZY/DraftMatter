@@ -1435,6 +1435,16 @@ print("result")
     expect(changed).not.toHaveBeenCalled()
   })
 
+  it('keeps formatted citations when a review update reparses the same references', async () => {
+    const labels = { '[@vezy2024]': '(Vezy et al., 2024)' }
+    const render = (text: string) => act(async () => root.render(
+      <StructuredManuscriptEditor source={text} onChange={() => {}} citationLabels={labels} />,
+    ))
+    await render(source)
+    await render('# Reviewer note\n\n' + source)
+    expect(container.querySelector('.structured-citation')?.textContent).toBe(labels['[@vezy2024]'])
+  })
+
   it('applies execution freshness as presentation state without changing portable source', async () => {
     const changed = vi.fn()
     const editorRef = createRef<StructuredManuscriptEditorHandle>()

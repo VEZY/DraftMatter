@@ -1733,7 +1733,7 @@ function rawNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () 
   }
 }
 
-function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () => number | undefined, onSelect: (id: string, items: CitationItem[], anchor: HTMLElement) => void): NodeView {
+function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () => number | undefined, labelFor: (items: CitationItem[]) => string | undefined, onSelect: (id: string, items: CitationItem[], anchor: HTMLElement) => void): NodeView {
   let node = initialNode
   const dom = document.createElement('button')
   dom.type = 'button'
@@ -1741,7 +1741,7 @@ function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
   dom.contentEditable = 'false'
   const updateDom = () => {
     const keys = Array.isArray(node.attrs.keys) ? node.attrs.keys : []
-    dom.textContent = String(node.attrs.rendered || `(${keys.join('; ')})`)
+    dom.textContent = labelFor(node.attrs.items ?? []) || String(node.attrs.rendered || `(${keys.join('; ')})`)
     dom.title = keys.map((key: string) => `@${key}`).join('; ')
     dom.setAttribute('aria-label', `Edit citation ${keys.map((key: string) => `@${key}`).join(', ')}`)
     dom.dataset.dmId = String(node.attrs.id)
@@ -4227,6 +4227,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const onInspectRawRef = useRef(onInspectRaw)
   const citationContextRef = useRef(onCitationContextMenu)
   citationContextRef.current = onCitationContextMenu
+  const citationLabelsRef = useRef(citationLabels)
+  citationLabelsRef.current = citationLabels
   const onCitationSelectRef = useRef(onCitationSelect)
   const onComputedValueSelectRef = useRef(onComputedValueSelect)
   const onReviewSelectionRef = useRef(onReviewSelectionChange)
@@ -6016,7 +6018,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             (cellId) => Boolean(renderOutputSourceRef.current) && cellsShownInOutputs(editorView.state.doc).has(cellId),
           ),
         raw_block: (node, editorView, getPos) => rawNodeView(node, editorView, getPos, () => !readOnlyRef.current, (nodeId) => onInspectRawRef.current?.(nodeId)),
-        citation: (node, editorView, getPos) => citationNodeView(node, editorView, getPos, (id, items, anchor) => onCitationSelectRef.current?.(id, items, anchor)),
+        citation: (node, editorView, getPos) => citationNodeView(node, editorView, getPos, items => citationLabelsRef.current?.[serializeCitationCluster(items)], (id, items, anchor) => onCitationSelectRef.current?.(id, items, anchor)),
         published_value: (node) => computedValueNodeView(node, () => codeCellStatusesRef.current, () => onComputedValueSelectRef.current, setComputedMenu),
         cross_reference: (node, editorView, getPos) => crossReferenceNodeView(node, editorView, getPos, () => !readOnlyRef.current),
         equation_inline: (node, editorView, getPos) => equationNodeView(node, editorView, getPos, false, () => !readOnlyRef.current,
