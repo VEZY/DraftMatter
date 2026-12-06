@@ -84,7 +84,7 @@ interface FootnoteRenderContext {
 }
 
 function renderInline(value: string, options: NativeHtmlExportOptions, footnotes?: FootnoteRenderContext) {
-  const token = /(\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]| {2,}\n|\\\n|\[[^\]\r\n]+\]\([^)\r\n]+\)|\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\]|`[^`\r\n]*`|\*\*[^*\r\n]+\*\*|\*[^*\r\n]+\*|\[\^[a-zA-Z0-9_.:-]+\]|\$[^$\r\n]+\$|@(?:fig|tbl|eq|sec)-[a-zA-Z0-9](?:[a-zA-Z0-9_.:-]*[a-zA-Z0-9])?)/g
+  const token = /(\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]| {2,}\n|\\\n|\[[^\]\r\n]+\]\([^)\r\n]+\)|\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\](?:\{\.narrative-citation\})?|`[^`\r\n]*`|\*\*[^*\r\n]+\*\*|\*[^*\r\n]+\*|\[\^[a-zA-Z0-9_.:-]+\]|\$[^$\r\n]+\$|@(?:fig|tbl|eq|sec)-[a-zA-Z0-9](?:[a-zA-Z0-9_.:-]*[a-zA-Z0-9])?)/g
   let html = ''
   let cursor = 0
   for (const match of value.matchAll(token)) {

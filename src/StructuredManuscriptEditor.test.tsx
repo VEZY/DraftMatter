@@ -1355,6 +1355,47 @@ print("result")
     expect(container.querySelector('.structured-citation')?.textContent).toContain('Vezy et al., 2024')
   })
 
+  it('offers the citation form menu only for a single work', async () => {
+    const menu = vi.fn()
+    await act(async () => root.render(
+      <StructuredManuscriptEditor source={'One [@vezy2024]. Two [@vezy2024; @perez2020].'} onChange={vi.fn()} onCitationContextMenu={menu} />,
+    ))
+    for (const citation of container.querySelectorAll('.structured-citation')) {
+      citation.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    }
+    expect(menu).toHaveBeenCalledTimes(1)
+    expect(menu.mock.calls[0][1]).toEqual({ citekey: 'vezy2024' })
+  })
+
+  it('word-selects only the adjacent citation and moves it over plain author–year text', async () => {
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    const editor = createRef<StructuredManuscriptEditorHandle>()
+    await act(async () => root.render(<StructuredManuscriptEditor ref={editor} source="Before [@peng2011] after. Replace (Peng, 2011) here." onChange={vi.fn()} />))
+    const view = setProps.mock.contexts[0] as EditorView
+    let pos = -1
+    view.state.doc.descendants((node, at) => { if (node.type === manuscriptSchema.nodes.citation) pos = at })
+    const before = view.state.doc.resolve(pos)
+    const after = view.state.doc.resolve(pos + 1)
+    for (const [anchor, head] of [[before, after], [after, before]]) {
+      expect(view.props.createSelectionBetween?.(view, anchor, head)).toBeInstanceOf(NodeSelection)
+    }
+    expect(view.props.createSelectionBetween?.(view, view.state.doc.resolve(pos - 2), after)).toBeNull()
+    await act(async () => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1)))
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, altKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(view.state.selection).toBeInstanceOf(NodeSelection)
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([pos, pos + 1])
+    const { dom } = view.serializeForClipboard(view.state.selection.content())
+    await act(async () => {
+      view.dispatch(view.state.tr.deleteSelection())
+      const start = 1 + view.state.doc.textContent.indexOf('(Peng, 2011)')
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, start + '(Peng, 2011)'.length)))
+      view.pasteHTML(dom.innerHTML, new Event('paste') as ClipboardEvent)
+    })
+    expect(editor.current?.source()).toContain('Before  after. Replace [@peng2011] here.')
+  })
+
   it('selects and replaces an existing citation without changing neighboring source', async () => {
     const changed: string[] = []
     const selected = vi.fn()

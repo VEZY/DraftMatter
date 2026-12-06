@@ -85,11 +85,11 @@ function parseStatus(review: string, id: string, fallback: SuggestionStatus): Su
 }
 
 function cleanCitation(section: string) {
-  const citationGroups = [...section.matchAll(/\[([^\]]*@[a-zA-Z0-9_:.+-]+[^\]]*)\]/g)]
+  const citationGroups = [...section.matchAll(/\[([^\]]*@[a-zA-Z0-9_:.+-]+[^\]]*)\](?:\{\.narrative-citation\})?/g)]
   const citationItems = citationGroups.flatMap((match) => parseCitationCluster(match[0]))
   const keys = citationKeys(citationItems)
   const citationInserted = keys.length > 1
-  const introduction = section.replace(/\s+\[(?:[^\]]*@[a-zA-Z0-9_:.+-]+[^\]]*)\]\s*$/, '').trim()
+  const introduction = section.replace(/\s+\[(?:[^\]]*@[a-zA-Z0-9_:.+-]+[^\]]*)\](?:\{\.narrative-citation\})?\s*$/, '').trim()
   return { introduction, citationInserted, citationKeys: keys, citationItems }
 }
 

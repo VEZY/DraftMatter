@@ -282,6 +282,7 @@ export async function renderCslDocument(options: CslRenderOptions): Promise<CslR
   const recordsByKey = new Map(options.records.map((record) => [record.citekey, record]))
   const clusters = options.clusters.map((cluster) => ({
     id: cluster.id,
+    ...(cluster.items[0]?.narrative ? { mode: 'Composite' as const } : {}),
     cites: normalizeCitationItems(cluster.items).flatMap((item) => {
       if (recordsByKey.has(item.citekey)) return [citationItemToCsl(item)]
       diagnostics.push({

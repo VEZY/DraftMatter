@@ -1,3 +1,4 @@
+import { parseCitationCluster, serializeCitationCluster } from './citation'
 import { describe, expect, it } from 'vitest'
 import { citationItemToCsl, citationRecordToCsl, renderCslDocument } from './cslRenderer'
 import type { CitationRecord } from './types'
@@ -24,6 +25,18 @@ const records: CitationRecord[] = [
 ]
 
 describe('CSL rendering', () => {
+  it('keeps a narrative citation linked after reopening the portable manuscript', async () => {
+    const items = [{ citekey: 'nguyen2021', narrative: true }]
+    const reopened = parseCitationCluster(serializeCitationCluster(items))
+    expect(reopened).toEqual(items)
+    const result = await renderCslDocument({
+      records, clusters: [{ id: 'sentence', items: reopened }],
+      style: 'draftmatter-author-date', locale: 'en-US',
+    })
+    expect(result.clusters.sentence).toBe('Nguyen et al. (2021)')
+    expect(result.bibliography.map(entry => entry.id)).toEqual(['nguyen2021'])
+  })
+
   it('converts records and semantic locators to CSL data', () => {
     expect(citationRecordToCsl(records[0])).toMatchObject({
       id: 'martin2024',

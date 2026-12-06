@@ -710,6 +710,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [citationOpen, setCitationOpen] = useState(false)
   const [citationSearchOpen, setCitationSearchOpen] = useState(false)
   const [citationPickerItems, setCitationPickerItems] = useState<CitationItem[]>([])
+  const [narrativeCitation, setNarrativeCitation] = useState(false)
   const [citationPickerTarget, setCitationPickerTarget] = useState<'legacy-cluster' | 'structured-selection' | 'structured-citation'>('legacy-cluster')
   const [structuredCitationSelection, setStructuredCitationSelection] = useState<{ id: string; items: CitationItem[]; anchor: HTMLElement } | null>(null)
   const [citationActiveIndex, setCitationActiveIndex] = useState(0)
@@ -905,7 +906,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [structuredOutline, setStructuredOutline] = useState<StructuredOutlineItem[]>([])
   const [activeOutlineId, setActiveOutlineId] = useState<string>()
   const [structuredReviewSelection, setStructuredReviewSelection] = useState<StructuredReviewSelection | null>(null)
-  const [reviewContextMenu, setReviewContextMenu] = useState<{ selection: StructuredReviewSelection; x: number; y: number }>()
+  const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
   const [openCommentRequest, setOpenCommentRequest] = useState(0)
   const [externalExportSource, setExternalExportSource] = useState<string>()
   const [submissionExportSource, setSubmissionExportSource] = useState<string>()
@@ -4517,7 +4518,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const addCommentFromContextMenu = () => {
-    if (!reviewContextMenu) return
+    if (!reviewContextMenu || !('selection' in reviewContextMenu)) return
     const native = window.getSelection()
     const range = native?.rangeCount && !native.isCollapsed ? native.getRangeAt(0).cloneRange() : undefined
     addCommentToSelection(reviewContextMenu.selection, range)
@@ -5483,6 +5484,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setInsertMenuOpen(false)
     setCommandOpen(false)
     const editingStructuredCitation = structuredMode && intent === 'edit' && structuredCitationSelection
+    setNarrativeCitation(Boolean((editingStructuredCitation ? editingStructuredCitation.items : structuredMode ? [] : citationItemsForDraft(draft))[0]?.narrative))
     setCitationPickerTarget(editingStructuredCitation ? 'structured-citation' : structuredMode ? 'structured-selection' : 'legacy-cluster')
     setCitationPickerItems(editingStructuredCitation ? editingStructuredCitation.items : structuredMode ? [] : citationItemsForDraft(draft))
     setCitationActiveIndex(0)
@@ -5667,34 +5669,37 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setToast('Select at least one source for the citation')
       return
     }
-    const selectedAcquisitions = transientAcquisitionRecords.filter((record) => citationPickerItems.some((item) => item.citekey === record.citekey))
+    const selectedItems = citationPickerItems.map((item) => ({
+      ...item, narrative: narrativeCitation, suppressAuthor: narrativeCitation ? false : item.suppressAuthor,
+    }))
+    const selectedAcquisitions = transientAcquisitionRecords.filter((record) => selectedItems.some((item) => item.citekey === record.citekey))
     const session = desktopSessionRef.current
-    const structuredCitationLabel = formatCitationCluster(mergeCitationRecords(citations, selectedAcquisitions), citationPickerItems)
+    const structuredCitationLabel = formatCitationCluster(mergeCitationRecords(citations, selectedAcquisitions), selectedItems)
     if (!session || collaborationSessionActiveRef.current || !selectedAcquisitions.length) {
       if (collaborationSessionActiveRef.current && collaborativeEditorBinding) {
-        const selected = mergeCitationRecords(citations, selectedAcquisitions).filter((record) => citationPickerItems.some((item) => item.citekey === record.citekey))
+        const selected = mergeCitationRecords(citations, selectedAcquisitions).filter((record) => selectedItems.some((item) => item.citekey === record.citekey))
         try { publishProjectResources(collaborativeEditorBinding.document, { images: [], citations: selected }) }
         catch (error) { setToast(`Citation could not be shared · ${readableError(error)}`); return }
       }
       if (selectedAcquisitions.length) setCitations((current) => mergeCitationRecords(current, selectedAcquisitions))
       if (citationPickerTarget === 'structured-selection') {
-        if (!structuredEditorRef.current?.insertCitation(citationPickerItems, structuredCitationLabel)) {
+        if (!structuredEditorRef.current?.insertCitation(selectedItems, structuredCitationLabel)) {
           setToast('Place the cursor in the manuscript before inserting a citation')
           return
         }
       } else if (citationPickerTarget === 'structured-citation') {
-        if (!structuredCitationSelection || !structuredEditorRef.current?.replaceCitation(structuredCitationSelection.id, citationPickerItems, structuredCitationLabel)) {
+        if (!structuredCitationSelection || !structuredEditorRef.current?.replaceCitation(structuredCitationSelection.id, selectedItems, structuredCitationLabel)) {
           setToast('That citation is no longer present in the manuscript')
           return
         }
-        setStructuredCitationSelection({ ...structuredCitationSelection, items: citationPickerItems })
+        setStructuredCitationSelection({ ...structuredCitationSelection, items: selectedItems })
       } else {
-        updateDraft(applyDraftCitationTransaction(draft, citationPickerItems))
+        updateDraft(applyDraftCitationTransaction(draft, selectedItems))
       }
       setCitationSearchOpen(false)
       setCitationQuery('')
-      setCitationEditKey(citationPickerItems[0].citekey)
-      setToast(`${citationPickerItems.length} source${citationPickerItems.length === 1 ? '' : 's'} in citation`)
+      setCitationEditKey(selectedItems[0].citekey)
+      setToast(`${selectedItems.length} source${selectedItems.length === 1 ? '' : 's'} in citation`)
       return
     }
 
@@ -5726,12 +5731,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const nextCitations = mergeCitationRecords(citations, canonicalRecords)
       const nextDraft: DraftState = citationPickerTarget !== 'legacy-cluster'
         ? draft
-        : { ...draft, ...applyDraftCitationTransaction(draft, citationPickerItems) }
-      const citationLabel = formatCitationCluster(nextCitations, citationPickerItems)
+        : { ...draft, ...applyDraftCitationTransaction(draft, selectedItems) }
+      const citationLabel = formatCitationCluster(nextCitations, selectedItems)
       const structuredSource = citationPickerTarget === 'structured-selection'
-        ? structuredEditorRef.current?.citationSource(citationPickerItems, citationLabel)
+        ? structuredEditorRef.current?.citationSource(selectedItems, citationLabel)
         : citationPickerTarget === 'structured-citation' && structuredCitationSelection
-          ? structuredEditorRef.current?.citationReplacementSource(structuredCitationSelection.id, citationPickerItems, citationLabel)
+          ? structuredEditorRef.current?.citationReplacementSource(structuredCitationSelection.id, selectedItems, citationLabel)
           : null
       if (citationPickerTarget !== 'legacy-cluster' && !structuredSource) {
         throw new Error('Place the cursor in the manuscript before inserting a citation.')
@@ -5762,7 +5767,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       replaceManuscriptSource(documentContent)
       setStructuredMode(citationPickerTarget !== 'legacy-cluster' || structuredMode)
       if (citationPickerTarget === 'structured-citation' && structuredCitationSelection) {
-        setStructuredCitationSelection({ ...structuredCitationSelection, items: citationPickerItems })
+        setStructuredCitationSelection({ ...structuredCitationSelection, items: selectedItems })
       }
       commitDraftHistory(savedDraft.draft)
       setDiagnostics(savedDraft.diagnostics)
@@ -5791,10 +5796,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }
       setCitationSearchOpen(false)
       setCitationQuery('')
-      setCitationEditKey(citationPickerItems[0].citekey)
+      setCitationEditKey(selectedItems[0].citekey)
       setSaveProblem('')
       setSaveState('saved')
-      setToast(`${result.acquired ? `${result.acquired} portable record${result.acquired === 1 ? '' : 's'} acquired` : 'Citation already acquired'} · ${citationPickerItems.length} source${citationPickerItems.length === 1 ? '' : 's'} in citation`)
+      setToast(`${result.acquired ? `${result.acquired} portable record${result.acquired === 1 ? '' : 's'} acquired` : 'Citation already acquired'} · ${selectedItems.length} source${selectedItems.length === 1 ? '' : 's'} in citation`)
     } catch (error) {
       const failure = normaliseHostFailure(error)
       if (failure.kind === 'conflict') {
@@ -6907,6 +6912,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               onSearchChange={setFindResult}
               searchRegions={documentSearchRegions}
               onInspectRaw={openSourceInspector}
+              onCitationContextMenu={canEditManuscript ? (id, item, point) => {
+                setCitationOpen(false)
+                setReviewContextMenu({ citation: { id, item }, ...point })
+              } : undefined}
               onCitationSelect={openStructuredCitationDetails}
               onComputedValueSelect={(name, anchor, action) => {
                 const resolved = computedValueSource(name, executableCellParse, retainedPublishedValueParse)
@@ -7403,17 +7412,26 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         <div
           className="editor-review-context-menu"
           role="menu"
-          aria-label="Review selection"
+          aria-label={'citation' in reviewContextMenu ? 'Citation form' : 'Review selection'}
           style={{
             left: Math.min(reviewContextMenu.x, Math.max(12, globalThis.innerWidth - 190)),
             top: Math.min(reviewContextMenu.y, Math.max(12, globalThis.innerHeight - 70)),
           }}
           onContextMenu={(event) => event.preventDefault()}
         >
-          <button type="button" role="menuitem" onClick={addCommentFromContextMenu}>
+          {'citation' in reviewContextMenu ? (
+            <button type="button" role="menuitem" autoFocus onClick={() => {
+              const { id, item } = reviewContextMenu.citation
+              const items = [{ ...item, narrative: !item.narrative, suppressAuthor: false }]
+              if (canEditManuscript) structuredEditorRef.current?.replaceCitation(id, items, formatCitationCluster(citations, items))
+              setReviewContextMenu(undefined)
+            }}>
+              Switch to {reviewContextMenu.citation.item.narrative ? 'parenthetical' : 'narrative'}
+            </button>
+          ) : <button type="button" role="menuitem" onClick={addCommentFromContextMenu}>
             <Icon name="message" size={15} />
             <span>Add comment</span>
-          </button>
+          </button>}
         </div>
       )}
 
@@ -8002,6 +8020,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               })}
               {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms, open Zotero, search Crossref, or import a bibliography file.</p></div>}
             </div>
+            <label className="citation-form-choice">Citation form{' '}
+              <select value={narrativeCitation ? 'narrative' : 'parenthetical'} onChange={(event) => setNarrativeCitation(event.target.value === 'narrative')}>
+                <option value="parenthetical">Parenthetical · (Author, year)</option>
+                <option value="narrative">Narrative · Author (year)</option>
+              </select>
+            </label>
             <div className="picker-footer">
               <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Select</span><span><kbd>⌘</kbd><kbd>↵</kbd> Confirm</span>
               <button onClick={() => bibliographyInputRef.current?.click()}><Icon name="book" size={12} /> Import</button>

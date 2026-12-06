@@ -534,11 +534,15 @@ export function formatCitationCluster(records: CitationRecord[], citationItems: 
           ? familyName(record.authors[0])
           : record.citekey
     const year = record.year ?? (item.suppressAuthor ? record.citekey : '')
+    if (items[0]?.narrative) {
+      const details = [year, item.locator, item.suffix].filter(Boolean).join(', ')
+      return [[item.prefix, author, details && `(${details})`].filter(Boolean).join(' ')]
+    }
     const core = item.suppressAuthor ? year : `${author}${year ? `, ${year}` : ''}`
     const prefixed = item.prefix ? `${item.prefix} ${core}` : core
     return [[prefixed, item.locator, item.suffix].filter(Boolean).join(', ')]
   })
-  return `(${labels.join('; ')})`
+  return items[0]?.narrative ? labels.join('; ') : `(${labels.join('; ')})`
 }
 
 export function searchCitations(records: CitationRecord[], query: string) {

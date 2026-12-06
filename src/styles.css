@@ -9440,3 +9440,17 @@ textarea:focus,
   outline: 2px dashed var(--review-delete, #a54f3d);
   outline-offset: -2px;
 }
+
+.structured-editor-content .structured-citation.ProseMirror-selectednode {
+  background: Highlight;
+  color: HighlightText;
+  outline: none;
+}
+
+/* WebKit also paints the native range around a selected inline atom.
+   The citation button already draws that selection inside its own bounds. */
+.structured-editor-content.ProseMirror-hideselection:has(.structured-citation.ProseMirror-selectednode)::selection,
+.structured-editor-content.ProseMirror-hideselection:has(.structured-citation.ProseMirror-selectednode) *::selection {
+  background: transparent;
+  color: inherit;
+}

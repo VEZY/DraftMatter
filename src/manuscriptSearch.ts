@@ -87,7 +87,7 @@ function* matchesIn(text: string, query: string, settings: ManuscriptSearchSetti
 export function manuscriptInlinePreview(value: string) {
   return value
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]\r\n]*?)@([a-zA-Z0-9_:.+-]+)([^\]\r\n]*)\]/g, '$1$2$3')
+    .replace(/\[([^\]\r\n]*?)@([a-zA-Z0-9_:.+-]+)([^\]\r\n]*)\](?:\{\.narrative-citation\})?/g, '$1$2$3')
     .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, '$1$2')
     .replace(/(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)/g, '$1$2')
     .replace(/`([^`]+)`/g, '$1')

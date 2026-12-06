@@ -57,7 +57,8 @@ function table(rows: string[][], alignments: TableAlignment[], numbers: Record<s
 
 function stripInlineMarkdown(value: string, options: DocxExportOptions) {
   return value
-    .replace(/\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\]/g, (cluster) => {
+    .replace(/\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\](?:\{\.narrative-citation\})?/g, (cluster) => {
+      if (/^\[@(?:fig|tbl|eq|sec)-[\w.:-]+\]$/.test(cluster)) return cluster.slice(1, -1)
       const citekeys = [...cluster.matchAll(/@([a-zA-Z0-9_:.+-]+)/g)].map((item) => item[1])
       return options.citationLabels?.[cluster] ?? '(' + citekeys.join('; ') + ')'
     })

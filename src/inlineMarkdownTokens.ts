@@ -10,7 +10,7 @@ const inlinePatterns: Array<[InlineCandidate['kind'], RegExp]> = [
   ['hard-break', / {2,}\r?\n|\\\r?\n/],
   ['anchor', /\[\]\{[^}\r\n]*\.dm-anchor[^}\r\n]*\}/],
   ['published-value', /\{\{([A-Za-z][A-Za-z0-9_.:-]{0,127})\}\}/],
-  ['citation', /\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\]/],
+  ['citation', /\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\](?:\{\.narrative-citation\})?/],
   ['link', /\[([^\]\r\n]+)\]\(([^)\s]+)(?:\s+["']([^"']*)["'])?\)/],
   ['strong-emphasis', /\*\*\*([^*\r\n]+)\*\*\*/],
   ['strong', /\*\*([^*\r\n]+)\*\*|__([^_\r\n]+)__/],

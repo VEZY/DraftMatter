@@ -18,7 +18,7 @@ import { Decoration, DecorationSet, EditorView, type MarkView, type NodeView } f
 import { baseKeymap, chainCommands } from 'prosemirror-commands'
 import { Mapping, ReplaceStep, Transform } from 'prosemirror-transform'
 import { ySyncPluginKey, yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror'
-import { serializeCitationCluster } from './citation'
+import { normalizeCitationItems, serializeCitationCluster } from './citation'
 import { formatCrossReferenceTarget, isCrossReferenceTarget } from './crossReference'
 import { parseRetainedPublishedValues } from './publishedValues'
 import { inferPublishedValueLanguage } from './publishedValueHints'
@@ -292,6 +292,7 @@ export interface StructuredManuscriptEditorProps {
   onDiagnostics?: (diagnostics: DocumentDiagnostic[]) => void
   onOutlineChange?: (outline: StructuredOutlineItem[]) => void
   onInspectRaw?: (nodeId: string) => void
+  onCitationContextMenu?: (id: string, item: CitationItem, point: { x: number; y: number }) => void
   onCitationSelect?: (id: string, items: CitationItem[], anchor: HTMLElement) => void
   onComputedValueSelect?: SelectComputedValue
   onReviewSelectionChange?: (selection: StructuredReviewSelection | null) => void
@@ -4170,6 +4171,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   onDiagnostics,
   onOutlineChange,
   onInspectRaw,
+  onCitationContextMenu,
   onCitationSelect,
   onComputedValueSelect,
   onReviewSelectionChange,
@@ -4223,6 +4225,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const onDiagnosticsRef = useRef(onDiagnostics)
   const onOutlineRef = useRef(onOutlineChange)
   const onInspectRawRef = useRef(onInspectRaw)
+  const citationContextRef = useRef(onCitationContextMenu)
+  citationContextRef.current = onCitationContextMenu
   const onCitationSelectRef = useRef(onCitationSelect)
   const onComputedValueSelectRef = useRef(onComputedValueSelect)
   const onReviewSelectionRef = useRef(onReviewSelectionChange)
@@ -5586,6 +5590,13 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       ? sharedReviewProjection(yXmlFragmentToProseMirrorRootNode(fragment, manuscriptSchema), parsed.document, reviewDecorationRef.current!)
       : withReviewWording(parsed.document, reviewDecorationRef.current!)
     const view = new EditorView(host, {
+      createSelectionBetween: (editor, anchor, head) => {
+        const start = anchor.pos < head.pos ? anchor : head
+        if (Math.abs(anchor.pos - head.pos) === 1 && start.nodeAfter?.type === manuscriptSchema.nodes.citation) {
+          return NodeSelection.create(editor.state.doc, start.pos)
+        }
+        return null
+      },
       state: editorState(projectedDocument, sharedPlugin, searchOptions()),
       editable: () => !readOnlyRef.current,
       attributes: {
@@ -5802,6 +5813,9 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             return true
           }
         }
+        if (slice.content.childCount && slice.content.content.every(node => node.isInline)
+          && slice.content.content.some(node => node.type === manuscriptSchema.nodes.citation)
+          && replaceAcrossWording(editor, slice.content)) return true
         if (plain && !/[\r\n]/.test(plain) && replaceAcrossWording(editor, plain)) return true
         if (readOnlyRef.current || suggestionModeRef.current || editor.state.selection.$from.parent.type.spec.code) return false
         const clipboard = event.clipboardData
@@ -5814,6 +5828,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       handleTextInput: (editor, from, to, text) => (from !== to && replaceAcrossWording(editor, text)) || typeMarkdown(editor, from, to, text),
       handleKeyDown: (editorView, event) => {
+        const { selection, doc } = editorView.state
+        if (selection.empty && event.shiftKey && !event.metaKey && !event.isComposing
+          && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+          const backward = event.key === 'ArrowLeft'
+          const adjacent = backward ? selection.$head.nodeBefore : selection.$head.nodeAfter
+          if (adjacent?.type === manuscriptSchema.nodes.citation) {
+            const position = backward ? selection.head - adjacent.nodeSize : selection.head
+            editorView.dispatch(editorView.state.tr.setSelection(NodeSelection.create(doc, position)))
+            return true
+          }
+        }
         const enter = event.key === 'Enter' && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey
         if (enter && !event.shiftKey && navigation.placeAtSelection(editorView)) return true
         const tracking = suggestionModeRef.current && !readOnlyRef.current
@@ -5952,7 +5977,6 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             return syncCollapsedCaret(editorView, native)
           }
         }
-        const selection = editorView.state.selection
         if (event.key === 'Enter' && !event.isComposing && selection instanceof NodeSelection
           && selection.node.type === manuscriptSchema.nodes.published_value && onComputedValueSelectRef.current) {
           const anchor = editorView.nodeDOM(selection.from)
@@ -6030,6 +6054,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     })
     const openReviewContextMenu = (event: MouseEvent) => {
       if (onComputedValueSelectRef.current && event.target instanceof Element && event.target.closest('[data-dm-node="published-value"]')) return
+      const button = event.target instanceof Element && event.target.closest('.structured-citation')
+      if (button && citationContextRef.current && !readOnlyRef.current) {
+        const node = view.state.doc.nodeAt(view.posAtDOM(button, 0))
+        const items = node && normalizeCitationItems(node.attrs.items, node.attrs.keys)
+        if (node?.type === manuscriptSchema.nodes.citation && items?.length === 1) {
+          event.preventDefault()
+          event.stopPropagation()
+          citationContextRef.current(String(node.attrs.id), items[0], { x: event.clientX, y: event.clientY })
+          return
+        }
+      }
       const target = wordingSelection(view) ?? semanticReviewTarget(view, event, sourceRef.current, metadataRef.current)
       if (!target || !onReviewContextMenuRef.current) return
       event.preventDefault()

@@ -68,6 +68,7 @@ export interface CitationItem {
   prefix?: string
   suffix?: string
   locator?: string
+  narrative?: boolean
   suppressAuthor?: boolean
 }
 

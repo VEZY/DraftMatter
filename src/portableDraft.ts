@@ -100,7 +100,7 @@ function patchCitationCluster(
 ) {
   if (!section || sameCitationItems(baseline.citationItems, citationItemsForDraft(draft))) return
   const sectionSource = source.slice(section.contentStart, section.end)
-  const matches = [...sectionSource.matchAll(/\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\]/g)]
+  const matches = [...sectionSource.matchAll(/\[[^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*\](?:\{\.narrative-citation\})?/g)]
   const citation = matches.at(-1)
   const replacement = serializeCitationCluster(citationItemsForDraft(draft))
   if (citation?.index !== undefined) {
