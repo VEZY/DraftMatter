@@ -264,3 +264,20 @@ for (const tracking of [false, true]) {
     }).toBe(true)
   })
 }
+
+test('highlights a wrapped suggestion without framing each line', async ({ page }) => {
+  const proposal = 'Recomputing a result requires the original inputs and analysis. Collecting new observations raises a different question. '
+    .repeat(3).trim()
+  const source = '# A paper\n\n## Introduction\n\nAn earlier observation.\n'
+  const start = source.indexOf('earlier')
+  const revised = createReviewChange(source, {
+    start, end: start + 'earlier observation'.length, kind: 'replace', proposal, author: alice,
+  }).document.source
+  await page.evaluate(s => localStorage.setItem('draftmatter.structured-source.v1', s), revised)
+  await page.reload()
+  await page.getByRole('button', { name: acceptName }).click()
+  const active = page.locator('.ProseMirror .dm-review-wording.dm-review-active')
+  await expect(active).toHaveCSS('background-color', 'rgb(230, 237, 244)')
+  await expect(active).toHaveCSS('outline-style', 'none')
+  expect(await active.evaluate(el => el.getClientRects().length)).toBeGreaterThan(1)
+})
