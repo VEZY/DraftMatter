@@ -78,7 +78,7 @@ import { PortableReviewItems } from './PortableReviewItems'
 import { AlignedReviewRail } from './AlignedReviewRail'
 import { SelectionCommentButton } from './SelectionCommentButton'
 import { ProjectChecksDialog, ProjectDiagnostics, prioritizeProjectDiagnostics, type ProjectCheckAction } from './ProjectDiagnostics'
-import { buildReviewQueue, currentReviewChange, nextChangeAfterDecision } from './reviewQueue'
+import { buildReviewQueue, isPendingReviewChange, nextChangeAfterDecision } from './reviewQueue'
 import { decidePortableSuggestion } from './sharedEditor/collaborativeReview'
 import { projectPortableReviewSource } from './reviewProjector'
 import { renderReviewReport } from './reviewExport'
@@ -2211,7 +2211,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     ? allReviewQueue
     : allReviewQueue.filter((item) => item.authorId === reviewAuthorFilter), [allReviewQueue, reviewAuthorFilter])
   const hasReviewChanges = reviewQueue.some((item) => item.kind === 'change' || item.kind === 'unplaced-change')
-  const toolbarChange = useMemo(() => currentReviewChange(reviewQueue, activeReviewId), [reviewQueue, activeReviewId])
+  const pendingReviewChanges = useMemo(() => reviewQueue.filter(isPendingReviewChange), [reviewQueue])
+  const [decisionTargetId, setDecisionTargetId] = useState<string>()
+  const decisionTarget = pendingReviewChanges.find(item => item.id === decisionTargetId)
+
+
   const activeReviewAnchorId = allReviewQueue.find((item) => item.id === activeReviewId)?.anchorId
     ?? reviewDocument.changes.find((change) => change.id === activeReviewId)?.anchorId
     ?? reviewDocument.threads.find((thread) => thread.id === activeReviewId)?.anchorId
@@ -4180,6 +4184,28 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return nextSource
   }
 
+  useEffect(() => {
+    if (!decisionTargetId) return
+    if (!decisionTarget || !manuscriptFileActive || sourceEditing || !canDecideReview) {
+      setDecisionTargetId(undefined)
+      return
+    }
+    const leaveReview = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.sequential-review-actions')) setDecisionTargetId(undefined)
+    }
+    const cancelShortcut = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.metaKey || event.ctrlKey) setDecisionTargetId(undefined)
+    }
+    window.addEventListener('pointerdown', leaveReview, true)
+    window.addEventListener('focusin', leaveReview, true)
+    window.addEventListener('keydown', cancelShortcut, true)
+    return () => {
+      window.removeEventListener('pointerdown', leaveReview, true)
+      window.removeEventListener('focusin', leaveReview, true)
+      window.removeEventListener('keydown', cancelShortcut, true)
+    }
+  }, [decisionTargetId, decisionTarget, manuscriptFileActive, sourceEditing, canDecideReview])
+
   const decideSuggestion = (changeId: string, action: 'accepted' | 'rejected', advance = false) => {
     if (!canDecideReview || !manuscriptFileActive || sourceEditing) return
     try {
@@ -4201,7 +4227,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         authorIds: reviewAuthorFilter === 'all' ? undefined : [reviewAuthorFilter],
       })
       const next = nextChangeAfterDecision(reviewQueue, queue, changeId)
+      setDecisionTargetId(next?.id)
       setActiveReviewId(next?.id)
+      if (next) setRailNavigation({ id: next.id })
       showReviewPanel()
       if (markupView === 'original' || markupView === 'final') setMarkupView('all')
       if (next) {
@@ -4219,6 +4247,22 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     } catch (error) {
       setToast(readableError(error))
     }
+  }
+
+  const reviewFromToolbar = (action: 'accepted' | 'rejected') => {
+    if (decisionTarget) {
+      decideSuggestion(decisionTarget.id, action, true)
+      return
+    }
+    const anchor = structuredEditorRef.current?.reviewAnchorAtCaret(new Set(pendingReviewChanges.map(item => item.anchorId)))
+    const first = pendingReviewChanges.find(item => item.anchorId === anchor) ?? pendingReviewChanges[0]
+    if (!first) return
+    if (markupView === 'original' || markupView === 'final') setMarkupView('all')
+    setDecisionTargetId(first.id)
+    setActiveReviewId(first.id)
+    setRailNavigation({ id: first.id })
+    showReviewPanel()
+    requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(first.anchorId))
   }
 
   const queueFileExport = (file: GeneratedFileExport) => {
@@ -6430,7 +6474,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   return (
     <>
     {manuscriptPicker}
-    <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
+    <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${decisionTarget ? 'reviewing-decision' : ''} ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
       {demoMode && <BrowserDemoNotice onStartTour={() => setExampleTourOpen(true)} />}
       <svg className="app-sketch-defs" aria-hidden="true">
         <defs>
@@ -6578,14 +6622,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   </select>
                 </label>
               </div>}
-              {manuscriptFileActive && canDecideReview && !sourceEditing && toolbarChange && (
+              {manuscriptFileActive && canDecideReview && !sourceEditing && pendingReviewChanges.length > 0 && (
                 <div className="sequential-review-actions" role="group" aria-label="Review tracked changes">
                   <button type="button" className="accept-change" aria-label="Accept and go to next change"
-                    data-tooltip="Accept and go to next change" onClick={() => decideSuggestion(toolbarChange.id, 'accepted', true)}>
+                    aria-description={decisionTarget ? undefined : "First click highlights the suggestion without deciding."}
+                    data-tooltip={decisionTarget ? "Accept and go to next change" : "Show next suggestion from cursor"} onClick={() => reviewFromToolbar('accepted')}>
                     <Icon name="check" size={16} />
                   </button>
                   <button type="button" className="reject-change" aria-label="Reject and go to next change"
-                    data-tooltip="Reject and go to next change" onClick={() => decideSuggestion(toolbarChange.id, 'rejected', true)}>
+                    aria-description={decisionTarget ? undefined : "First click highlights the suggestion without deciding."}
+                    data-tooltip={decisionTarget ? "Reject and go to next change" : "Show next suggestion from cursor"} onClick={() => reviewFromToolbar('rejected')}>
                     <Icon name="x" size={16} />
                   </button>
                 </div>

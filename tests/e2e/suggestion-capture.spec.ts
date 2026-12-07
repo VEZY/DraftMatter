@@ -1,4 +1,4 @@
-import { setTrackChanges, showWritingTools } from './writing-tools'
+import { decideFromToolbar, setTrackChanges, showWritingTools } from './writing-tools'
 import { selectRenderedTextWithMouse } from './rendered-selection'
 import { expect, test, type Locator } from '@playwright/test'
 
@@ -254,7 +254,7 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
         height: Math.ceil(Math.max(line.y + line.height, card.y + card.height)) - y + 8,
       } })
     }
-    await page.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(page.getByRole('button', { name: 'Accept and go to next change' }))
     await expect(passage).toHaveText('We recorded publication objects.')
     await expect(note).toHaveCount(0)
   })
@@ -275,7 +275,7 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
     await expect(note.locator('ins')).toHaveText('s')
     await page.keyboard.press('ControlOrMeta+Shift+z')
     await expect(note.locator('ins')).toHaveText('s!')
-    await page.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(page.getByRole('button', { name: 'Accept and go to next change' }))
     await expect(passage).toHaveText('We recorded publication objects!.')
   })
 
@@ -327,7 +327,7 @@ test.describe('DM-P4-02 rendered suggestion transactions', () => {
     const savedSource = () => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1') ?? '')
     await expect.poll(savedSource).toContain('***date***')
     await expect.poll(savedSource).toContain('dm-proposal-target')
-    await page.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(page.getByRole('button', { name: 'Accept and go to next change' }))
     const formatted = passage.locator('strong em, em strong')
     await expect.poll(() => formatted.evaluate(element => {
       const copy = element.cloneNode(true) as Element

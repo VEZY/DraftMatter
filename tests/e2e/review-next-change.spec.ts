@@ -11,7 +11,7 @@ const sections = (start: number) => Array.from({ length: 8 }, (_, i) =>
 
 function manuscript() {
   let source = [
-    '# Water in the canopy', 'The trial began in February.', ...sections(1),
+    '# Water in the canopy', '## Abstract {.unnumbered}', 'The trial began in February.', ...sections(1),
     'We monitored both sites through spring.', '## Results', 'Water loss increased under shade.',
     ...sections(9), '## Discussion', 'The measurements support a seasonal effect.',
   ].join('\n\n') + '\n'
@@ -61,9 +61,11 @@ test('decides each suggestion from the top bar in manuscript order and scrolls t
   const discussion = page.locator('.ProseMirror p').filter({ hasText: 'The measurements support' })
   const acceptBounds = await accept.boundingBox()
   const rejectBounds = await reject.boundingBox()
-  await expect(accept).toHaveAttribute('data-tooltip', acceptName)
-  await expect(reject).toHaveAttribute('data-tooltip', rejectName)
+  await expect(accept).toHaveAttribute('data-tooltip', 'Show next suggestion from cursor')
+  await expect(reject).toHaveAttribute('data-tooltip', 'Show next suggestion from cursor')
   await expect(results).not.toBeInViewport()
+  await accept.click()
+  await expect.poll(() => savedChanges(page)).toHaveLength(3)
   await accept.click()
   await expect.poll(() => savedChanges(page)).toEqual(['dm-change-loss', 'dm-change-season'])
   await expect(page.locator('.ProseMirror p').filter({ hasText: 'The trial began' })).toHaveText('The trial began in March.')
@@ -114,6 +116,7 @@ test('reviewing one author leaves the other author’s suggestions pending', asy
   const reject = page.getByRole('button', { name: rejectName, exact: true })
   await reject.click()
   await reject.click()
+  await reject.click()
   await expect.poll(() => savedChanges(page)).toEqual(['dm-change-loss'])
   const accept = page.getByRole('button', { name: acceptName, exact: true })
   await expect(accept).toBeHidden()
@@ -126,6 +129,7 @@ test('reviewing one author leaves the other author’s suggestions pending', asy
   await expect(accept).toBeVisible()
   await expect(reject).toBeVisible()
   await accept.click()
+  await accept.click()
   await expect.poll(() => savedChanges(page)).toEqual([])
 })
 
@@ -134,6 +138,7 @@ test('undo and redo restore the exact proposals in order across the toolbar, mar
   const lossCard = page.locator('[data-review-balloon="dm-change-loss"]')
   const date = page.locator('.ProseMirror p').filter({ hasText: 'The trial began' })
   const loss = page.locator('.ProseMirror p').filter({ hasText: 'Water loss' })
+  await page.getByRole('button', { name: acceptName }).click()
   await page.getByRole('button', { name: acceptName }).click()
   await expect(date).toHaveText('The trial began in March.')
   await expect(dateCard).toHaveCount(0)
@@ -184,6 +189,7 @@ test('an ordinary edit after accepting is undone first and a new edit clears red
   const date = page.locator('.ProseMirror p').filter({ hasText: 'The trial began' })
   const card = page.locator('[data-review-balloon="dm-change-date"]')
   await page.getByRole('button', { name: acceptName }).click()
+  await page.getByRole('button', { name: acceptName }).click()
   await expect(date).toHaveText('The trial began in March.')
   await selectRenderedTextWithMouse(page, date, 'March')
   await page.keyboard.type('April')
@@ -202,3 +208,59 @@ test('an ordinary edit after accepting is undone first and a new edit clears red
   await expect(card).toBeVisible()
   await expect(discussion).toContainText('Further observations.')
 })
+
+test('clicking the manuscript restarts review at the caret without deciding', async ({ page }) => {
+  const toolbar = page.getByRole('group', { name: 'Review tracked changes' })
+  const results = page.locator('.ProseMirror p').filter({ hasText: 'Water loss' })
+  await selectRenderedTextWithMouse(page, results, 'Water')
+  await page.keyboard.press('ArrowRight')
+  await toolbar.getByRole('button', { name: rejectName }).click()
+  const loss = page.locator('[data-review-balloon="dm-change-loss"]')
+  await expect(loss).toHaveCSS('outline-style', 'solid')
+  await expect.poll(() => savedChanges(page)).toHaveLength(3)
+  const abstract = page.locator('.ProseMirror p').filter({ hasText: 'The trial began' })
+  await selectRenderedTextWithMouse(page, abstract, 'trial')
+  await page.keyboard.press('ArrowRight')
+  await expect(loss).not.toHaveCSS('outline-style', 'solid')
+  await toolbar.getByRole('button', { name: acceptName }).click()
+  await expect(page.locator('[data-review-balloon="dm-change-date"]')).toHaveCSS('outline-style', 'solid')
+  await expect.poll(() => savedChanges(page)).toHaveLength(3)
+  await toolbar.getByRole('button', { name: rejectName }).click()
+  await expect.poll(() => savedChanges(page)).toEqual(['dm-change-loss', 'dm-change-season'])
+  await expect(loss).toHaveCSS('outline-style', 'solid')
+})
+
+for (const tracking of [false, true]) {
+  test(`append after the final period of a coauthor replacement with tracking ${tracking}`, async ({ page }) => {
+    const source = '# A paper\n\n## Abstract {.unnumbered}\n\nEarlier text. Old conclusion.\n\n## Introduction\n\nAnother paragraph.\n'
+    const from = source.indexOf('Old conclusion.')
+    const revised = createReviewChange(source, {
+      start: from, end: from + 'Old conclusion.'.length, kind: 'replace',
+      proposal: 'The new conclusion.', author: alice,
+    }).document.source
+    await page.evaluate(s => localStorage.setItem('draftmatter.structured-source.v1', s), revised)
+    await page.reload()
+    await setTrackChanges(page, tracking)
+    const wording = page.locator('.ProseMirror .dm-review-wording').first()
+    const point = await wording.evaluate(el => {
+      const text = el.lastChild!
+      const range = document.createRange()
+      range.setStart(text, text.textContent!.length - 1)
+      range.setEnd(text, text.textContent!.length)
+      const r = range.getBoundingClientRect()
+      return { x: r.right - 0.3, y: (r.top + r.bottom) / 2 }
+    })
+    await page.mouse.click(point.x, point.y)
+    await page.keyboard.type(' More text.')
+    const paragraph = page.locator('.ProseMirror p').filter({ hasText: 'Earlier text.' })
+    await expect(paragraph).toContainText('The new conclusion. More text.')
+    await expect(wording).toHaveText('The new conclusion.')
+    await expect.poll(async () => {
+      const saved = await page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1')!)
+      const changes = parseReviewMarkup(saved).changes
+      return changes.length === (tracking ? 2 : 1) && (tracking
+        ? changes.some(c => c.changeKind === 'insert' && !c.nestedTarget && c.proposal === ' More text.')
+        : saved.split('## Introduction')[0].includes(' More text.'))
+    }).toBe(true)
+  })
+}

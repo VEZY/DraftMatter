@@ -271,6 +271,7 @@ export interface StructuredManuscriptEditorHandle {
   insertTable: (rows?: number, columns?: number, caption?: string, label?: string) => boolean
   insertFigure: (source: string, alt: string, caption?: string, label?: string) => boolean
   scrollToNode: (id: string) => boolean
+  reviewAnchorAtCaret: (eligible: Set<string>) => string | undefined
   scrollToReviewAnchor: (anchorId: string) => boolean
   source: () => string
 }
@@ -496,6 +497,25 @@ function syncCollapsedCaret(view: EditorView, native: Selection | null) {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position)))
   }
   return true
+}
+
+// A click on the trailing half of the last glyph lands at the end of the
+// inline node in the browser. At a paragraph boundary it belongs to the prose.
+function placeAfterFinalWording(view: EditorView, event: MouseEvent) {
+  if (event.detail !== 1 || event.shiftKey || !view.dom.ownerDocument.getSelection()?.isCollapsed) return false
+  const coordinates = view.posAtCoords({ left: event.clientX, top: event.clientY })
+  if (!coordinates) return false
+  const hit = view.state.doc.resolve(coordinates.pos)
+  for (let depth = 1; depth <= hit.depth; depth++) {
+    if (hit.node(depth).type !== manuscriptSchema.nodes.review_wording) continue
+    const end = hit.end(depth)
+    if (hit.pos !== end || hit.after(depth) !== hit.end(depth - 1)
+      || hit.node(depth).lastChild?.type === manuscriptSchema.nodes.hard_break) continue
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, hit.after(depth))))
+    view.focus()
+    return true
+  }
+  return false
 }
 
 function restoreTrailingWordingCaret(view: EditorView, deletingBackward = false) {
@@ -1030,7 +1050,7 @@ function reviewDecorations(
     const commentClass = spansActiveThread ? ' dm-review-thread dm-review-active dm-review-proposal-comment' : ''
     const paragraphClass = isInsertion && record.proposal && proposalParagraphPrefix(record.proposal) ? ' dm-review-paragraph' : ''
     if (wordings.has(record.id)) {
-      shown.set(record.id, commentClass)
+      shown.set(record.id, commentClass + (active ? ' dm-review-active' : ''))
       nestedEdits.set(record.id, patches)
       for (const patch of patches) {
         const add = (item: NestedWordingPatch) => {
@@ -5227,6 +5247,31 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       element.scrollIntoView({ behavior: 'auto', block: 'center' })
       return true
     },
+    reviewAnchorAtCaret: (eligible) => {
+      const view = viewRef.current
+      if (!view) return undefined
+      const caret = view.state.selection.head
+      const ranges = new Map<string, { from: number; to: number }>()
+      view.state.doc.descendants((node, pos) => {
+        if (node.type !== manuscriptSchema.nodes.review_anchor && node.type !== manuscriptSchema.nodes.review_wording) return
+        const id = String(node.attrs.anchorId)
+        if (!eligible.has(id)) return
+        const range = ranges.get(id)
+        if (range) range.to = Math.max(range.to, pos + node.nodeSize)
+        else ranges.set(id, { from: pos, to: pos + node.nodeSize })
+      })
+      let nearest: string | undefined
+      let distance = Infinity
+      for (const [id, range] of ranges) {
+        if (range.to <= caret) continue
+        const delta = Math.max(0, range.from - caret)
+        if (delta < distance) {
+          nearest = id
+          distance = delta
+        }
+      }
+      return nearest
+    },
     scrollToReviewAnchor: (anchorId) => {
       const element = [...(hostRef.current?.querySelectorAll<HTMLElement>('[data-review-anchor]') ?? [])]
         .find((candidate) => candidate.dataset.reviewAnchor === anchorId && !candidate.classList.contains('dm-review-hidden-original'))
@@ -5662,6 +5707,15 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       handleDOMEvents: {
         beforeinput: (editorView, event) => {
+          const caret = editorView.state.selection
+          if (event.inputType === 'insertText' && event.data && event.cancelable && !event.isComposing
+            && !readOnlyRef.current && caret.empty && caret.$from.nodeBefore?.type === manuscriptSchema.nodes.review_wording
+            && caret.$from.parentOffset === caret.$from.parent.content.size
+            && caret.$from.nodeBefore.lastChild?.type !== manuscriptSchema.nodes.hard_break) {
+            event.preventDefault()
+            editorView.dispatch(editorView.state.tr.insertText(event.data))
+            return true
+          }
           if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
             // Leave embedded inputs to the browser or their own code editor.
             if (event.target instanceof Element && event.target.closest('input,textarea,.cm-editor')) return true
@@ -5735,6 +5789,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         },
         click: (editorView, event) => {
           if (navigation.place(editorView, event)) { event.preventDefault(); return true }
+          if (!readOnlyRef.current && placeAfterFinalWording(editorView, event)) return true
           if (wordingSelection(editorView)) return false
           if (event.target instanceof Element && event.target.closest('.structured-link-edit')) return true
           if (suggestionModeRef.current && !readOnlyRef.current && restoreTrailingWordingCaret(editorView)) return false

@@ -9460,3 +9460,12 @@ textarea:focus,
   background: transparent;
   color: inherit;
 }
+
+.reviewing-decision .structured-editor-content .dm-review-active:not(.dm-review-thread):not(.dm-review-hidden-original),
+.reviewing-decision .review-margin .portable-review-card.active {
+  outline: 2px solid #416b93;
+  outline-offset: 1px;
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
