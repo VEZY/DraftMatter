@@ -237,6 +237,7 @@ export function shouldRequestStructuredCommands(state: EditorState, event: Pick<
 
 export interface StructuredManuscriptEditorHandle {
   focus: () => void
+  clipboardAction: (action: 'copy' | 'cut' | 'paste') => Promise<boolean>
   captureTextSelection: () => void
   setSearch: (query: string, settings?: ManuscriptSearchSettings) => ManuscriptSearchState
   replaceSearch: (replacement: string, all?: boolean) => ManuscriptReplacementResult
@@ -297,7 +298,7 @@ export interface StructuredManuscriptEditorProps {
   onCitationSelect?: (id: string, items: CitationItem[], anchor: HTMLElement) => void
   onComputedValueSelect?: SelectComputedValue
   onReviewSelectionChange?: (selection: StructuredReviewSelection | null) => void
-  onReviewContextMenu?: (selection: StructuredReviewSelection, point: { x: number; y: number }) => void
+  onReviewContextMenu?: (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean }) => void
   onReviewAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void
   onCommandRequest?: () => void
   suggestionMode?: boolean
@@ -4884,6 +4885,26 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => viewRef.current?.focus(),
+    clipboardAction: async (action) => {
+      const view = viewRef.current
+      if (!view || (action !== 'copy' && readOnlyRef.current)) return false
+      view.focus()
+      if (action !== 'paste') return !view.state.selection.empty && view.dom.ownerDocument.execCommand(action)
+      const { selection, doc } = view.state
+      const clipboard = navigator.clipboard
+      if (!clipboard) return false
+      try {
+        const items = clipboard.read ? await clipboard.read() : []
+        const item = items.find(item => item.types.includes('text/html') || item.types.includes('text/plain'))
+        const html = item?.types.includes('text/html')
+        const text = item ? await (await item.getType(html ? 'text/html' : 'text/plain')).text() : await clipboard.readText()
+        if (!text || view.isDestroyed || readOnlyRef.current || doc !== view.state.doc || !selection.eq(view.state.selection)) return false
+        view.dispatch(closeHistory(view.state.tr))
+        return html ? view.pasteHTML(text) : view.pasteText(text)
+      } catch {
+        return false
+      }
+    },
     captureTextSelection: () => {
       const view = viewRef.current
       if (!view?.hasFocus() || view.composing || !(view.state.selection instanceof TextSelection)) return
@@ -6122,12 +6143,19 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return
         }
       }
+      if (!onReviewContextMenuRef.current || !(event.target instanceof Element)
+        || !view.dom.contains(event.target) || event.target.closest('input, textarea, button, a, .cm-editor')) return
+      const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+      const { from, to } = view.state.selection
+      if (hit && (from === to || hit.pos < from || hit.pos > to) && view.state.doc.resolve(hit.pos).parent.inlineContent) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, hit.pos)))
+      }
       const target = wordingSelection(view) ?? semanticReviewTarget(view, event, sourceRef.current, metadataRef.current)
-      if (!target || !onReviewContextMenuRef.current) return
+      if (!target && !event.target.closest('p,h1,h2,h3,h4,h5,h6')) return
       event.preventDefault()
       event.stopPropagation()
       onReviewSelectionRef.current?.(target)
-      onReviewContextMenuRef.current(target, { x: event.clientX, y: event.clientY })
+      onReviewContextMenuRef.current(target, { x: event.clientX, y: event.clientY, hasSelection: !view.state.selection.empty })
     }
     host.addEventListener('contextmenu', openReviewContextMenu, true)
     const readProposalSelection = () => {

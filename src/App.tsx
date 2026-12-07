@@ -940,7 +940,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [structuredOutline, setStructuredOutline] = useState<StructuredOutlineItem[]>([])
   const [activeOutlineId, setActiveOutlineId] = useState<string>()
   const [structuredReviewSelection, setStructuredReviewSelection] = useState<StructuredReviewSelection | null>(null)
-  const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
+  const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection | null; hasSelection: boolean } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
   const [openCommentRequest, setOpenCommentRequest] = useState(0)
   const [externalExportSource, setExternalExportSource] = useState<string>()
   const [submissionExportSource, setSubmissionExportSource] = useState<string>()
@@ -4575,7 +4575,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     } else setToast('Track changes off · edits apply directly')
   }
 
-  const openReviewContextMenu = (selection: StructuredReviewSelection, point: { x: number; y: number }) => {
+  const openReviewContextMenu = (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean }) => {
     setStructuredReviewSelection(selection)
     setReviewContextMenu({ selection, ...point })
   }
@@ -4596,7 +4596,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const addCommentFromContextMenu = () => {
-    if (!reviewContextMenu || !('selection' in reviewContextMenu)) return
+    if (!reviewContextMenu || !('selection' in reviewContextMenu) || !reviewContextMenu.selection) return
     const native = window.getSelection()
     const range = native?.rangeCount && !native.isCollapsed ? native.getRangeAt(0).cloneRange() : undefined
     addCommentToSelection(reviewContextMenu.selection, range)
@@ -7018,7 +7018,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 else setValueSelection({ name, anchor, cellId: resolved.cell?.id })
               }}
               onReviewSelectionChange={setStructuredReviewSelection}
-              onReviewContextMenu={canCommentReview ? openReviewContextMenu : undefined}
+              onReviewContextMenu={openReviewContextMenu}
               onReviewAnchorSelect={selectReviewAnchor}
               onCommandRequest={() => setCommandOpen(true)}
               suggestionMode={canSuggestReview && suggestionMode && markupView !== 'original' && markupView !== 'final'}
@@ -7510,8 +7510,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           aria-label={'citation' in reviewContextMenu ? 'Citation form' : 'Review selection'}
           style={{
             left: Math.min(reviewContextMenu.x, Math.max(12, globalThis.innerWidth - 190)),
-            top: Math.min(reviewContextMenu.y, Math.max(12, globalThis.innerHeight - 70)),
+            top: Math.min(reviewContextMenu.y, Math.max(12, globalThis.innerHeight - ('citation' in reviewContextMenu ? 70 : 345))),
           }}
+          onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         >
           {'citation' in reviewContextMenu ? (
@@ -7523,10 +7524,31 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             }}>
               Switch to {reviewContextMenu.citation.item.narrative ? 'parenthetical' : 'narrative'}
             </button>
-          ) : <button type="button" role="menuitem" onClick={addCommentFromContextMenu}>
-            <Icon name="message" size={15} />
-            <span>Add comment</span>
-          </button>}
+          ) : <>
+            {(['undo', 'redo'] as const).map(action => <button key={action} type="button" role="menuitem" disabled={!canEditManuscript}
+              onClick={() => { setReviewContextMenu(undefined); structuredEditorRef.current?.[action]() }}>
+              <Icon name={action} size={15} />{action === 'undo' ? 'Undo' : 'Redo'}
+            </button>)}
+            <hr />
+            {(['cut', 'copy', 'paste'] as const).map(action => <button key={action} type="button" role="menuitem"
+              disabled={(action !== 'copy' && !canEditManuscript) || (action !== 'paste' && !reviewContextMenu.hasSelection)}
+              onClick={async () => {
+                setReviewContextMenu(undefined)
+                if (!await structuredEditorRef.current?.clipboardAction(action)) {
+                  const key = { cut: 'X', copy: 'C', paste: 'V' }[action]
+                  setToast(`Use ${commandUsesMetaKey ? '⌘' : 'Ctrl+'}${key} to ${action} in the manuscript.`)
+                }
+              }}>{action[0].toUpperCase() + action.slice(1)}</button>)}
+            <hr />
+            {(['Bold', 'Italic'] as const).map(label => <button key={label} type="button" role="menuitem" disabled={!canEditManuscript}
+              onClick={() => {
+                setReviewContextMenu(undefined)
+                runStructuredCommand(editor => label === 'Bold' ? editor.toggleBold() : editor.toggleItalic(), label)
+              }}>{label === 'Bold' ? <b>Bold</b> : <i>Italic</i>}</button>)}
+            {canCommentReview && reviewContextMenu.selection && <button type="button" role="menuitem" onClick={addCommentFromContextMenu}>
+              <Icon name="message" size={15} />Add comment
+            </button>}
+          </>}
         </div>
       )}
 
