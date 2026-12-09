@@ -8,6 +8,8 @@ RUN npm ci
 COPY index.html vite.config.ts tsconfig.app.json ./
 COPY LICENSE ./
 COPY src ./src
+COPY website/githubReleases.ts ./website/githubReleases.ts
+COPY examples/draftmatter-software-paper ./examples/draftmatter-software-paper
 COPY public ./public
 COPY integrations ./integrations
 
