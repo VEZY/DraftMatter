@@ -94,6 +94,7 @@ describe('DraftMatter website', () => {
   }
 
   it('offers the uploaded installers from a public combined prerelease at the bookmarked website path', async () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Unknown platform')
     const version = '0.1.0-alpha.8'
     const tag = `server-v${version}`
     const release = githubRelease(tag, [
