@@ -243,3 +243,102 @@ test('continues sign-in when an email verification returns in a separate tab', a
   expect(exchangedCodes).toEqual(['mock-authorization-code'])
   expect(apiRequests).toEqual(['/api/session', '/api/account/identity'])
 })
+
+test('pending author connects Zenodo after registration and can disconnect later', async ({page, context}) => {
+  await page.addInitScript(service => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
+  await mockIdentityProvider(page, 'create')
+  await mockPendingAccount(page, true)
+  let connected = false
+  let completions = 0
+  await page.route(serviceUrl + '/api/account/zenodo**', async route => {
+    const headers = {...cors, 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS'}
+    const request = route.request()
+    if (request.method() === 'OPTIONS') return route.fulfill({status: 204, headers})
+    expect(request.headers().authorization).toBe('Bearer mock-account-token')
+    const endpoint = new URL(request.url()).pathname
+    if (endpoint.endsWith('/connect')) {
+      const url = new URL('https://zenodo.org/oauth/authorize')
+      url.searchParams.set('redirect_uri', new URL('/settings/zenodo/callback', page.url()).href)
+      url.searchParams.set('state', 'isolated-test-state')
+      return route.fulfill({headers, json: {url: url.href}})
+    }
+    if (endpoint.endsWith('/complete')) {
+      expect(request.postDataJSON()).toEqual({state: 'isolated-test-state', code: 'test-zenodo-code'})
+      connected = true; completions++
+    }
+    if (request.method() === 'DELETE') connected = false
+    return route.fulfill({headers, json: {available: true, connected, environment: 'production'}})
+  })
+  await context.route('https://zenodo.org/oauth/authorize**', route => {
+    const params = new URL(route.request().url()).searchParams
+    const callback = new URL(params.get('redirect_uri')!)
+    callback.searchParams.set('code', 'test-zenodo-code'); callback.searchParams.set('state', params.get('state')!)
+    return route.fulfill({contentType:'text/html', body: '<a href="' + callback.href + '">Authorize DraftMatter</a>'})
+  })
+  await page.goto('/')
+  await page.getByRole('button', {name:'Register',exact:true}).click()
+  await expect(page.getByRole('heading', {name:'Awaiting an invitation'})).toBeVisible()
+  await page.getByRole('link', {name:'Connect Zenodo in settings'}).click()
+  const popup = context.waitForEvent('page')
+  await page.getByRole('button', {name:'Connect Zenodo',exact:true}).click()
+  await (await popup).getByRole('link', {name:'Authorize DraftMatter'}).click()
+  await expect(page.getByRole('button', {name:'Disconnect Zenodo'})).toBeEnabled()
+  await page.getByRole('link', {name:'Author profile'}).click()
+  await page.getByRole('link', {name:'Password and connections'}).click()
+  await page.getByRole('button', {name:'Disconnect Zenodo'}).click()
+  await expect(page.getByRole('button', {name:'Connect Zenodo',exact:true})).toBeEnabled()
+  expect(completions).toBe(1)
+})
+
+test('editor obtains Zenodo consent on first use and publishes only after an explicit click', async ({page, context}) => {
+  await page.addInitScript(service => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
+  await mockIdentityProvider(page)
+  let connected = false, publications = 0
+  await page.route(serviceUrl + '/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'OPTIONS') return route.fulfill({status: 204, headers: cors})
+    if (path === '/config') return route.fulfill({headers: cors, json: {oidc: publicOidc}})
+    expect(request.headers().authorization).toBe('Bearer mock-account-token')
+    let json: unknown
+    if (path === '/api/session') json = {userId:'ada', displayName:'Ada', email:'ada@example.test'}
+    else if (path === '/api/workspaces') json = {workspaces: []}
+    else if (path === '/api/account/zenodo/connect') {
+      const url = new URL('https://zenodo.org/oauth/authorize')
+      url.searchParams.set('redirect_uri', new URL('/settings/zenodo/callback', page.url()).href)
+      url.searchParams.set('state', 'test-publish-state')
+      json = {url: url.href}
+    } else if (path === '/api/account/zenodo/complete') {
+      expect(request.postDataJSON()).toEqual({state:'test-publish-state',code:'test-authorization'})
+      connected = true; json = {connected}
+    } else if (path === '/api/account/zenodo') json = {available: true, connected, environment:'production'}
+    else if (path === '/api/account/zenodo/publish') {
+      expect(connected).toBeTruthy()
+      expect(request.postDataJSON().html).toMatch(/^<!doctype html>/)
+      publications++
+      json = {doi:'10.5281/zenodo.42',record:'https://zenodo.org/records/42', reader:'https://papers.example.test/10.5281/zenodo.42'}
+    } else return route.fulfill({status:404,headers:cors,json:{}})
+    return route.fulfill({headers:cors,json})
+  })
+  await context.route('https://zenodo.org/oauth/authorize**', route => {
+    const callback = new URL(new URL(route.request().url()).searchParams.get('redirect_uri')!)
+    callback.searchParams.set('state','test-publish-state'); callback.searchParams.set('code','test-authorization')
+    return route.fulfill({contentType:'text/html', body:'<a href="' + callback.href + '">Authorize DraftMatter</a>'})
+  })
+  await page.goto('/')
+  await page.getByRole('button', {name:'Sign in',exact:true}).click()
+  await expect(page.getByRole('heading', {name:'Drafts',exact:true})).toBeVisible()
+  await page.evaluate(() => { history.pushState({}, '', '/?example=complete'); dispatchEvent(new PopStateEvent('popstate')) })
+  await page.getByRole('button', {name:'Export',exact:true}).click()
+  await page.getByRole('checkbox', {name:/Require current/}).uncheck()
+  await page.getByRole('button', {name:/Publish to Zenodo/}).click()
+  const dialog = page.getByRole('dialog', {name:'Publish a preprint'})
+  const popup = context.waitForEvent('page')
+  await dialog.getByRole('button', {name:'Connect Zenodo'}).click()
+  await (await popup).getByRole('link', {name:'Authorize DraftMatter'}).click()
+  await expect(dialog.getByRole('button', {name:'Publish preprint'})).toBeEnabled()
+  expect(publications).toBe(0)
+  await dialog.getByRole('button', {name:'Publish preprint'}).click()
+  await expect(page.getByRole('dialog', {name:'Preprint published'})).toContainText('10.5281/zenodo.42')
+  expect(publications).toBe(1)
+})

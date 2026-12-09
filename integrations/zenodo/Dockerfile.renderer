@@ -1,0 +1,18 @@
+FROM node:24.22.3-bookworm-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
+
+FROM node:24.22.3-bookworm-slim
+WORKDIR /app
+COPY --from=dependencies /app/node_modules/playwright/ node_modules/playwright/
+COPY --from=dependencies /app/node_modules/playwright-core/ node_modules/playwright-core/
+COPY --from=dependencies /app/node_modules/parse5/ node_modules/parse5/
+COPY --from=dependencies /app/node_modules/entities/ node_modules/entities/
+ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/ms-playwright DM_RENDER_BIND=0.0.0.0 HOME=/tmp
+RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium && chmod -R a+rX /ms-playwright
+COPY src/publicationPrintLines.ts src/publicationScreenLines.mjs src/
+COPY public/draftmatter-pencil-lockup.svg public/
+COPY integrations/zenodo/renderer-server.mjs integrations/zenodo/renderer-smoke.mjs integrations/zenodo/render.mjs integrations/zenodo/passive-html.mjs integrations/zenodo/
+USER node
+CMD ["node", "integrations/zenodo/renderer-server.mjs"]

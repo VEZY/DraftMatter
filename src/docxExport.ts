@@ -32,7 +32,7 @@ export interface DocxExportOptions extends PublicationAssetOptions {
 
 interface DocxImage { name: string; bytes: Uint8Array; mimeType: string; relationshipId: string }
 interface DocxLink { target: string; relationshipId: string }
-interface DocxRenderOptions extends DocxExportOptions { images: DocxImage[]; links: DocxLink[] }
+interface DocxRenderOptions extends DocxExportOptions { images: DocxImage[]; links: DocxLink[]; bookmarks: Map<string, number> }
 
 function xml(value: string) {
   return value
@@ -63,14 +63,13 @@ function stripInlineMarkdown(value: string, options: DocxExportOptions) {
       return options.citationLabels?.[cluster] ?? '(' + citekeys.join('; ') + ')'
     })
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/@(fig|tbl|eq|sec)-[a-zA-Z0-9](?:[a-zA-Z0-9_.:-]*[a-zA-Z0-9])?/g, (reference) => options.objectLabels?.[reference.slice(1)] ?? formatCrossReferenceTarget(reference))
 }
 
 function inlineRuns(value: string, numbers: Record<string, number>, options?: DocxRenderOptions, properties = ''): string {
   const runs: string[] = []
   const plain = (text: string) => `<w:r>${properties ? `<w:rPr>${properties}</w:rPr>` : ''}<w:t xml:space="preserve">${xml(text)}</w:t></w:r>`
   let cursor = 0
-  const pattern = /\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]| {2,}\n|\\\n|`[^`\r\n]+`|\*\*[^*\r\n]+\*\*|\*[^*\r\n]+\*|\$[^$\r\n]+\$|\[[^\]\r\n]+\]\([^)\r\n]+\)|\[\^[a-zA-Z0-9_.:-]+\]/g
+  const pattern = /\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]| {2,}\n|\\\n|`[^`\r\n]+`|\*\*[^*\r\n]+\*\*|\*[^*\r\n]+\*|\$[^$\r\n]+\$|\[[^\]\r\n]+\]\([^)\r\n]+\)|\[\^[a-zA-Z0-9_.:-]+\]|@(?:fig|tbl|eq|sec)-[a-zA-Z0-9](?:[a-zA-Z0-9_.:-]*[a-zA-Z0-9])?/g
   for (const match of value.matchAll(pattern)) {
     const start = match.index ?? 0
     if (start > cursor) runs.push(plain(value.slice(cursor, start)))
@@ -82,7 +81,12 @@ function inlineRuns(value: string, numbers: Record<string, number>, options?: Do
     else if (raw.startsWith('**')) runs.push(inlineRuns(raw.slice(2, -2), numbers, options, `${properties}<w:b/>`))
     else if (raw.startsWith('*')) runs.push(inlineRuns(raw.slice(1, -1), numbers, options, `${properties}<w:i/>`))
     else if (raw.startsWith('$')) runs.push(publicationOfficeMath(raw.slice(1, -1)))
-    else if (link) {
+    else if (raw.startsWith('@')) {
+      const label = raw.slice(1)
+      const bookmark = options?.bookmarks.get(label)
+      const content = plain(options?.objectLabels?.[label] ?? formatCrossReferenceTarget(label))
+      runs.push(bookmark === undefined ? content : `<w:hyperlink w:anchor="dmObject${bookmark}">${content}</w:hyperlink>`)
+    } else if (link) {
       const target = link[2].replace(/\s+["'][^"']*["']$/, '')
       if (options && isSafePortableLinkDestination(target) && /^https?:\/\//i.test(target)) {
         let reference = options.links.find((candidate) => candidate.target === target)
@@ -100,10 +104,12 @@ function inlineRuns(value: string, numbers: Record<string, number>, options?: Do
   return runs.join('') || plain('')
 }
 
-function paragraphWithFootnotes(value: string, numbers: Record<string, number>, style?: string, alignment?: TableAlignment, options?: DocxRenderOptions) {
+function paragraphWithFootnotes(value: string, numbers: Record<string, number>, style?: string, alignment?: TableAlignment, options?: DocxRenderOptions, label?: string) {
   const propertyContent = `${style ? `<w:pStyle w:val="${style}"/>` : ''}${alignment ? `<w:jc w:val="${alignment}"/>` : ''}`
   const properties = propertyContent ? `<w:pPr>${propertyContent}</w:pPr>` : ''
-  return `<w:p>${properties}${inlineRuns(value, numbers, options)}</w:p>`
+  const bookmark = label ? options?.bookmarks.get(label) : undefined
+  const content = inlineRuns(value, numbers, options)
+  return `<w:p>${properties}${bookmark === undefined ? content : `<w:bookmarkStart w:id="${bookmark}" w:name="dmObject${bookmark}"/>${content}<w:bookmarkEnd w:id="${bookmark}"/>`}</w:p>`
 }
 
 function publicationBylineParagraphs(metadata: PublicationMetadata) {
@@ -172,7 +178,7 @@ function documentBody(source: string, diagnostics: DocxExportDiagnostic[], optio
       index += 1
       continue
     }
-    const heading = line.match(/^(#{1,6})\s+(.+?)(?:\s+\{#[^}]+\})?\s*$/)
+    const heading = line.match(/^(#{1,6})\s+(.+?)(?:\s+\{(?:[.#][a-zA-Z])[^}]*\})?\s*$/)
     if (heading) {
       parts.push(paragraphWithFootnotes(stripInlineMarkdown(heading[2], options), resolvedFootnotes.numbers, `Heading${Math.min(heading[1].length, 3)}`, undefined, options))
       index += 1
@@ -219,7 +225,7 @@ function documentBody(source: string, diagnostics: DocxExportDiagnostic[], optio
       const captionText = caption?.captionMarkdown || figure.alt
       const drawing = imageParagraph(source, figure.alt, options)
       if (drawing) parts.push(drawing)
-      parts.push(paragraphWithFootnotes(`${number ? `Figure ${number}. ` : ''}${stripInlineMarkdown(captionText, options)}${drawing ? '' : ` — ${reference}`}`, resolvedFootnotes.numbers, 'Caption', undefined, options))
+      parts.push(paragraphWithFootnotes(`${number ? `Figure ${number}. ` : ''}${stripInlineMarkdown(captionText, options)}${drawing ? '' : ` — ${reference}`}`, resolvedFootnotes.numbers, 'Caption', undefined, options, attributes?.match(/(?:^|\s)#([a-zA-Z][\w.:-]*)/)?.[1]))
       if (!drawing) diagnostics.push({
         code: 'figure-reference',
         level: 'warning',
@@ -242,7 +248,7 @@ function documentBody(source: string, diagnostics: DocxExportDiagnostic[], optio
       if (caption) index += 1
       const unnumbered = isExplicitlyUnnumbered(caption?.sourceAttributes)
       const number = unnumbered ? undefined : ++counters.table
-      if (number || caption) parts.push(paragraphWithFootnotes(`${number ? `Table ${number}.` : ''}${caption ? `${number ? ' ' : ''}${stripInlineMarkdown(caption.captionMarkdown, options)}` : ''}`, resolvedFootnotes.numbers, 'Caption', undefined, options))
+      if (number || caption) parts.push(paragraphWithFootnotes(`${number ? `Table ${number}.` : ''}${caption ? `${number ? ' ' : ''}${stripInlineMarkdown(caption.captionMarkdown, options)}` : ''}`, resolvedFootnotes.numbers, 'Caption', undefined, options, caption?.label ?? undefined))
       parts.push(table(rows, alignments, resolvedFootnotes.numbers, options))
       continue
     }
@@ -319,16 +325,17 @@ export function renderDocxExport(source: string, options: DocxExportOptions = {}
     throw new Error('DOCX export accepts only a clean DraftMatter projection without review storage markers.')
   }
   const publicationSource = projectComputationsForPublication(source)
-  const objectLabels = Object.fromEntries(numberedManuscriptObjects(parseStructuredManuscript(publicationSource).document)
+  const objects = numberedManuscriptObjects(parseStructuredManuscript(publicationSource).document)
+  const objectLabels = Object.fromEntries(objects
     .filter((object) => object.label && object.number)
     .map((object) => [object.label!, `${object.kind === 'figure' ? 'Figure' : object.kind === 'table' ? 'Table' : 'Equation'} ${object.number}`]))
-  const renderOptions: DocxRenderOptions = { ...options, objectLabels, images: [], links: [] }
+  const renderOptions: DocxRenderOptions = { ...options, objectLabels, images: [], links: [], bookmarks: new Map(objects.flatMap((object, index) => object.label && (object.kind === 'figure' || object.kind === 'table') ? [[object.label, index + 1] as const] : [])) }
   const diagnostics: DocxExportDiagnostic[] = []
   const rendered = documentBody(publicationSource, diagnostics, renderOptions)
   const metadata = parsePublicationMetadata(publicationSource)
   const hasFootnotes = rendered.footnotes.length > 0
   const footnotesContent = hasFootnotes ? footnotesXml(rendered.footnotes, renderOptions) : ''
-  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"><w:body>${rendered.body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"><w:body>${rendered.body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:lnNumType w:countBy="1" w:start="1" w:restart="continuous"/></w:sectPr></w:body></w:document>`
   const created = new Date(0).toISOString()
   const creator = metadata.authors.length ? metadata.authors.join('; ') : 'DraftMatter'
   const core = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:creator>${xml(creator)}</dc:creator><cp:lastModifiedBy>DraftMatter</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${created}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${created}</dcterms:modified><dc:description>Clean resolved manuscript export. DraftMatter review records and Word tracked changes are not included.</dc:description></cp:coreProperties>`

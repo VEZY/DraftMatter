@@ -798,6 +798,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [saveProblem, setSaveProblem] = useState('')
   const [toast, setToast] = useState('')
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  const projectWindowDialog = useRef<HTMLDialogElement>(null)
+  const [projectWindowError, setProjectWindowError] = useState('')
   const [projectFilesOpen, setProjectFilesOpen] = useState(false)
   const [gitPanelOpen, setGitPanelOpen] = useState(false)
   const [gitInitializationReview, setGitInitializationReview] = useState<{ root: string; manuscriptPath: string; plan: GitInitializationPlan; suggestedPaths: string[]; discoveryNotice?: string }>()
@@ -823,10 +825,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [builtInProject, setBuiltInProject] = useState<BuiltInExampleId | null>(() =>
     initialExperience === 'browser-new' ? null : savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
   )
-  const [projectChecksOpen, setProjectChecksOpen] = useState(false)
-  const [agentIntegrationOpen, setAgentIntegrationOpen] = useState(false)
   const { files: completeExampleProjectFiles, urls: completeExampleAssetUrls, references: completeExampleReferences } =
     builtInExamples[builtInProject ?? 'inspectable-paper']
+  const [projectChecksOpen, setProjectChecksOpen] = useState(false)
+  const [agentIntegrationOpen, setAgentIntegrationOpen] = useState(false)
   const [agentIntegrationStatus, setAgentIntegrationStatus] = useState<AgentIntegrationStatus>()
   const [agentIntegrationTrust, setAgentIntegrationTrust] = useState<ExecutionTrustStatus>()
   const [agentIntegrationBusy, setAgentIntegrationBusy] = useState(false)
@@ -2286,8 +2288,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         ? desktopHost.available ? 'shared-desktop' : 'shared-browser'
         : 'portable-browser'
   const openInDesktopHref = executionBoundaryKind === 'shared-browser'
-    ? desktopLaunchUrl(window.location.href)
+    ? desktopLaunchUrl(new URL(window.location.pathname, window.location.origin).href)
     : null
+  const [desktopHandoffRequested, setDesktopHandoffRequested] = useState(false)
   const setupCells = executableCells.filter(isSetupCell)
   const setupCell = setupCells[0]
   const panelManagedCells = executableCells.filter(isPanelManagedCell).sort((left, right) => (
@@ -4466,13 +4469,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const [assets, formatted] = await Promise.all([readPublicationAssets(projection.source), preparePublicationCitations(projection.source, structuredClone(citations), citationStyle, citationLocale)])
       const assetProblem = requireFreshPublication ? await publicationAssetFreshnessProblem(assets, executionCellStates) : undefined
       if (assetProblem) throw new Error(assetProblem)
-      const html = renderNativeHtmlExport(projection.source, { title: draft.title, ...formatted, assets, requireAssets: true, lineNumbers: true })
+      const html = renderNativeHtmlExport(projection.source, { title: draft.title, ...formatted, assets, requireAssets: true, lineNumbers: true, passive: kind !== 'html' })
       const base = filename.replace(/\.(qmd|md)$/i, '')
       if (kind === 'zenodo') {
         const metadata = parsePublicationMetadata(projection.source)
         const byline = buildPublicationByline(metadata.authorDetails, metadata.authors)
         if (!byline.authors.length) throw new Error('Add an author before publishing.')
-        setSandboxPaper({ title: metadata.title || draft.title, authors: byline.authors.map(author => author.name), html })
+        setSandboxPaper({ title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
         setExportOpen(false)
         return
       }
@@ -5328,15 +5331,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         path: file.path,
         bytes: [...encoder.encode(file.content)],
       })))
-    }
-    const copiedImages = [...new Map([...browserProjectImages, ...sharedResources.images].map((image) => [image.path, image])).values()]
-      .filter((image) => !builtInProject || !completeExampleProjectFiles.some((file) => file.path === image.path))
       for (const { manifest } of exampleRuns(builtInProject)) {
         await desktopHost.saveExecutionManifest({
           root: project.root, cellId: manifest.cellId,
           content: serializeExecutionManifest(manifest), expectedHash: null,
         })
       }
+    }
+    const copiedImages = [...new Map([...browserProjectImages, ...sharedResources.images].map((image) => [image.path, image])).values()]
+      .filter((image) => !builtInProject || !completeExampleProjectFiles.some((file) => file.path === image.path))
     if (copiedImages.length) {
       await desktopHost.seedProjectFiles(project.root, copiedImages.map((image) => ({ path: image.path, bytes: [...base64ToBytes(image.base64)] })))
     }
@@ -6555,6 +6558,20 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <Icon name="chevronDown" size={14} />
             </button>
             <span className="document-state visually-hidden" aria-live="polite">{documentSaveLabel}</span>
+            <dialog ref={projectWindowDialog} aria-labelledby="project-window-title">
+              <h2 id="project-window-title">Open another project</h2>
+              <p>Where would you like to browse your papers?</p>
+              <button onClick={() => { projectWindowDialog.current?.close(); void leaveEditor(onNavigateHome) }}>This window</button>
+              <button onClick={async () => {
+                try {
+                  if (isTauri()) await invoke('open_project_library_window')
+                  else window.open('/', '_blank', 'noopener,noreferrer')
+                  projectWindowDialog.current?.close()
+                } catch { setProjectWindowError('Could not open a new window. Try again or choose this window.') }
+              }}>New window</button>
+              <button onClick={() => projectWindowDialog.current?.close()}>Cancel</button>
+              {projectWindowError && <p role="alert">{projectWindowError}</p>}
+            </dialog>
             {projectMenuOpen && (
               <div className="project-menu popover">
                 <div className="project-menu-current">
@@ -6568,6 +6585,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                         : 'Portable manuscript · saved in this browser'}</small></span>
                 </div>
                 <div className="project-menu-actions">
+                  {onNavigateHome && <button onClick={() => {
+                    setProjectMenuOpen(false)
+                    setProjectWindowError('')
+                    projectWindowDialog.current?.showModal()
+                  }}><Icon name="folder" size={16} /><span><strong>Open another project…</strong><small>Browse your papers</small></span></button>}
                   {desktopHost.available ? (
                     <>
                       <button onClick={() => void openDesktopProject()} disabled={projectBusy}><Icon name="folder" size={16} /><span><strong>{projectBusy ? 'Opening project…' : 'Open project folder…'}</strong><small>Manuscript, figures, tables, and references</small></span></button>
@@ -6604,6 +6626,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         </button>
 
         <div className="topbar-actions">
+          {openInDesktopHref && <div className="desktop-handoff">
+            <a href={openInDesktopHref} onClick={() => setDesktopHandoffRequested(true)}>Open in Desktop</a>
+            {desktopHandoffRequested && <div className="desktop-handoff-help" role="status">
+              <span>Follow your browser’s prompt to open DraftMatter.</span>
+              <a href="https://www.draftmatter.eu/#download" target="_blank" rel="noopener noreferrer">Need the desktop app? Download it</a>
+              <button type="button" onClick={() => setDesktopHandoffRequested(false)}>Dismiss</button>
+            </div>}
+          </div>}
           <div className="topbar-primary-workspaces">
             {structuredMode && <button
               data-tooltip={`Code & computation · ${codeWorkspaceState}`} className={`topbar-code-workspace compact-tool ${executionWorkspaceOpen ? 'active' : ''} ${desktopSession ? '' : 'browser-view-only'}`.trim()}
@@ -6693,7 +6723,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {runAllFeedback}
                 <label className="export-freshness-policy"><input type="checkbox" checked={requireFreshPublication} onChange={(event) => setRequireFreshPublication(event.target.checked)} /><span><strong>Require current computed results</strong><small>Block publication when a computed value, figure, or table is missing or stale</small></span></label>
                 {publishedPdfUrl(publicationMetadata.preprintDoi) && <a href={publishedPdfUrl(publicationMetadata.preprintDoi)} target="_blank" rel="noreferrer">Open published PDF</a>}
-                {import.meta.env.VITE_DM_ZENODO_SANDBOX && canEditManuscript && <button onClick={() => void exportPublication('zenodo')}><span><strong>Publish to Zenodo…</strong><small>Sandbox test deposit</small></span><Icon name="arrowRight" /></button>}
+                {(import.meta.env.VITE_DM_ZENODO_SANDBOX || (!demoMode && collaborationSession?.state === 'ready')) && canEditManuscript && <button onClick={() => void exportPublication('zenodo')}><span><strong>Publish to Zenodo…</strong><small>{import.meta.env.VITE_DM_ZENODO_SANDBOX ? 'Sandbox test deposit' : 'Publish a public preprint'}</small></span><Icon name="arrowRight" /></button>}
                 <button onClick={openSubmissionPreparation}><span><strong>Journal submission…</strong><small>Check and package manuscript files</small></span><Icon name="arrowRight" /></button>
                 <button onClick={() => exportPublication('html')}><span><strong>Web page</strong><small>Clean, styled, and self-contained</small></span><Icon name="arrowRight" /></button>
                 <button onClick={() => exportPublication('pdf')}><span><strong>PDF</strong><small>Print-ready manuscript</small></span><Icon name="arrowRight" /></button>
@@ -6714,7 +6744,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
         </div>
       </header>
-      {sandboxPaper && <ZenodoSandboxDialog paper={sandboxPaper} onPublished={doi => {
+      {sandboxPaper && (import.meta.env.VITE_DM_ZENODO_SANDBOX || collaborationSession?.client) && <ZenodoSandboxDialog client={import.meta.env.VITE_DM_ZENODO_SANDBOX ? undefined : collaborationSession?.client ?? undefined} paper={sandboxPaper} onPublished={doi => {
         if (!manuscriptEditAllowedRef.current) return
         const source = storePreprintDoi(manuscriptSourceRef.current, doi)
         updateStructuredManuscript(collaborativeEditorBinding?.publishPortableSource?.(source) ?? source)

@@ -16,6 +16,7 @@ export function publishedValueDomAttributes(node: ProseMirrorNode, status: strin
     'data-name': name,
     'data-status': status,
   }
+  if (cellId) attributes['data-cell'] = cellId
   if (language) attributes['data-language'] = language
   if (status === 'missing') {
     const hint = publishedValueUnavailableHint(name, language ?? undefined)
@@ -239,7 +240,18 @@ const nodes: Record<string, NodeSpec> = {
     group: 'inline',
     atom: true,
     selectable: true,
-    parseDOM: [{ tag: 'span[data-dm-node="published-value"]' }],
+    parseDOM: [{
+      tag: 'span[data-dm-node="published-value"]',
+      getAttrs(dom) {
+        const name = dom.getAttribute('data-name')
+        if (!name || !/^[A-Za-z_][\w.-]*$/.test(name)) return false
+        return {
+          name, rendered: dom.textContent || 'Value unavailable',
+          cellId: dom.getAttribute('data-cell'), language: dom.getAttribute('data-language'),
+          status: dom.getAttribute('data-status') || 'missing',
+        }
+      },
+    }],
     toDOM: (node) => ['span', publishedValueDomAttributes(node), node.attrs.rendered],
     leafText: (node) => node.attrs.rendered,
   },

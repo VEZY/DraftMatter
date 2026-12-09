@@ -1,3 +1,5 @@
+import papers/{$DM_PAPERS_SITE:off}.caddy
+
 (draftmatter_app) {
 	root * /srv/draftmatter
 	encode zstd gzip
@@ -68,6 +70,16 @@
 	}
 	handle /metrics* {
 		respond "Not found" 404
+	}
+	@zenodoPublish {
+		method POST
+		path /api/account/zenodo/publish
+	}
+	handle @zenodoPublish {
+		request_body {
+			max_size 25165824
+		}
+		reverse_proxy collaboration:1234
 	}
 	@filePart {
 		method PUT

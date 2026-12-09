@@ -157,6 +157,17 @@ jobs:
         timeout-minutes: 15
         run: node scripts/rehearse-single-host.mjs --env-file "$RUNNER_TEMP/draftmatter-rehearsal/runtime.env" --skip-build
 
+      - name: Build and verify the optional preprint renderer
+        run: |
+          docker build --platform linux/amd64 --file integrations/zenodo/Dockerfile.renderer \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.source=https://github.com/VEZY/DraftMatter \
+            --tag draftmatter-zenodo-renderer:${{ github.sha }} .
+          docker run --rm --init --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --security-opt seccomp=./deploy/single-host/zenodo/browser-seccomp.json \
+            --tmpfs /tmp:rw,noexec,nosuid,size=192m --shm-size=128m --memory=768m --pids-limit=192 --cpus=1.5 \
+            draftmatter-zenodo-renderer:${{ github.sha }} node integrations/zenodo/renderer-smoke.mjs
+
       - name: Export exact tested server images
         if: inputs.export-server-images
         env:
@@ -164,7 +175,7 @@ jobs:
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
           node scripts/prepare-server-release.mjs export-tested-images "$RUNNER_TEMP/server-images"
-          docker save draftmatter-collaboration:${{ github.sha }} draftmatter-web:${{ github.sha }} draftmatter-operator:${{ github.sha }} | gzip -1 > "$RUNNER_TEMP/server-images/images.tar.gz"
+          docker save draftmatter-collaboration:${{ github.sha }} draftmatter-web:${{ github.sha }} draftmatter-operator:${{ github.sha }} draftmatter-zenodo-renderer:${{ github.sha }} | gzip -1 > "$RUNNER_TEMP/server-images/images.tar.gz"
 
       - name: Retain tested images only for this release run
         if: inputs.export-server-images

@@ -121,7 +121,12 @@ test.describe('DM-P7-05 article-sized rendered dogfood', () => {
     expect(html).toContain('<table id="tbl-julia-predictions">')
     expect(html).toContain('18.4 %')
     expect(html).toContain('drought treatment reduced canopy expansion by 18.4%')
-    expect(html).not.toMatch(/cell-python|cell-r-|cell-julia|write_text|writeLines|@publish|\.dm-anchor|\.draftmatter-reviews|<script/)
+    const observer = await readFile(new URL('../../src/publicationScreenLines.mjs', import.meta.url), 'utf8')
+    const nonce = html.match(/script-src 'nonce-([0-9a-f]+)'/)?.[1]
+    expect(nonce).toBeTruthy()
+    const layoutScript = `<script type="module" nonce="${nonce}">${observer}\nobservePublicationLines(document)\n</script>`
+    expect(html).toContain(layoutScript)
+    expect(html.replace(layoutScript, '')).not.toMatch(/cell-python|cell-r-|cell-julia|write_text|writeLines|@publish|\.dm-anchor|\.draftmatter-reviews|<script/)
 
     await page.getByRole('button', { name: 'Export' }).click()
     await page.getByRole('button', { name: /^PDF/ }).click()

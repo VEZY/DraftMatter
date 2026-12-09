@@ -385,6 +385,8 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
         notifications: 'SELECT workspace_id,project_id,kind,created_at,read_at FROM draftmatter_notifications WHERE user_id=$1',
         activity: 'SELECT workspace_id,action,occurred_at FROM draftmatter_audit_events WHERE actor_id=$1',
         uploads: 'SELECT workspace_id,project_id,path,size,state,created_at FROM draftmatter_project_files WHERE created_by=$1',
+        zenodoConnections: 'SELECT environment, encrypted_tokens IS NOT NULL AS connected FROM draftmatter_zenodo_connections WHERE user_id=$1',
+        zenodoDeposits: "SELECT environment, job->>'id' AS record_id, job->>'doi' AS doi, job->>'done' AS verified FROM draftmatter_zenodo_deposits WHERE user_id=$1",
         onboarding: 'SELECT completed_task_ids,dismissed,updated_at FROM draftmatter_user_onboarding WHERE user_id=$1',
         closure: 'SELECT requested_at FROM draftmatter_account_closures WHERE user_id=$1',
       }

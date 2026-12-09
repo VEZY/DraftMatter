@@ -145,7 +145,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const home = (preferredWorkspaceId?: string) => (
     <>
       <Home
-        onSettings={() => navigate({ destination: 'settings', section: 'profile' })}
+        onSettings={(section = 'profile') => navigate({ destination: 'settings', section })}
         preferredWorkspaceId={preferredWorkspaceId}
         onOpenDraft={openDraft}
         onNewDraft={() => { setNewDraftLocation('collaborative'); setNewDraftOpen(true) }}

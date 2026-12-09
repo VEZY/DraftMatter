@@ -68,6 +68,12 @@ export function sanitizePreviewSvg(source: string): string {
   if (document.querySelector('parsererror') || document.documentElement.localName !== 'svg') throw new Error('This SVG could not be read.')
   for (const element of Array.from(document.querySelectorAll('*'))) {
     if (!svgElements.has(element.localName) || element.namespaceURI !== 'http://www.w3.org/2000/svg') { element.remove(); continue }
+    // Plotting devices such as svglite store bar and text colours in inline CSS.
+    // Copy only literal paint values into SVG attributes before discarding CSS.
+    for (const declaration of (element.getAttribute('style') ?? '').split(';')) {
+      const paint = /^\s*(fill|stroke)\s*:\s*(#[0-9a-f]{6}|#[0-9a-f]{3}|none)\s*$/i.exec(declaration)
+      if (paint) element.setAttribute(paint[1].toLowerCase(), paint[2])
+    }
     for (const attribute of Array.from(element.attributes)) {
       const value = attribute.value.trim()
       if (!svgAttributes.has(attribute.name) || /[<>\\\u0000-\u001f]|(?:https?:|data:|javascript:|\/\/)/i.test(value)

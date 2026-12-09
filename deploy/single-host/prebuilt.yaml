@@ -9,3 +9,7 @@ services:
     build: !reset null
     image: ${DM_WEB_IMAGE:?Set the immutable web image from release.env}
     platform: linux/amd64
+  # Packaging replaces this development default with the tested registry digest.
+  zenodo-renderer:
+    image: ${DM_ZENODO_RENDERER_IMAGE:-draftmatter-zenodo-renderer:unconfigured}
+    platform: linux/amd64

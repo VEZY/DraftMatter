@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { WorkspaceAccessError, type ProjectCapability } from '../../src/collaboration/workspaceService'
-import { createCollaborationHttpApi } from './httpApi'
+import { createCollaborationHttpApi, type CollaborationHttpApiOptions } from './httpApi'
 import { CollaborationOperationsDashboard } from './operations'
 import { IdentityAdmission } from './identityAdmission'
 
-function fixture(options: { identityAdmission?: IdentityAdmission; registrationEnabled?: boolean; orcidLinkingEnabled?: boolean; identitySecurity?: { requiredAlphaRole: string | null; emailVerificationRequired: boolean } } = {}) {
+function fixture(options: { zenodo?: CollaborationHttpApiOptions['zenodo']; identityAdmission?: IdentityAdmission; registrationEnabled?: boolean; orcidLinkingEnabled?: boolean; identitySecurity?: { requiredAlphaRole: string | null; emailVerificationRequired: boolean } } = {}) {
   const workspaces = {
+    accountIdentity: vi.fn(async () => ({userId:'pending', email:'pending@example.test', displayName:'Pending',subject:'pending',sessionId:'session-pending'})),
     getCurrentIdentity: vi.fn(async () => ({ userId: 'owner', displayName: 'Owner Researcher', email: 'owner@example.test' })),
     getOnboardingProgress: vi.fn(async () => ({ completedTaskIds: ['create-or-open' as const], dismissed: false })),
     updateOnboardingProgress: vi.fn(async (_token: string, progress: { completedTaskIds: Array<'create-or-open'>; dismissed: boolean }) => ({ ...progress, updatedAt: '2026-07-23T00:00:00.000Z' })),
@@ -54,6 +55,7 @@ function fixture(options: { identityAdmission?: IdentityAdmission; registrationE
   const onProjectRestored = vi.fn()
   const api = createCollaborationHttpApi({
     workspaces,
+    zenodo: options.zenodo,
     entitlements: { get: vi.fn(async () => ({
       workspaceId: 'forest',
       plan: 'research-team',
@@ -96,6 +98,23 @@ function request(path: string, options: RequestInit = {}) {
 }
 
 describe('collaboration HTTP API', () => {
+  it('allows pending accounts to connect Zenodo and reserves publication for admitted accounts', async () => {
+    const zenodo = {
+      status: vi.fn(), connect: vi.fn(async () => ({url:'https://zenodo.org/oauth/authorize'})),
+      complete: vi.fn(), disconnect: vi.fn(), publish: vi.fn(),
+    }
+    const {api,workspaces}=fixture({zenodo})
+    const path='/api/account/zenodo'
+    expect((await api(request(path))).status).toBe(401)
+    const options={method:'POST',headers:{authorization:'Bearer test-token'}}
+    expect((await api(request(path+'/connect',options))).status).toBe(200)
+    expect(zenodo.connect).toHaveBeenCalledWith('pending')
+    workspaces.getCurrentIdentity.mockRejectedValue(new WorkspaceAccessError('alpha_access_pending','Awaiting an invitation'))
+    expect((await api(request(path+'/publish',options))).status).toBe(403)
+    await expect(api.authorizeBinaryRequest(request(path+'/publish',options))).rejects.toMatchObject({code:'alpha_access_pending'})
+    expect(zenodo.publish).not.toHaveBeenCalled()
+  })
+
   it('serves readiness and aggregate metrics without exposing tenant identifiers', async () => {
     const { api, readiness } = fixture()
     const ready = await api(request('/health/ready'))

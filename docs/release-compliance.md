@@ -119,7 +119,7 @@ all jobs succeed and manual review is complete; CI never publishes automatically
 - Git uses fixed argument lists, bounded/redacted diagnostics, disabled repository hooks and filesystem monitors, no force/rewrite/discard operation, fast-forward-only pull, and explicit push.
 - DraftMatter refuses Git operations when the repository or worktree configuration, including its included files, defines a `clean`, `smudge`, or `process` filter command. User and system Git filters remain available. Status and diffs show changes to a submodule's recorded commit. Inspect edits to files inside the submodule by opening it as a separate repository. History and checkpoint diffs display commit contents without invoking a signature verifier.
 - External renderers accept only a clean projection. Quarto uses `quarto pandoc`, not `quarto render`; DraftMatter execution classes are removed before process launch.
-- Native HTML escapes raw HTML, rejects active asset schemes, contains no scripts, and is governed by the desktop CSP while inside DraftMatter.
+- Native HTML escapes manuscript-supplied HTML and rejects active asset schemes. Numbered standalone exports include a fixed, offline layout module to number the rendered lines. The print and hosted deposit inputs contain only static markup.
 - Native DOCX contains resolved clean content and does not claim Word tracked-change round-trip. Relative figure paths produce a visible diagnostic.
 - Opening and reopening never executes code, initializes Git, changes branches, contacts remotes, or runs an external renderer.
 

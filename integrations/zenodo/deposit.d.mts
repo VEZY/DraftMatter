@@ -1,0 +1,34 @@
+export interface Paper {
+  html: string
+  title: string
+  authors: Array<string | { name: string; orcid?: string; affiliations?: string[] }>
+}
+export interface Publication {
+  doi: string
+  reader: string
+  record: string
+}
+export interface Job {
+  id: number
+  path: string
+  bucket: string
+  doi?: string
+  done?: boolean
+}
+export class PublicationInputError extends Error {}
+export class DepositError extends Error {
+  status: number
+}
+export class ReaderUnavailable extends Error {}
+export function createDeposit(config: {
+  production?: boolean
+  readerOrigin: string
+  localOrigin?: string
+  request?: typeof fetch
+  artifacts(paper: Omit<Paper, 'authors'> & { authors: string[] }, result: Publication, version: string): Promise<{ html: string; pdf: Uint8Array }>
+}): (params: {
+  token: string
+  paper: Paper
+  load(key: string): Promise<Job | undefined>
+  save(key: string, job: Job): Promise<void>
+}) => Promise<Publication>

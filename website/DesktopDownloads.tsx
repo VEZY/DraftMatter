@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { detectDownloadPlatform } from './downloadPlatform'
 import { Icon } from '../src/Icon'
 import { publicDesktopRelease, releasesUrl, repositoryUrl, type DesktopDownloadRelease } from './githubReleases'
 
@@ -13,6 +14,15 @@ const platformHelp: Record<string, string> = {
 export function DesktopDownloads() {
   const heading = useRef<HTMLHeadingElement>(null)
   const [state, setState] = useState<DownloadState>({ status: 'loading' })
+
+  const [device, setDevice] = useState<Awaited<ReturnType<typeof detectDownloadPlatform>>>({})
+  const [download, setDownload] = useState<{ label: string; url: string }>()
+
+  useEffect(() => {
+    let active = true
+    void detectDownloadPlatform(navigator).then(device => { if (active) setDevice(device) })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     const previousTitle = document.title
@@ -37,22 +47,36 @@ export function DesktopDownloads() {
     }
   }, [])
 
+  const groups = state.status === 'ready' ? state.release.groups : []
+  const deviceGroup = groups.find(group => group.platform === device.platform)
+  const preferred = deviceGroup?.installers.filter(installer => installer.processor === device.processor)
+  const renderGroups = (items: typeof groups) => <div className="downloads-platforms">
+    {items.map(({ platform, installers }) => <section key={platform} aria-label={platform}>
+      <h2>{platform}</h2>
+      <p>{platformHelp[platform]}</p>
+      <ul>{installers.map(({ processor, format, url }) => {
+        const label = `${platform} for ${processor} (${format})`
+        return <li key={url}>
+          <a href={url} aria-label={`Download ${label}`} target="_blank" rel="noopener noreferrer"
+            onClick={() => setDownload({ label, url })}>
+            <span>{processor}<small>{format}</small></span><Icon name="download" size={16} />
+          </a>
+        </li>
+      })}</ul>
+    </section>)}
+  </div>
   return <section id="download" className="desktop-downloads" aria-labelledby="downloads-title">
     <h1 id="downloads-title" ref={heading} tabIndex={-1}>Download DraftMatter Desktop</h1>
     <p className="downloads-intro">Write and run computations on your computer. You can work on local papers without an account.</p>
     {state.status === 'ready' ? <>
       <div className="downloads-version"><strong>Version {state.release.version}</strong><a href={state.release.url}>Release notes</a></div>
-      <div className="downloads-platforms">
-        {state.release.groups.map(({ platform, installers }) => <section key={platform} aria-label={platform}>
-          <h2>{platform}</h2>
-          <p>{platformHelp[platform]}</p>
-          <ul>{installers.map(({ processor, format, url }) => <li key={url}>
-            <a href={url} aria-label={`Download ${platform} for ${processor} (${format})`}>
-              <span>{processor}<small>{format}</small></span><Icon name="download" size={16} />
-            </a>
-          </li>)}</ul>
-        </section>)}
-      </div>
+      {download && <p className="downloads-state" role="status">
+        Download requested for {download.label}. GitHub may take a moment to respond. <a href={download.url} target="_blank" rel="noopener noreferrer">Retry download</a>
+      </p>}
+      {deviceGroup ? <>
+        {renderGroups([{ ...deviceGroup, installers: preferred?.length ? preferred : deviceGroup.installers }])}
+        <details className="downloads-other"><summary>Other installers</summary>{renderGroups(groups)}</details>
+      </> : renderGroups(groups)}
     </> : <p className="downloads-state" role="status">
       {state.status === 'loading' && 'Checking published installers…'}
       {state.status === 'empty' && 'The first desktop installers will appear here when they are published.'}

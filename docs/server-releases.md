@@ -59,8 +59,9 @@ Publication runs the existing collaboration CI on the exact workflow commit:
 browser/service tests, real PostgreSQL and S3 fixtures, image builds, offline
 operator initialization, and the complete login/file-sharing/restart/encrypted
 backup/restore rehearsal. The rehearsal uses those already-built images with
-`--skip-build`. It must pass before the three images are exported as a short-lived
-artifact of that run.
+`--skip-build`. The release also builds the optional Zenodo renderer and runs a
+PDF export with its production Chromium sandbox. These checks must pass before
+the four images are exported as a short-lived artifact of that run.
 
 Only the publication job has package and repository write permissions. It loads
 that artifact, checks its source labels, image IDs and Linux amd64 architecture,
@@ -69,11 +70,12 @@ then promotes those same image IDs to:
 - `ghcr.io/vezy/draftmatter-collaboration`
 - `ghcr.io/vezy/draftmatter-web`
 - `ghcr.io/vezy/draftmatter-operator`
+- `ghcr.io/vezy/draftmatter-zenodo-renderer`
 
 Each gets `sha-FULL_COMMIT` and the explicit version tag. Registry manifests are
-checked against the tested image IDs. The public `server-release.json` records
-immutable `@sha256:` references; installation uses those digests, not mutable
-tags. For an OCI provenance index or Docker manifest list, publication verifies
+checked against the tested image IDs. Installation uses the immutable `@sha256:`
+references in the manifest and prebuilt Compose file. For an OCI provenance
+index or Docker manifest list, publication verifies
 the single Linux amd64 child against the tested configuration and records that
 platform image's digest. There is no `latest` image or automatic VPS deployment.
 
@@ -83,7 +85,7 @@ for the installer review. Both paths use the `server-vVERSION` tag and mark
 the release as a prerelease, including when the version has no prerelease suffix.
 
 New GHCR packages are private by default. After the first publication, the
-repository owner must set all three package pages to **Public** for the intended
+repository owner must set all four package pages to **Public** for the intended
 anonymous pulls on the VPS. If access is denied, check package visibility and
 repository association; never treat authentication errors as an absent tag and
 overwrite it. The workflow itself does not alter account-level package settings.
@@ -91,7 +93,7 @@ overwrite it. The workflow itself does not alter account-level package settings.
 If publication fails partway through, do not reuse the version or overwrite
 images. Inspect the failed phase, preserve any partial release for diagnosis,
 and publish a new reviewed source commit with a new version. A complete release
-manifest is produced only after all three image pushes and registry checks pass.
+manifest is produced only after all four image pushes and registry checks pass.
 
 ## Install a chosen version
 
@@ -99,8 +101,10 @@ The published release provides:
 
 - `draftmatter-server-VERSION.tar.gz`: public deployment templates and operator
   helpers from that exact committed source, with a `draftmatter-server/` prefix.
-- `server-release.json`: version, source commit, platform, and the three image
-  digests; an identical copy is included in the archive.
+- `server-release.json`: version, source commit, platform, and the three core
+  image digests. An identical copy is included in the archive. The optional
+  renderer digest is in `deploy/single-host/zenodo/renderer.env` in that archive.
+  Its `prebuilt.yaml` already pins this image for the `zenodo` Compose profile.
 - `SHA256SUMS`: checksums of the downloaded archive and standalone manifest.
 
 Download all three files from the same explicit GitHub release into one folder.

@@ -15,7 +15,7 @@ COPY integrations ./integrations
 
 # Generic release: public deployment settings arrive at container startup.
 ENV VITE_DM_RUNTIME_PUBLIC_CONFIG=true
-RUN npm run check && npx vite build
+RUN npm run check && npx vite build && npm run build:papers
 
 FROM caddy:2.11.9-alpine AS caddy
 RUN if getcap /usr/bin/caddy | grep -q .; then setcap -r /usr/bin/caddy; fi
@@ -29,6 +29,8 @@ COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY --from=caddy /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /app/dist /srv/draftmatter
 COPY deploy/production/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/dist-papers /srv/draftmatter-papers
+COPY deploy/production/papers/ /etc/caddy/papers/
 COPY deploy/production/routes.caddy /etc/caddy/routes.caddy
 COPY deploy/production/public-config.mjs /opt/draftmatter/deploy/production/public-config.mjs
 COPY src/publicConfigurationModel.mjs /opt/draftmatter/src/publicConfigurationModel.mjs

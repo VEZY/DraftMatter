@@ -1,5 +1,7 @@
 import { citationLabelRuns } from './citation'
 import { numberPublicationLines } from './publicationPrintLines'
+import screenLineModule from './publicationScreenLines.mjs?raw'
+import publicationStyles from './publicationScreen.css?raw'
 import { validateCleanProjection } from './document'
 import { formatCrossReferenceTarget } from './crossReference'
 import { parseDisplayEquation } from './displayEquation'
@@ -16,6 +18,8 @@ import { parseMarkdownImage } from './imageMarkdown'
 
 export interface NativeHtmlExportOptions extends PublicationAssetOptions {
   lineNumbers?: boolean
+  /** The trusted print renderer or DOI reader provides its own layout code. */
+  passive?: boolean
   title?: string
   language?: string
   citationLabels?: Record<string, string>
@@ -147,14 +151,12 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
   const lines = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')
   const html: string[] = []
   let index = 0
-  let sourceLine = 1
   const append = (markup: string) => html.push(options.lineNumbers
-    ? `<div class="publication-source-line" data-line="${sourceLine}">${markup}</div>`
+    ? `<div class="publication-source-line">${markup}</div>`
     : markup)
   let insideRetainedOutput = false
   const counters = { figure: 0, table: 0, equation: 0 }
   while (index < lines.length) {
-    sourceLine = index + 1
     const line = lines[index]
     const outputMarker = line.match(/^<!--\s*dm-output:(start|end)\b/)
     if (outputMarker) {
@@ -326,27 +328,23 @@ export function renderNativeHtmlExport(source: string, options: NativeHtmlExport
   const footnoteContext: FootnoteRenderContext = { numbers: resolvedFootnotes.numbers, occurrences: {}, objectLabels }
   const renderedBody = renderBody(resolvedFootnotes.body, options, footnoteContext)
   const footnotes = renderFootnotes(resolvedFootnotes, options, footnoteContext)
+  const layoutNonce = options.lineNumbers && !options.passive
+    ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    : undefined
   return `<!doctype html>
 <html lang="${escapeHtml(options.language ?? metadata.language ?? 'en')}">
 <head>
 <meta charset="utf-8">
+${layoutNonce ? `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${layoutNonce}'; object-src 'none'; base-uri 'none'">` : ''}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 ${authors.meta}
 <style>
 :root{color-scheme:light;--ink:#26312c;--muted:#69756f;--line:#dfe4e0;--paper:#fff;--wash:#f5f7f5;--accent:#466b59}*{box-sizing:border-box}html{background:var(--wash);font-family:Georgia,"Times New Roman",serif;color:var(--ink);line-height:1.65}body{background:var(--paper);box-shadow:0 10px 40px rgba(31,44,37,.08);margin:40px auto;max-width:840px;padding:72px 84px}h1,h2,h3,h4,h5,h6{font-family:Inter,system-ui,sans-serif;line-height:1.25;margin:1.8em 0 .65em}h1{font-size:2.35rem;margin-top:0}h2{border-bottom:1px solid var(--line);font-size:1.35rem;padding-bottom:.35em}p{margin:.75em 0}.authors{color:var(--muted);font-family:Inter,system-ui,sans-serif;margin-top:-1.4rem}.author{white-space:nowrap}.affiliation-references{font-size:.7em;margin-left:.08em;vertical-align:super}.affiliation-references a{text-decoration:none}.orcid{font-size:.72em;white-space:nowrap}.affiliations{color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.76rem;line-height:1.4;margin:-.35rem 0 1.4rem;padding-left:1.35rem}.affiliations li{padding-left:.15rem}.byline{break-inside:avoid}a{color:var(--accent)}cite{font-style:normal;color:#385e4c}.equation{font-family:"STIX Two Math",Cambria,serif}.equation-figure{margin:1.4rem 0}.display-equation{margin:0;overflow:auto;position:relative;text-align:center}.equation-number{font-family:Inter,system-ui,sans-serif;font-size:.82rem;position:absolute;right:0}figure{margin:1.6rem 0}figure img{display:block;height:auto;max-width:100%}figcaption{color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.82rem;margin-top:.45rem}.source-code,.execution-output{background:#f7f8f7;border:0;border-radius:3px;margin:1rem 0;overflow:auto;padding:.65rem .8rem;white-space:pre-wrap}.source-code code,.execution-output samp,.raw-source{font-family:"SFMono-Regular",Consolas,monospace;font-size:.78rem}.execution-output samp{color:var(--ink)}.raw-source{background:#fff8f3;border-left:3px solid #c98b65;overflow:auto;padding:.75rem}.table-wrap{overflow-x:auto}table{border-collapse:collapse;margin:1.25rem 0;width:100%}caption{caption-side:top;color:var(--muted);font-family:Inter,system-ui,sans-serif;font-size:.82rem;padding-bottom:.45rem;text-align:left}th,td{border-bottom:1px solid var(--line);padding:.5rem;text-align:left}th{font-family:Inter,system-ui,sans-serif;font-size:.82rem}blockquote{border-left:3px solid #afbeb6;color:#53615a;margin:1.2rem 0;padding:.2rem 1rem}.footnote-reference{font-size:.75em;text-decoration:none;vertical-align:super}.footnotes{color:#46534c;font-size:.85rem;margin-top:2rem}.footnotes hr{border:0;border-top:1px solid var(--line);margin:0 0 1rem;width:28%}.footnotes li{padding-left:.25rem}.footnote-backref{text-decoration:none}.missing-footnote{color:#8b4f36}.bibliography p{font-size:.9rem;padding-left:1.5rem;text-indent:-1.5rem}@media print{html{background:#fff}body{box-shadow:none;margin:0;max-width:none;padding:0}@page{margin:18mm 16mm}a{color:inherit;text-decoration:none}h1{font-size:2.1rem}h1,h2,h3{break-after:avoid}h2{margin-top:1.2em}.display-equation,figure,table{margin-top:1rem;margin-bottom:1rem}.source-code,.execution-output,figure,table,.footnotes li,.bibliography p{break-inside:avoid}.bibliography h2{margin-top:1em}}@media screen and (max-width:700px){body{box-shadow:none;margin:0;padding:36px 24px}}
-.publication-source-line{position:relative;display:flow-root;padding-inline-start:2.8rem}
-.publication-source-line::before{content:attr(data-line);position:absolute;inset-inline-start:0;top:.8rem;color:var(--muted);font:11px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+${publicationStyles}
 @media print{
   @page{size:A4}
-  main p{margin-block:.28em;text-align:justify;text-align-last:start;-webkit-hyphens:auto;hyphens:auto}
-  main p :is(code,math){-webkit-hyphens:none;hyphens:none}
-  main :is(h1,h2,h3,h4,h5,h6){margin-block:.7em .22em}
-  .publication-source-line:has(> :is(h1,h2,h3,h4,h5,h6)) + .publication-source-line > :is(h2,h3,h4,h5,h6){margin-block-start:.25em}
   main:has(> .publication-source-line){width:178mm}
-  .publication-source-line::before{content:none}
-  .print-line-start{position:relative}
-  .print-line-start::before{content:attr(data-print-line);position:absolute;right:calc(100% + var(--line-inset) - 1.8rem);top:50%;transform:translateY(-50%);color:var(--muted);font:10px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
   .publication-source-line:has(> :is(h1,h2,h3)){break-after:avoid}}
 </style>
 </head>
@@ -355,6 +353,7 @@ ${authors.meta}
 <main>${renderedBody}</main>
 ${footnotes}
 ${bibliography}
+${layoutNonce ? `<script type="module" nonce="${layoutNonce}">${screenLineModule}\nobservePublicationLines(document)\n</script>` : ''}
 </body>
 </html>
 `

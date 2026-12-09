@@ -1,0 +1,33 @@
+/* Screen and print share paragraph spacing and the margin for review numbers. */
+main p {
+  margin-block: .28em;
+  text-align: justify;
+  text-align-last: start;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+main p :is(code, math) { -webkit-hyphens: none; hyphens: none; }
+main :is(h1, h2, h3, h4, h5, h6) { margin-block: .7em .22em; }
+.publication-source-line {
+  position: relative;
+  display: flow-root;
+  padding-inline-start: 2.8rem;
+}
+.publication-source-line::before { content: none; }
+.publication-source-line:has(> :is(h1, h2, h3, h4, h5, h6))
+  + .publication-source-line > :is(h2, h3, h4, h5, h6) { margin-block-start: .25em; }
+.print-line-start { position: relative; }
+.print-line-start::before {
+  content: attr(data-print-line);
+  content: attr(data-print-line) / '';
+  position: absolute;
+  right: calc(100% + var(--line-inset) - 1.8rem);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted, #69756f);
+  font: 10px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}

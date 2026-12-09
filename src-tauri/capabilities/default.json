@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Minimum capabilities for the main DraftMatter window",
-  "windows": ["main"],
+  "windows": ["main", "library-*"],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",
@@ -13,6 +13,7 @@
       "allow": [
         { "url": "https://www.draftmatter.eu/#download" },
         { "url": "https://*/account/account-security/linked-accounts" },
+        { "url": "https://*/settings/security" },
         { "url": "http://localhost:*/realms/draftmatter/account/account-security/linked-accounts" },
         { "url": "http://127.0.0.1:*/realms/draftmatter/account/account-security/linked-accounts" },
         { "url": "http://[[]::1]:*/realms/draftmatter/account/account-security/linked-accounts" }

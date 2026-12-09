@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AuthorProfileSettings } from './AuthorDirectory'
+import { ZenodoAccountSettings } from './ZenodoConnection'
 import { Icon } from './Icon'
 import type { SettingsSection } from './applicationRoute'
 import { useCollaborationSession } from './collaboration/sessionContext'
@@ -74,6 +75,7 @@ export function AccountSettings({section, navigate, onHome}: {
             {session.orcidAccountUrl && <a href={session.orcidAccountUrl} target="_blank" rel="noreferrer">Connect your ORCID iD</a>}
             <p>Your identity provider handles these changes securely.</p>
           </div> : <p>Identity settings are unavailable for this connection.</p>)}
+          {section === 'security' && session.accountClient && <ZenodoAccountSettings client={session.accountClient} />}
         </section>
       </div>
     </div>

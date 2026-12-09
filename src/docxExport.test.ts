@@ -9,7 +9,7 @@ author:
 
 # Canopy response
 
-## Results
+## Results {.unnumbered}
 
 Leaf area declined by **18%** [@vezy2020].[^methods] The fitted value was {{fit_value}}. The relationship was $y = ax + b$; see @fig-response and @tbl-summary.
 
@@ -113,7 +113,12 @@ describe('native DOCX export', () => {
     expect(readable).toContain('Calibration details were checked against field measurements.')
     expect(readable).not.toContain('[^methods]')
     expect(readable).toContain('<m:oMath>')
-    expect(readable).toContain('; see Figure 1 and Table 1')
+    expect(readable.replace(/<[^>]+>/g, '')).toContain('; see Figure 1 and Table 1')
+    expect(readable).not.toContain('{.unnumbered}')
+    expect(readable).toContain('<w:lnNumType w:countBy="1" w:start="1" w:restart="continuous"/>')
+    const anchors = [...readable.matchAll(/<w:hyperlink w:anchor="(dmObject\d+)">/g)]
+    expect(anchors).toHaveLength(2)
+    for (const [, anchor] of anchors) expect(readable).toContain(`w:name="${anchor}"`)
     expect(readable).not.toContain('$y = ax + b$')
     expect(readable).not.toContain('@fig-response')
     expect(readable).toContain('<m:sSup>')

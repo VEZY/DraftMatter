@@ -10,7 +10,9 @@ import { desktopInstallerNames } from './prepare-desktop-release.mjs'
 
 class ServerReleaseError extends Error {}
 
-export const serverImageKinds = ['collaboration', 'web', 'operator']
+const coreImageKinds = ['collaboration', 'web', 'operator']
+const rendererKind = 'zenodo-renderer'
+export const serverImageKinds = [...coreImageKinds, rendererKind]
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const command = (program, args, cwd = process.cwd()) => execFileSync(program, args, { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
@@ -57,9 +59,13 @@ export function serverImageRepository(kind) {
 
 export function createServerManifest(identity, images) {
   for (const kind of serverImageKinds) {
-    if (!new RegExp(`^${serverImageRepository(kind)}@sha256:[a-f0-9]{64}$`).test(images?.[kind] ?? '')) throw new ServerReleaseError(`An immutable ${kind} image digest is required.`)
+    const prefix = serverImageRepository(kind) + '@sha256:'
+    const reference = images?.[kind]
+    if (typeof reference !== 'string' || !reference.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(reference.slice(prefix.length))) throw new ServerReleaseError(`An immutable ${kind} image digest is required.`)
   }
-  return { schemaVersion: 1, version: identity.version, commit: identity.commit, platform: identity.platform, images: Object.fromEntries(serverImageKinds.map((kind) => [kind, images[kind]])) }
+  // Installed backup and deploy operators compare the three v1 pins byte for byte.
+  // The optional renderer's pin travels in the checksummed deployment archive.
+  return { schemaVersion: 1, version: identity.version, commit: identity.commit, platform: identity.platform, images: Object.fromEntries(coreImageKinds.map((kind) => [kind, images[kind]])) }
 }
 
 export function testedImageRecord(kind, commit, image) {
@@ -144,9 +150,18 @@ export async function prepareServerAssets({ directory, output, identity, images,
     for (const { path, mode } of selected) {
       const target = join(bundle, path)
       await mkdir(dirname(target), { recursive: true })
-      const bytes = execFileSync('git', ['show', `${identity.commit}:${path}`], { cwd: root, maxBuffer: 8 * 1024 * 1024 })
+      let bytes = execFileSync('git', ['show', `${identity.commit}:${path}`], { cwd: root, maxBuffer: 8 * 1024 * 1024 })
+      if (path === 'deploy/single-host/prebuilt.yaml') {
+        const source = bytes.toString('utf8')
+        const placeholder = '${DM_ZENODO_RENDERER_IMAGE:-draftmatter-zenodo-renderer:unconfigured}'
+        if (source.split(placeholder).length !== 2) throw new ServerReleaseError('Expected exactly one renderer image in the prebuilt Compose template.')
+        bytes = Buffer.from(source.replace(placeholder, images[rendererKind]))
+      }
       await writeFile(target, bytes, { mode: mode === '100755' ? 0o755 : 0o644, flag: 'wx' })
     }
+    const rendererEnv = join(bundle, 'deploy/single-host/zenodo/renderer.env')
+    await mkdir(dirname(rendererEnv), { recursive: true })
+    await writeFile(rendererEnv, `DM_ZENODO_RENDERER_IMAGE="${images[rendererKind]}"\n`, { flag: 'wx' })
     const manifestBytes = JSON.stringify(manifest, null, 2) + '\n'
     await writeFile(join(bundle, 'server-release.json'), manifestBytes, { flag: 'wx' })
     const archiveName = `draftmatter-server-${identity.version}.tar.gz`
@@ -160,7 +175,7 @@ export async function prepareServerAssets({ directory, output, identity, images,
     const desktopNotes = includeDesktop
       ? `## Desktop\n\nChoose the installer for your operating system and processor. Verify it against SHA256SUMS-desktop. The macOS builds use ad hoc signatures and Windows installers are unsigned. [Installation instructions](https://github.com/${identity.repository}/blob/${identity.commit}/docs/installation.md).\n\n`
       : ''
-    const notes = `Source: https://github.com/${identity.repository}/commit/${identity.commit}\n\n${desktopNotes}## Server (Linux amd64)\n\nDownload the deployment archive, server-release.json and SHA256SUMS, verify the checksums, then follow docs/server-releases.md in the archive. The images in server-release.json are immutable digests promoted from the exact tested images. Configure the three GHCR packages as public before using anonymous docker pull.\n`
+    const notes = `Source: https://github.com/${identity.repository}/commit/${identity.commit}\n\n${desktopNotes}## Server (Linux amd64)\n\nDownload the deployment archive, server-release.json and SHA256SUMS, verify the checksums, then follow docs/server-releases.md in the archive. The images in server-release.json are immutable digests promoted from the exact tested images. The optional Zenodo PDF renderer digest is pinned in the archived prebuilt.yaml and deploy/single-host/zenodo/renderer.env. Configure the four GHCR packages as public before using anonymous docker pull.\n`
     await writeFile(join(output, 'server-release-notes.md'), notes, { flag: 'wx' })
     return { manifest, archiveName, files: selected.map(({ path }) => path) }
   } finally { await rm(staging, { recursive: true, force: true }) }
@@ -260,7 +275,7 @@ async function main() {
       const actual = testedImageRecord(kind, identity.commit, inspect(`draftmatter-${kind}:${identity.commit}`))
       if (tested.images?.[kind]?.id !== actual.id || tested.images?.[kind]?.tag !== actual.tag) throw new ServerReleaseError('A loaded image differs from the verified artifact.')
     }
-    if (mode === 'verify-tested-images') { console.log('All three loaded images match the exact tested source and image IDs.'); return }
+    if (mode === 'verify-tested-images') { console.log('All four loaded images match the exact tested source and image IDs.'); return }
     await assertServerReleaseUnused(identity, { token: process.env.GH_TOKEN, actor: process.env.GITHUB_ACTOR })
     const images = {}
     for (const kind of serverImageKinds) {

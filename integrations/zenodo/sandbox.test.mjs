@@ -4,12 +4,46 @@ import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { chromium, expect } from '@playwright/test'
 import { sandboxPublisher } from './publisher.mjs'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+async function checkResponsiveNumbers(page, root) {
+  const document = root.locator('main')
+  const numbers = document.locator('.print-line-start')
+  await expect(numbers.first()).toHaveAttribute('data-print-line', '1')
+  await expect(document.locator('h2 .print-line-start').first()).toHaveText('Abstract')
+  await page.setViewportSize({ width: 1200, height: 900 })
+  const checkLines = () => document.evaluate(main => {
+    const p = [...main.querySelectorAll('.publication-source-line > p')]
+      .filter(el => !el.querySelector('sup,sub,math')).sort((a,b) => b.textContent.length - a.textContent.length)[0]
+    const labels = Array.from(main.querySelectorAll('.print-line-start'), el => Number(el.dataset.printLine))
+    return {
+      expected: Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)),
+      actual: p.querySelectorAll('.print-line-start').length,
+      continuous: labels.every((n, i) => n === i + 1),
+      justified: getComputedStyle(p).textAlign === 'justify',
+    }
+  })
+  await expect.poll(async () => {
+    const { expected, actual, continuous, justified } = await checkLines()
+    return expected > 1 && actual === expected && continuous && justified
+  }).toBe(true)
+  const wide = (await checkLines()).actual
+  await page.setViewportSize({ width: 425, height: 800 })
+  await expect.poll(async () => {
+    const { expected, actual, continuous } = await checkLines()
+    return actual > wide && actual === expected && continuous
+  }).toBe(true)
+}
 
 test('example manuscript → delegated connection → sandbox deposit → DOI reader and backlink', async t => {
   const origin = 'http://127.0.0.1:4189'
   const sandbox = 'https://sandbox.zenodo.org'
   const doi = '10.5072/zenodo.42'
   const files = new Map()
+  let serveLegacy = false
   let creates = 0, publications = 0, failVerification = true
   let metadata = { prereserve_doi: { doi } }
   const record = () => ({ id: 42, doi, conceptdoi: '10.5072/zenodo.41', metadata, files: [...files].map(([key, data]) => ({ key, size: data.length })) })
@@ -41,8 +75,8 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       vite.middlewares.use(sandboxPublisher({ localOrigin: origin, readerOrigin: origin, clientId: 'fixture', clientSecret: 'fixture', request: api }))
     },
   }], define: { 'import.meta.env.VITE_DM_ZENODO_SANDBOX': 'true' }, server: { host: '127.0.0.1', port: 4189, strictPort: true } })
-  await server.listen()
   t.after(() => server.close())
+  await server.listen()
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const context = await browser.newContext()
@@ -66,7 +100,15 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       return route.fulfill({ contentType: 'text/html', body: '<a href="' + target + '">Authorize DraftMatter</a>' })
     }
     if (url.pathname === '/records/42') return route.fulfill({ contentType: 'text/html', body: metadata.description })
-    if (url.pathname.endsWith('/paper.html/content')) return route.fulfill({ body: files.get('paper.html'), contentType: 'text/html' })
+    if (url.pathname.endsWith('/paper.html/content')) {
+      let html = files.get('paper.html')
+      if (serveLegacy) {
+        // Early deposits only had source-paragraph labels and no layout module.
+        html = html.replaceAll('class="publication-source-line"', 'class="publication-source-line" data-line="999"').replace(/<script type="module">[\s\S]*?<\/script>/g, '')
+          .replace('</head>', '<style>.publication-source-line::before{content:attr(data-line)} main p{text-align:left}</style></head>')
+      }
+      return route.fulfill({ body: html, contentType: 'text/html' })
+    }
     assert.match(url.pathname, /^\/api\/records\/4[12]$/)
     return route.fulfill({ json: record() })
   })
@@ -88,7 +130,10 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await page.getByRole('button', { name: /Publish to Zenodo/ }).click()
   const dialog = page.getByRole('dialog', { name: /Publish a preprint|Preprint published/ })
-  await expect(dialog).toContainText('Rémi Vezy').catch(async error => { throw Error(error.message + ' ' + await page.locator('.toast').allTextContents()) })
+  const headerAuthor = 'Rémi Vezy'
+  await expect(dialog.locator('.zenodo-authors')).toHaveText(headerAuthor)
+  const title = await dialog.getByRole('heading', { level: 3 }).innerText()
+  assert.equal(title, 'DraftMatter: make science reproducible and inspectable')
   const popupPromise = context.waitForEvent('page')
   await dialog.getByText('Connect Zenodo').click()
   const popup = await popupPromise
@@ -106,7 +151,47 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.equal(creates, 1)
   assert.equal(publications, 1)
+  assert.deepEqual(metadata.creators, [{ name: headerAuthor, orcid: '0000-0002-0808-1461' }])
+  assert.equal(metadata.title, title)
   assert.equal(files.get('paper.pdf').subarray(0, 5).toString(), '%PDF-')
+  assert.match(files.get('paper.html'), /data:image\/svg\+xml;base64,/)
+  assert.match(files.get('paper.html'), /10\.5072\/zenodo\.42/)
+  const path = await mkdtemp(join(tmpdir(), 'draftmatter-zenodo-archived-html-'))
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const file = join(path, 'paper.html')
+  await writeFile(file, files.get('paper.html'))
+  const offline = await browser.newContext({ offline: true })
+  const download = await offline.newPage()
+  await download.goto(pathToFileURL(file).href)
+  await checkResponsiveNumbers(download, download)
+  await offline.close()
+  assert.equal(metadata.related_identifiers[0].identifier, origin + '/' + doi)
+  const previewUrl = sandbox + '/records/42/preview/paper.pdf'
+  await expect(dialog.getByRole('link', {name: 'Open published PDF'})).toHaveAttribute('href', previewUrl)
+  const publicTab = context.waitForEvent('page')
+  await dialog.getByRole('link', { name: 'View Zenodo record' }).click()
+  const notice = await publicTab
+  await notice.getByRole('link', { name: 'Read this paper on DraftMatter' }).click()
+  await expect(notice.frameLocator('iframe').getByRole('heading', { name: title, exact: true }).first()).toBeVisible()
+  await notice.close()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await expect(page.getByRole('link', {name: 'Open published PDF'})).toHaveAttribute('href', previewUrl)
+  for (const id of [doi, '10.5072/zenodo.41', doi + '/']) {
+    serveLegacy = id.endsWith('/')
+    await page.goto(origin + '/' + id)
+    const frame = page.frameLocator('iframe')
+    await expect(frame.getByRole('heading', { name: title, exact: true }).first()).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Open PDF', exact: true })).toHaveAttribute('href', previewUrl)
+    await expect(page.getByText('Download PDF')).toHaveAttribute('href', sandbox + '/api/records/42/files/paper.pdf/content')
+    assert.equal(await frame.locator('script').count(), 0)
+    if (id === doi || serveLegacy) await checkResponsiveNumbers(page, frame)
+    if (serveLegacy) assert.equal(await frame.locator('.publication-source-line').first().evaluate(el => getComputedStyle(el, '::before').content), 'none')
+    const crossref = frame.locator('main a[href^="#fig-"]').first()
+    const reference = await crossref.getAttribute('href')
+    await crossref.click()
+    assert.equal(await frame.locator(':focus').getAttribute('id'), reference.slice(1))
+  }
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
   for (const bytes of [files.get('paper.pdf'), localPdf]) {
     const loading = getDocument({ data: new Uint8Array(bytes), useSystemFonts: true })
@@ -120,7 +205,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       if (bytes === files.get('paper.pdf')) {
         const height = pdfPage.view[3]
         assert.equal(items.some(item => item.str === String(pageIndex) && item.transform[5] > height - 50), pageIndex > 1)
-        assert.equal(items.some(item => item.str?.includes('Rémi Vezy') && item.transform[5] > height - 50), pageIndex > 1)
+        assert.equal(items.some(item => item.str?.includes(headerAuthor) && item.transform[5] > height - 50), pageIndex > 1)
         assert.ok(items.some(item => item.str?.includes(origin + '/' + doi) && item.transform[5] < 50))
         assert.ok(items.some(item => item.str === doi && item.transform[5] < 50))
         assert.ok(links.filter(link => link.url === origin + '/' + doi && link.rect[3] < 50).length >= 2, 'Footer links to the reader on every page')
@@ -135,7 +220,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
         .sort((a, b) => b.transform[5] - a.transform[5])
       if (labels.length) numberedPages++
       for (const label of labels) {
-        assert.equal(Number(label.str), nextLine++)
+        assert.equal(Number(label.str), nextLine++, `${bytes === localPdf ? 'Ordinary' : 'Zenodo'} PDF, page ${pageIndex}, near line ${label.str}`)
         const row = items.filter(item => item.str?.trim() && item.transform[4] > 72 && Math.abs(item.transform[5] - label.transform[5]) < 8)
         assert.ok(row.length, 'Number should align with printed text')
         if (label.str === '1') assert.match(row.sort((a, b) => a.transform[4] - b.transform[4]).map(item => item.str).join(''), /Abstract/)
@@ -143,25 +228,5 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
     }
     assert.ok(numberedPages > 1 && nextLine > 50)
     await loading.destroy()
-  }
-  assert.match(files.get('paper.html'), /data:image\/svg\+xml;base64,/)
-  assert.match(files.get('paper.html'), /10\.5072\/zenodo\.42/)
-  assert.equal(metadata.related_identifiers[0].identifier, origin + '/' + doi)
-  const previewUrl = sandbox + '/records/42/preview/paper.pdf'
-  await expect(dialog.getByRole('link', {name: 'Open published PDF'})).toHaveAttribute('href', previewUrl)
-  const publicTab = context.waitForEvent('page')
-  await dialog.getByRole('link', { name: 'View Zenodo record' }).click()
-  const notice = await publicTab
-  await notice.getByRole('link', { name: 'Read this paper on DraftMatter' }).click()
-  await expect(notice.frameLocator('iframe').getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' }).first()).toBeVisible()
-  await notice.close()
-  await dialog.getByRole('button', { name: 'Close' }).click()
-  await page.getByRole('button', { name: 'Export', exact: true }).click()
-  await expect(page.getByRole('link', {name: 'Open published PDF'})).toHaveAttribute('href', previewUrl)
-  for (const id of [doi, '10.5072/zenodo.41']) {
-    await page.goto(origin + '/' + id)
-    await expect(page.frameLocator('iframe').getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' }).first()).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Open PDF', exact: true })).toHaveAttribute('href', previewUrl)
-    await expect(page.getByText('Download PDF')).toHaveAttribute('href', sandbox + '/api/records/42/files/paper.pdf/content')
   }
 })

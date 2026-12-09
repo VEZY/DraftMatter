@@ -516,3 +516,7 @@ button {
   .website-nav > a { font-size: 11px; }
   .website-nav .website-nav-cta { min-height: 44px; padding: 10px 8px; }
 }
+
+.downloads-other { margin-top: 16px; }
+.downloads-other summary { cursor: pointer; margin-bottom: 12px; }
+.downloads-version + .downloads-state { margin: 0 0 16px; }

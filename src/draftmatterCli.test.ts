@@ -82,12 +82,14 @@ describe('DraftMatter CLI', () => {
     expect(result.writes[0].content).not.toMatch(/\.dm-anchor|\.draftmatter-reviews|data-anchor=/)
   })
 
-  it('renders the selected clean projection through the inert native HTML renderer', async () => {
+  it('renders the selected clean projection with the standalone layout module', async () => {
     const result = harness()
     expect(await runDraftMatterCli(['render', 'paper.qmd', '--select=dm-i01', '--format=html'], result.io)).toBe(0)
     expect(result.stdout.join('')).toContain('<!doctype html>')
     expect(result.stdout.join('')).toContain('leaf area declined by 18%')
-    expect(result.stdout.join('')).not.toMatch(/\.dm-anchor|\.draftmatter-reviews|<script/)
+    expect(result.stdout.join('')).not.toMatch(/\.dm-anchor|\.draftmatter-reviews/)
+    expect(result.stdout.join('').match(/<script/g)).toHaveLength(1)
+    expect(result.stdout.join('')).toContain('<script type="module" nonce="')
   })
 
   it('exports a separate review report without portable storage syntax', async () => {

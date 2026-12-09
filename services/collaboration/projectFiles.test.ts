@@ -416,7 +416,7 @@ describe('durable shared project files', () => {
       ('forest','paper','file-old','data/old.csv',0,'text/csv','owner','2026-11-10T12:00:00Z','2026-11-10T12:00:00Z','ready','old'),
       ('forest','paper','file-deleted','data/old.csv',0,'text/csv','owner','2026-11-11T12:00:00Z','2026-11-11T12:00:00Z','deleted','deleted'),
       ('forest','paper','file-current','data/current.csv',0,'text/csv','owner','2026-11-11T12:00:00Z','2026-11-11T12:00:00Z','ready','current')`)
-    expect((await runCollaborationMigrations(pool)).applied).toEqual(['012', '013', '014'])
+    expect((await runCollaborationMigrations(pool)).applied).toEqual(['012', '013', '014', '015'])
     expect((await files.list('reader', scope)).heads).toEqual([
       { path: 'data/current.csv', versionId: 'file-current', deleted: false },
       { path: 'data/old.csv', versionId: 'deleted-file-deleted', deleted: true },

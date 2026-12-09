@@ -24,6 +24,13 @@ describe('safe bounded project file previews', () => {
     expect(parseTablePreview('name,value\na,1\npartial', ',', true)).toEqual({ headers: ['name', 'value'], rows: [['a', '1']], truncated: true })
   })
 
+  it('keeps literal svglite bar and label colours when removing CSS', () => {
+    const source = '<svg xmlns="http://www.w3.org/2000/svg"><rect style="stroke: none; fill: #FFFFFF;"/><rect style="fill:#377068;"/><text style="fill:#26362E">11/35</text><rect style="fill:url(https://example.org/a)"/></svg>'
+    const svg = new DOMParser().parseFromString(sanitizePreviewSvg(source), 'image/svg+xml')
+    expect([...svg.querySelectorAll('rect, text')].map(node => node.getAttribute('fill'))).toEqual(['#FFFFFF', '#377068', '#26362E', null])
+    expect(svg.querySelector('[style]')).toBeNull()
+  })
+
   it('strips active SVG, CSS and external resources while retaining internal drawing references', () => {
     const safe = sanitizePreviewSvg('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><style>rect{fill:url(https://evil.test/a)}</style><foreignObject><iframe src="https://evil.test"/></foreignObject><image href="https://evil.test/a"/><a href="https://evil.test"><rect width="1"/></a><defs><linearGradient id="g"/></defs><rect width="10" fill="url(#g)" style="fill:red"/><use href="#g"/><path fill="url(/private)"/><path stroke="u\\72l(/private)"/></svg>')
     expect(safe).not.toMatch(/script|onload|style|foreignObject|iframe|image|evil|private|\\72/)

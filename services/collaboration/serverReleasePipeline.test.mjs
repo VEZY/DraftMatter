@@ -13,7 +13,7 @@ import {
 
 const commit = 'a'.repeat(40)
 const identity = serverReleaseIdentity({ version: '0.1.0-alpha.1', commit })
-const images = Object.fromEntries(['collaboration', 'web', 'operator'].map((kind, index) => [kind, `ghcr.io/vezy/draftmatter-${kind}@sha256:${String(index + 1).repeat(64)}`]))
+const images = Object.fromEntries(['collaboration', 'web', 'operator', 'zenodo-renderer'].map((kind, index) => [kind, `ghcr.io/vezy/draftmatter-${kind}@sha256:${String(index + 1).repeat(64)}`]))
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 describe('immutable server release publication boundary', () => {
@@ -32,7 +32,10 @@ describe('immutable server release publication boundary', () => {
       { version: 'latest' }, { version: 'v0.1.0' }, { version: '0.1.0; command' }, { version: '01.1.0' },
       { commit: 'a'.repeat(7) }, { ref: 'refs/heads/other' }, { repository: 'someone/DraftMatter' },
     ]) expect(() => serverReleaseIdentity({ ...identity, ...override })).toThrow()
-    expect(createServerManifest(identity, images)).toMatchObject({ commit, platform: 'linux/amd64', images })
+    const { ['zenodo-renderer']: renderer, ...core } = images
+    expect(createServerManifest(identity, images)).toEqual({ schemaVersion: 1, version: identity.version, commit, platform: 'linux/amd64', images: core })
+    expect(() => createServerManifest(identity, core)).toThrow('zenodo-renderer')
+    expect(() => createServerManifest(identity, { ...core, 'zenodo-renderer': renderer.replace('ghcr.io', 'ghcrXio') })).toThrow('zenodo-renderer')
     expect(() => createServerManifest(identity, { ...images, web: 'ghcr.io/vezy/draftmatter-web:latest' })).toThrow('digest')
     expect(() => createServerManifest(identity, { ...images, operator: images.web })).toThrow('operator')
   })
@@ -193,7 +196,7 @@ describe('immutable server release publication boundary', () => {
       return String(url).startsWith('https://ghcr.io/token?') ? Response.json({ token: 'registry-fixture-token' }) : new Response(null, { status: 404 })
     }
     await expect(assertServerReleaseUnused(identity, { token: 'workflow-token', actor: 'fixture', request })).resolves.toBeUndefined()
-    expect(visited.filter((url) => String(url).includes('/manifests/'))).toHaveLength(6)
+    expect(visited.filter((url) => String(url).includes('/manifests/'))).toHaveLength(8)
     visited.length = 0
     await expect(assertServerReleaseUnused(identity, { token: 'workflow-token', actor: 'fixture', request, registry: false })).resolves.toBeUndefined()
     expect(visited).toHaveLength(2)
@@ -217,6 +220,7 @@ describe('immutable server release publication boundary', () => {
         'papers/private-manuscript.md', 'data/private-data.csv',
       ]
       for (const path of files) { await mkdir(dirname(join(repo, path)), { recursive: true }); await writeFile(join(repo, path), `committed fixture ${path}\n`) }
+      await writeFile(join(repo, 'deploy/single-host/prebuilt.yaml'), await readFile(new URL('../../deploy/single-host/prebuilt.yaml', import.meta.url)))
       git('add', '.')
       git('-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'Synthetic release source')
       const sourceCommit = git('rev-parse', 'HEAD')
@@ -231,7 +235,11 @@ describe('immutable server release publication boundary', () => {
       expect(paths).not.toMatch(/runtime\.env|private-manuscript|private-data/)
       expect(execFileSync('tar', ['-xOf', archive, 'draftmatter-server/scripts/server-operator.sh'], { encoding: 'utf8' })).toBe('committed fixture scripts/server-operator.sh\n')
       const manifestBytes = await readFile(join(output, 'server-release.json'))
-      expect(JSON.parse(manifestBytes)).toMatchObject({ commit: sourceCommit, images })
+      expect(JSON.parse(manifestBytes)).toEqual(createServerManifest(releaseIdentity, images))
+      const readMember = (name) => execFileSync('tar', ['-xOf', archive, 'draftmatter-server/deploy/single-host/' + name], { encoding: 'utf8' })
+      expect(readMember('prebuilt.yaml')).toContain('image: ' + images['zenodo-renderer'])
+      expect(readMember('prebuilt.yaml')).not.toContain('DM_ZENODO_RENDERER_IMAGE')
+      expect(readMember('zenodo/renderer.env')).toBe(`DM_ZENODO_RENDERER_IMAGE="${images['zenodo-renderer']}"\n`)
       expect(execFileSync('tar', ['-xOf', archive, 'draftmatter-server/server-release.json'])).toEqual(manifestBytes)
       expect(await readFile(join(output, 'SHA256SUMS'), 'utf8')).toBe(`${digest(manifestBytes)}  server-release.json\n${digest(await readFile(archive))}  ${result.archiveName}\n`)
       await expect(prepareServerAssets({ directory: repo, output, identity: releaseIdentity, images })).rejects.toThrow()

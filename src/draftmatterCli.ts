@@ -473,7 +473,7 @@ export async function runDraftMatterCli(arguments_: string[], io: DraftMatterCli
       const paths = publicationAssetPaths(projection.source)
       if (paths.length && !io.readPublicationAssets) throw new Error('Local figure files are unavailable to this renderer. Embed images as data URLs or render a manuscript file with the installed CLI.')
       const assets = paths.length ? await io.readPublicationAssets!(parsed.input, paths) : []
-      output = renderNativeHtmlExport(projection.source, { assets, requireAssets: true })
+      output = renderNativeHtmlExport(projection.source, { assets, requireAssets: true, lineNumbers: true })
     } catch (error) {
       io.stderr(`Native HTML rendering failed: ${errorMessage(error)}\n`)
       return 2

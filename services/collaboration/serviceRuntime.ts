@@ -1,3 +1,4 @@
+import { ZenodoService, zenodoConfig } from './zenodo'
 import { accountExport } from './accountExport'
 import { keycloakAccountAdmin, processAccountErasures } from './accountErasure'
 import { Pool } from 'pg'
@@ -67,7 +68,9 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     await pool.query('SELECT 1')
     await objects.healthCheck()
   }
+  const zenodo = zenodoConfig(process.env, config.allowedOrigins)
   const api = createCollaborationHttpApi({
+    zenodo: zenodo && new ZenodoService(pool,zenodo),
     workspaces,
     entitlements,
     webhooks,

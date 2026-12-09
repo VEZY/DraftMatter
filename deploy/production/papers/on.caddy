@@ -1,0 +1,21 @@
+https://papers.draftmatter.eu {
+	root * /srv/draftmatter-papers
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self' about:; connect-src https://zenodo.org https://sandbox.zenodo.org; img-src data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+	}
+	handle /assets/* {
+		file_server
+	}
+	@paper path_regexp paper ^/(10\.(5072|5281)/zenodo\.[0-9]+/?)?$
+	handle @paper {
+		rewrite * /index.html
+		header Cache-Control no-cache
+		file_server
+	}
+	respond 404
+}

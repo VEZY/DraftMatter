@@ -1641,9 +1641,16 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
         document = replaceDocumentRange(parsed.document, target.position, end)
       } else if (computationMutation.action === 'move') {
         if (!computationMutation.destination || !computationMutation.placement) return failure(computationMutation, 'invalid-request', 'move-destination-missing', 'Computation moves require a destination and placement.')
-        const without = replaceDocumentRange(parsed.document, target.position, target.position + target.node.nodeSize)
+        const nodes = [target.node]
+        let end = target.position + target.node.nodeSize
+        const output = parsed.document.nodeAt(end)
+        if (output?.type === manuscriptSchema.nodes.output_block && output.attrs.cellId === cell.id) {
+          nodes.push(output)
+          end += output.nodeSize
+        }
+        const without = replaceDocumentRange(parsed.document, target.position, end)
         const position = blockInsertionPosition(without, computationMutation.destination, computationMutation.placement)
-        document = replaceDocumentRange(without, position, position, target.node)
+        document = replaceDocumentRange(without, position, position, nodes)
       } else {
         const role = computationMutation.role ?? cell.role
         const attributes: Record<string, string | true> = { ...(target.node.attrs.attributes as Record<string, string | true>), role }

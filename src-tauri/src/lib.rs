@@ -3971,6 +3971,16 @@ async fn render_external_export_to_file(
     render_external_export_to_path_impl(request, &destination).map(Some)
 }
 
+#[tauri::command]
+async fn open_project_library_window(app: tauri::AppHandle) -> Result<(), String> {
+    let mut config = app.config().app.windows.first().ok_or("Missing window configuration")?.clone();
+    config.label = format!("library-{}", Uuid::new_v4());
+    tauri::WebviewWindowBuilder::from_config(&app, &config)
+        .and_then(|builder| builder.build())
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -3994,6 +4004,7 @@ pub fn run() {
         .manage(desktop_update::PendingUpdate::default())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            open_project_library_window,
             oidc_desktop::open_identity_authorization,
             oidc_desktop::open_identity_logout,
             collaboration_checkpoint::save_collaboration_checkpoint,

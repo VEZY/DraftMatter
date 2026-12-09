@@ -5206,8 +5206,7 @@ kbd {
   padding-top: 0;
   text-transform: uppercase;
 }
-.structured-heading-card[data-section-kind="abstract"] + p,
-.structured-heading-card[data-section-kind="abstract"] + .structured-block-drag-handle + p {
+.structured-editor-content p.structured-abstract-paragraph {
   background: #f8faf8;
   border: 1px solid #e3e9e5;
   border-top: 0;
@@ -6765,8 +6764,7 @@ textarea:focus,
   margin-left: 10px;
 }
 
-.structured-heading-card[data-section-kind="abstract"] + p,
-.structured-heading-card[data-section-kind="abstract"] + .structured-block-drag-handle + p {
+.structured-editor-content p.structured-abstract-paragraph {
   background: var(--paper);
   border-color: var(--line-strong);
   border-radius: 0 0 12px 12px;
@@ -7098,8 +7096,7 @@ textarea:focus,
   .structured-manuscript-editor { font-size: 15.5px; }
   .structured-editor-content h1 { font-size: 2rem; }
   .structured-heading-card[data-section-kind="abstract"] { padding-left: 17px; padding-right: 17px; }
-  .structured-heading-card[data-section-kind="abstract"] + p,
-  .structured-heading-card[data-section-kind="abstract"] + .structured-block-drag-handle + p { padding-left: 17px; padding-right: 17px; }
+  .structured-editor-content p.structured-abstract-paragraph { padding-left: 17px; padding-right: 17px; }
   .app-shell.focus-mode .manuscript { padding-inline: clamp(18px, 6vw, 30px); width: calc(100% - 24px); }
   .focus-mode-exit { min-height: 44px; }
 }
@@ -8228,11 +8225,18 @@ kbd {
   border-radius: 6px 6px 0 0;
 }
 
-.structured-heading-card[data-section-kind="abstract"] + p,
-.structured-heading-card[data-section-kind="abstract"] + .structured-block-drag-handle + p {
+.structured-editor-content p.structured-abstract-paragraph {
   background: var(--workspace-chrome);
   border-color: var(--workspace-divider);
   border-radius: 0 0 6px 6px;
+}
+
+.structured-editor-content p.structured-abstract-paragraph.continues {
+  border-bottom: 0;
+  border-radius: 0;
+  box-shadow: none;
+  margin-bottom: 0;
+  padding-bottom: .85em;
 }
 
 .icon-button,

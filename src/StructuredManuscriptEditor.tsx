@@ -1191,6 +1191,24 @@ function reviewDecorations(
   return decorations
 }
 
+function abstractParagraphDecorations(document: ProseMirrorNode) {
+  const decorations: Decoration[] = []
+  let inAbstract = false
+  document.forEach((node, offset, index) => {
+    if (node.type !== manuscriptSchema.nodes.paragraph) {
+      inAbstract = node.type === manuscriptSchema.nodes.heading && Number(node.attrs.level) === 2
+        && node.textContent.trim().toLocaleLowerCase() === 'abstract'
+      return
+    }
+    if (!inAbstract) return
+    const continues = document.maybeChild(index + 1)?.type === manuscriptSchema.nodes.paragraph
+    decorations.push(Decoration.node(offset, offset + node.nodeSize, {
+      class: continues ? 'structured-abstract-paragraph continues' : 'structured-abstract-paragraph',
+    }))
+  })
+  return decorations
+}
+
 function publicationBylineDecorations(document: ProseMirrorNode, byline?: PublicationByline) {
   if (!byline?.authors.length) return []
   const title = structuredBlockRanges(document).find((range) => range.headingLevel === 1)
@@ -5759,6 +5777,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           ...(pending?.draft.doc === state.doc
             && (!authorFilter || authorFilter === author)
             ? pendingTextDecorations(pending.acceptedState.doc, state.doc, markup) : []),
+          ...abstractParagraphDecorations(state.doc),
           ...publicationBylineDecorations(state.doc, byline),
           ...taskCheckboxDecorations(state.doc, () => !readOnlyRef.current && !suggestionModeRef.current),
           ...reviewDecorations(

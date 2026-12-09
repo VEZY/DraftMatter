@@ -67,9 +67,10 @@ export function alphaUserProfile({ orcidEnabled = false } = {}) {
         },
         {
           name: 'lastName',
-          ...(orcidEnabled && {
-            annotations: { inputHelperTextAfter: 'After you verify your email, you can connect your ORCID iD to your DraftMatter account. This step is optional.' },
-          }),
+          annotations: { inputHelperTextAfter: [
+            ...(orcidEnabled ? ['After you verify your email, you can connect your ORCID iD in DraftMatter settings.'] : []),
+            'You can also connect Zenodo in settings to publish a paper as a preprint with a DOI. Connecting is optional.',
+          ].join(' ') },
         },
       ].map(({ name, ...field }) => ({
         name, ...field, displayName: `\${${name}}`, permissions: permissions(), multivalued: false,

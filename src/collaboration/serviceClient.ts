@@ -1,4 +1,7 @@
 import type { PublicationAuthor } from '../publicationMetadata'
+export interface ZenodoStatus { available: boolean; connected: boolean; environment?: 'sandbox' | 'production'; webSettingsUrl?: string }
+export interface PublishedPreprint { doi: string; reader: string; record: string }
+export type ZenodoAccountClient = Pick<CollaborationServiceClient, 'zenodoStatus' | 'connectZenodo' | 'completeZenodo' | 'disconnectZenodo'>
 export interface DirectoryAuthor { id: string; details: PublicationAuthor; published?: boolean }
 import type {
   CreatedInvitation,
@@ -156,6 +159,26 @@ export class CollaborationServiceClient {
     const response = await this.authenticatedFetch(path, { ...init, headers })
     if (response.status === 204) return undefined as T
     return response.json() as Promise<T>
+  }
+
+  zenodoStatus() {
+    return this.call<ZenodoStatus>('/api/account/zenodo')
+  }
+
+  connectZenodo() {
+    return this.call<{url: string}>('/api/account/zenodo/connect', {method: 'POST'})
+  }
+
+  completeZenodo(state: string, code: string) {
+    return this.call('/api/account/zenodo/complete', {method: 'POST', body: JSON.stringify({state, code})})
+  }
+
+  disconnectZenodo() {
+    return this.call('/api/account/zenodo', {method: 'DELETE'})
+  }
+
+  publishPreprint(paper: {html: string; title: string; authors: PublicationAuthor[]}) {
+    return this.call<PublishedPreprint>('/api/account/zenodo/publish', {method: 'POST', body: JSON.stringify(paper)})
   }
 
   getAccountIdentity() {

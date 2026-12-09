@@ -5,6 +5,7 @@ import {
   normalizeCollaborationServiceUrl,
   type CollaborationAccessToken,
   type WorkspaceSummary,
+  type ZenodoAccountClient,
 } from './serviceClient'
 import {
   readCollaborationInvitationLink,
@@ -64,6 +65,8 @@ export interface CollaborationProjectLaunch {
   requireEmptyForBootstrap?: boolean
 }
 
+type AccountClient = Pick<CollaborationServiceClient, 'exportAccount' | 'requestAccountClosure' | 'authorProfile' | 'saveAuthorProfile'> & ZenodoAccountClient
+
 interface CollaborationSessionContextValue {
   state: CollaborationAccountState
   serviceUrl: string
@@ -77,7 +80,7 @@ interface CollaborationSessionContextValue {
   workspaceFailures: WorkspaceCatalogueFailure[]
   pendingInvitation: CollaborationInvitationLink | null
   error: string
-  accountClient?: Pick<CollaborationServiceClient, 'exportAccount' | 'requestAccountClosure' | 'authorProfile' | 'saveAuthorProfile'> | null
+  accountClient?: AccountClient | null
   client: CollaborationServiceClient | null
   token: CollaborationAccessToken | null
   configureDevelopmentService: (serviceUrl: string) => void
@@ -164,7 +167,7 @@ export function CollaborationSessionProvider({
   const registrationEnabled = capabilities?.registrationEnabled === true
   const orcidAccountUrl = capabilities?.orcidAccountUrl
   const [pendingIdentity, setPendingIdentity] = useState<CollaborationSessionProfile | null>(null)
-  const [pendingAccount, setPendingAccount] = useState<Pick<CollaborationServiceClient, 'exportAccount' | 'requestAccountClosure' | 'authorProfile' | 'saveAuthorProfile'> | null>(null)
+  const [pendingAccount, setPendingAccount] = useState<AccountClient | null>(null)
   const tokenRef = useRef<CollaborationAccessToken | null>(null)
   const clientRef = useRef<CollaborationServiceClient | null>(null)
   const callbackStartedRef = useRef(false)
@@ -238,6 +241,10 @@ export function CollaborationSessionProvider({
     const pending = nextError instanceof CollaborationServiceError && nextError.status === 403 && nextError.code === 'alpha_access_pending'
     setPendingIdentity(null)
     setPendingAccount(pending && previousClient ? {
+      zenodoStatus: () => previousClient.zenodoStatus(),
+      connectZenodo: () => previousClient.connectZenodo(),
+      completeZenodo: (state, code) => previousClient.completeZenodo(state, code),
+      disconnectZenodo: () => previousClient.disconnectZenodo(),
       authorProfile: () => previousClient.authorProfile(),
       saveAuthorProfile: (details, published) => previousClient.saveAuthorProfile(details, published),
       exportAccount: () => previousClient.exportAccount(),

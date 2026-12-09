@@ -2,6 +2,11 @@ import { initializePublicRuntimeConfiguration } from './publicRuntimeConfigurati
 import { installBrowserDemoStorage, isBrowserDemoLocation } from './browserDemo'
 
 async function startApplication() {
+  if (window.location.pathname === '/settings/zenodo/callback') {
+    const { relayZenodoCallback } = await import('./zenodoAuthorization')
+    relayZenodoCallback()
+    return
+  }
   if (window.location.hostname === 'papers.draftmatter.eu' || /^\/10\.\d{4,9}\//.test(window.location.pathname) || window.location.pathname === '/papers') {
     await import('./PaperReader')
     return

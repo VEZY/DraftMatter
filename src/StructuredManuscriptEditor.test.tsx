@@ -1051,10 +1051,24 @@ print("result")
     expect(container.querySelector<HTMLElement>('.structured-block-drop-target')?.hidden).toBe(true)
   })
 
+  it('keeps a paragraph created with Enter inside the abstract', async () => {
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(<StructuredManuscriptEditor
+      source={'## Abstract\n\nFirst.Second.\n\n## Introduction\n\nBody.\n'} onChange={() => undefined} />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const text = container.querySelector('p.structured-abstract-paragraph')!.firstChild!
+    await act(async () => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(text, 6))))
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }))
+    })
+    expect([...container.querySelectorAll('p.structured-abstract-paragraph')].map(p => p.textContent))
+      .toEqual(['First.', 'Second.'])
+  })
+
   it('presents publication authors after the title and distinguishes abstract and numbered sections', async () => {
     await act(async () => root.render(
       <StructuredManuscriptEditor
-        source={'# Canopy responses\n\n## Abstract\n\nA compact summary.\n\n## Introduction\n\nStudy context.\n'}
+        source={'# Canopy responses\n\n## Abstract\n\nA compact summary.\n\nA second paragraph.\n\n## Introduction\n\nStudy context.\n'}
         onChange={() => undefined}
         publicationByline={{
           authors: [{ name: 'Ada Lovelace', affiliations: ['Analytical Institute'], affiliationNumbers: [1], orcid: '0000-0000-0000-0001' }],
@@ -1069,6 +1083,9 @@ print("result")
     expect(byline.textContent).toContain('Ada Lovelace')
     expect(byline.textContent).toContain('Analytical Institute')
     expect(container.querySelector('.structured-heading-card[data-section-kind="abstract"]')?.textContent).toContain('Abstract')
+    const abstract = [...container.querySelectorAll('p.structured-abstract-paragraph')]
+    expect(abstract.map(node => node.textContent)).toEqual(['A compact summary.', 'A second paragraph.'])
+    expect(abstract.map(node => node.classList.contains('continues'))).toEqual([true, false])
     expect(container.querySelector('.structured-heading-card[data-section-kind="numbered"]')?.textContent).toContain('Introduction')
   })
 
@@ -2566,4 +2583,26 @@ Compare @fig-first with @fig-second.
     await act(async () => renderPeers(externallyEdited, externallyEdited))
     expect(rightRef.current?.source()).toContain('## Portable decision {#sec-decision}')
   })
+})
+
+it('preserves both published values when moving a sentence through the HTML clipboard', () => {
+  const { nodes } = manuscriptSchema
+  const sentence = nodes.paragraph.create(null, [
+    manuscriptSchema.text('Without help ('),
+    nodes.published_value.create({ name: 'unaided_rate', rendered: '31.4 %', cellId: 'rates' }),
+    manuscriptSchema.text('), with help ('),
+    nodes.published_value.create({ name: 'assisted_rate', rendered: '62.9 %', cellId: 'rates' }),
+    manuscriptSchema.text(').'),
+  ])
+  const view = new EditorView(null, { state: EditorState.create({
+    doc: nodes.doc.create(null, [sentence, nodes.paragraph.create()]),
+  }) })
+  try {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, sentence.nodeSize - 1)))
+    const { dom } = view.serializeForClipboard(view.state.selection.content())
+    view.dispatch(view.state.tr.deleteSelection())
+    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)))
+    view.pasteHTML(dom.innerHTML, new Event('paste') as ClipboardEvent)
+    expect(view.state.doc.lastChild?.toJSON()).toEqual(sentence.toJSON())
+  } finally { view.destroy() }
 })

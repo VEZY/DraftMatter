@@ -648,6 +648,18 @@ describe('headless DraftMatter agent service', () => {
         })],
       },
     })
+
+    const moved = await execute({
+      protocolVersion: '1.0', domain: 'computation', action: 'move', mode: 'apply',
+      expectedRevision: await revision(), idempotencyKey: 'move-retained-values-001',
+      actor: request.actor, reference: cellReference,
+      destination: { kind: 'heading', text: 'Introduction' }, placement: 'end',
+    })
+    expect(moved.ok).toBe(true)
+    const relocated = await readFile(join(root, 'paper.qmd'), 'utf8')
+    const introduction = relocated.split('## Introduction')[1].split('## Results')[0]
+    expect(introduction).toContain('<!-- dm-output:end -->')
+    expect(relocated.match(/<!-- dm-output:start/g)).toHaveLength(1)
   })
 
   it('propagates cancellation and reports an interrupted execution without persisting output', async () => {

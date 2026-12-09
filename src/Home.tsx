@@ -16,7 +16,7 @@ import { LegalLinks } from './LegalDocuments'
 import { legalConfiguration, type LegalDocumentId } from './legalConfig'
 
 interface HomeProps {
-  onSettings?: () => void
+  onSettings?: (section?: 'profile' | 'security') => void
   preferredWorkspaceId?: string
   onOpenDraft: (launch: CollaborationProjectLaunch) => void
   onNewDraft: () => void
@@ -162,6 +162,7 @@ function PendingAlphaHome({ onOpenLegal, onSettings }: Pick<HomeProps, 'onOpenLe
           <div><span className="home-kicker">Closed alpha</span><h1>Awaiting an invitation</h1><p role="status">Your account is awaiting an invitation.{session.registrationEnabled ? ' We’ll email you when access is granted.' : ''}</p>{!session.registrationEnabled && <p>For updates, contact <a href={`mailto:${legalConfiguration.contactEmail}`}>{legalConfiguration.contactEmail}</a>.</p>}</div>
           <div className="home-app-heading-actions"><DesktopDownloadLink /></div>
         </section>
+        {session.accountClient && <p>Planning to publish a preprint? <a href="/settings/security" onClick={event => { if (!onSettings || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onSettings('security') }}>Connect Zenodo in settings</a> when you’re ready.</p>}
         <section className="home-browser-actions" aria-label="Try DraftMatter"><a href="/demo"><span><Icon name="spark" size={19} /></span><strong>Try the example while you wait</strong><small>No account needed. Your example is private and resets when you reload.</small><Icon name="arrowRight" size={16} /></a></section>
         <AlphaAccountNotice onOpenLegal={onOpenLegal} />
       </div>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as sharedEditor from './index'
 
-const sources = import.meta.glob('/src/**/*.{ts,tsx}', {
+const sources = import.meta.glob('/src/**/*.{ts,tsx,mjs}', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -23,7 +23,7 @@ function normalizePath(path: string) {
 
 function resolveModule(from: string, specifier: string) {
   const candidate = normalizePath(`${from.slice(0, from.lastIndexOf('/'))}/${specifier}`)
-  const possibilities = /\.(?:ts|tsx)$/.test(candidate)
+  const possibilities = /\.(?:ts|tsx|mjs)$/.test(candidate)
     ? [candidate]
     : [`${candidate}.ts`, `${candidate}.tsx`, `${candidate}/index.ts`, `${candidate}/index.tsx`]
   const resolved = possibilities.find((path) => path in sources)

@@ -1,3 +1,4 @@
+import type { ZenodoService } from './zenodo'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { EntitlementWebhookError, type PostgresEntitlementService, type SignedEntitlementWebhookProcessor } from './entitlements'
@@ -23,6 +24,7 @@ type WorkspaceApi = Pick<PostgresWorkspaceService,
   & Partial<Pick<PostgresWorkspaceService, 'accountIdentity' | 'authorProfile' | 'saveAuthorProfile' | 'searchAuthors' | 'publicAuthor' | 'transferOwnership' | 'exportAccount' | 'requestAccountClosure'>>
 
 export interface CollaborationHttpApiOptions {
+  zenodo?: Pick<ZenodoService, 'status' | 'connect' | 'complete' | 'disconnect' | 'publish'>
   workspaces: WorkspaceApi
   entitlements: Pick<PostgresEntitlementService, 'get'>
   webhooks: Pick<SignedEntitlementWebhookProcessor, 'process'>
@@ -151,6 +153,7 @@ async function boundedBinaryBody(request: Request, maximum: number) {
 
 /** Routing, authorization and body admission share the same decoded path rules. */
 export function collaborationRequestBodyLimit(method: string, requestUrl: string, jsonMaximum = 64 * 1024) {
+  if (method === 'POST' && new URL(requestUrl, 'http://localhost').pathname === '/api/account/zenodo/publish') return 24 * 1024 * 1024
   const route = binaryRoute(method, pathParts(new URL(requestUrl, 'http://localhost').pathname))
   return route?.direction === 'upload'
     ? PROJECT_FILE_CHUNK_BYTES : jsonMaximum
@@ -328,6 +331,20 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       }
       const token = bearer(request)
 
+      if (parts.slice(0,3).join('/') === 'api/account/zenodo' && options.workspaces.accountIdentity) {
+        const service = options.zenodo
+        const publishing = url.pathname === '/api/account/zenodo/publish' && request.method === 'POST'
+        const { userId } = publishing ? await options.workspaces.getCurrentIdentity(token) : await options.workspaces.accountIdentity(token)
+        if (parts.length === 3 && request.method === 'GET') return json(200,service ? await service.status(userId) : {available:false,connected:false},headers)
+        if (!service) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
+        if (parts.length === 3 && request.method === 'DELETE') return json(200,await service.disconnect(userId),headers)
+        if (parts.length === 4 && request.method === 'POST') {
+          if (parts[3] === 'connect') return json(200,await service.connect(userId),headers)
+          if (parts[3] === 'complete') return json(200,await service.complete(userId,await body(request,maximum)),headers)
+          if (publishing) return json(200,await service.publish(userId,await body(request,collaborationRequestBodyLimit('POST',url.href))),headers)
+        }
+        throw new CollaborationHttpError(404,'not-found','Unknown Zenodo operation.')
+      }
       if (parts.join('/') === 'api/account/identity' && request.method === 'GET' && options.workspaces.accountIdentity) {
         const {userId, displayName, email} = await options.workspaces.accountIdentity(token)
         return json(200, {userId, displayName, email}, headers)
@@ -536,6 +553,10 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
   const authorizeBinaryRequest = async (request: Request) => {
     const origin = request.headers.get('origin')?.replace(/\/$/, '')
     if (origin && !allowedOrigins.has(origin)) throw new CollaborationHttpError(403, 'origin-forbidden', 'This browser origin is not allowed.')
+    if (request.method === 'POST' && new URL(request.url).pathname === '/api/account/zenodo/publish') {
+      if (!options.zenodo) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
+      return options.workspaces.getCurrentIdentity(bearer(request))
+    }
     const route = binaryRoute(request.method, pathParts(new URL(request.url).pathname))
     if (!route || !options.files) throw new CollaborationHttpError(404, 'not-found', 'The requested file endpoint was not found.')
     const token = bearer(request)
@@ -699,7 +720,8 @@ export async function handleNodeHttpRequest(
       return
     }
     const route = binaryRoute(request.method ?? 'GET', pathParts(new URL(webRequest.url).pathname))
-    if (route) {
+    const publishing = request.method === 'POST' && pathname === '/api/account/zenodo/publish'
+    if (route || publishing) {
       const timeoutMs = options.filePartTimeoutMs ?? 120_000
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new CollaborationHttpError(500, 'invalid-timeout', 'The transfer deadline is not configured correctly.')
       timer = setTimeout(() => {
@@ -714,7 +736,7 @@ export async function handleNodeHttpRequest(
       const admission = filePartAdmissions.get(handler) ?? { active: 0, principals: new Map<string, number>() }
       filePartAdmissions.set(handler, admission)
       const principalActive = admission.principals.get(identity.userId) ?? 0
-      if (admission.active >= MAX_ACTIVE_FILE_PART_REQUESTS || principalActive >= MAX_ACTIVE_FILE_PART_REQUESTS_PER_USER) {
+      if (admission.active >= (publishing ? 2 : MAX_ACTIVE_FILE_PART_REQUESTS) || principalActive >= (publishing ? 1 : MAX_ACTIVE_FILE_PART_REQUESTS_PER_USER)) {
         throw new CollaborationHttpError(429, 'transfer-busy', 'File transfers are busy. Retry shortly.', 2_000)
       }
       admission.active += 1

@@ -7379,3 +7379,21 @@
 .desktop-update-options strong,
 .desktop-update-options small { flex-basis: 100%; }
 @media print { .desktop-update-notice { display: none; } }
+
+.desktop-handoff { position: relative; font-size: .85rem; }
+.desktop-handoff > a { white-space: nowrap; }
+.desktop-handoff-help {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(270px, 85vw);
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #ccd9d0;
+  border-radius: 8px;
+  background: white;
+  color: #26312c;
+}
+.desktop-handoff-help button { justify-self: end; }

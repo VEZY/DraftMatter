@@ -76,3 +76,5 @@
 .settings-security > button::after { content: '→'; }
 .settings-security > :is(a,button):hover { text-decoration: underline; }
 .settings-security > p { color: #595f59; }
+
+.zenodo-account { border-top: 1px solid #dedfd8; margin-top: 1.5rem; padding-top: 1.5rem; }

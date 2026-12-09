@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import screenLineModule from './publicationScreenLines.mjs?raw'
 import { renderNativeHtmlExport } from './nativeHtmlExport'
 
 const cleanArticle = `---
@@ -208,8 +209,15 @@ it('hides heading attributes and links bracketed object references to their capt
   expect(html).toContain('<table id="tbl-summary">')
 })
 
-it('includes source line markers in numbered web and print exports', () => {
-  const html = renderNativeHtmlExport('## Abstract {.unnumbered}\n\nManuscript text.\n', { lineNumbers: true })
-  expect(html).toContain('data-line="1"><h2 id="abstract">Abstract</h2>')
-  expect(html).toContain('data-line="3"><p>Manuscript text.</p>')
+it('numbers rendered lines with only the trusted layout module in a standalone file', () => {
+  const source = '## Abstract {.unnumbered}\n\nManuscript text.\n'
+  const html = renderNativeHtmlExport(source, { lineNumbers: true })
+  expect(html).toContain('<div class="publication-source-line"><h2 id="abstract">Abstract</h2>')
+  expect(html).not.toContain('data-line=')
+  const [script] = [...html.matchAll(/<script type="module" nonce="([a-f0-9]{32})">([\s\S]*?)<\/script>/g)]
+  expect(script[2]).toBe(screenLineModule + '\nobservePublicationLines(document)\n')
+  expect(html).toContain("script-src 'nonce-" + script[1] + "'")
+  const passive = renderNativeHtmlExport(source, { lineNumbers: true, passive: true })
+  expect(passive).not.toContain('<script')
+  expect(passive).toContain('<div class="publication-source-line">')
 })
