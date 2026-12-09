@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,6 +94,7 @@ describe('real Caddy identity admission proxy', () => {
       const routes = (await readFile(new URL('../../deploy/production/routes.caddy', import.meta.url), 'utf8'))
         .replaceAll('collaboration:1234', `host.docker.internal:${admissionPort}`)
         .replaceAll('keycloak:8080', `host.docker.internal:${keycloakPort}`)
+      await cp(new URL('../../deploy/production/papers/', import.meta.url), join(directory, 'papers'), { recursive: true })
       await writeFile(join(directory, 'routes.caddy'), routes, { mode: 0o644 })
       await writeFile(join(directory, 'Caddyfile'), renderSingleHostCaddy({
         DM_SINGLE_HOST_MODE: 'production', ACME_EMAIL: 'test@example.test', HTTP_PORT: '8080', HTTPS_PORT: '8443',
