@@ -1264,7 +1264,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     () => mergeCitationRecords(citations, [...stagedCitationRecords, ...collisionSafeZoteroRecords]),
     [citations, stagedCitationRecords, collisionSafeZoteroRecords],
   )
-  const citationResults = useMemo(() => searchCitations(localPickerRecords, citationQuery).slice(0, 8), [localPickerRecords, citationQuery])
+  const projectKeys = useMemo(() => new Set(citations.map(record => record.citekey)), [citations])
+  const localDois = useMemo(() => new Set(localPickerRecords.map(record => record.doi?.trim().toLowerCase()).filter(Boolean)), [localPickerRecords])
+  const citationResults = useMemo(() => {
+    const matches = searchCitations(localPickerRecords, citationQuery)
+    const project = matches.filter(record => projectKeys.has(record.citekey))
+    const projectDois = new Set(project.map(record => record.doi?.trim().toLowerCase()).filter(Boolean))
+    const other = matches.filter(record => !projectKeys.has(record.citekey) && !projectDois.has(record.doi?.trim().toLowerCase()))
+    return [...project, ...other].slice(0, 8)
+  }, [localPickerRecords, citationQuery, projectKeys])
   const rankedCrossrefRecords = useMemo(() => {
     const occupied = [...localPickerRecords]
     return crossrefCandidates.slice(0, 8).map((candidate) => {
@@ -1275,8 +1283,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     })
   }, [localPickerRecords, crossrefCandidates])
   const crossrefPickerResults = useMemo(
-    () => rankedCrossrefRecords.filter(({ record }) => !citationResults.some((local) => local.citekey.toLowerCase() === record.citekey.toLowerCase())),
-    [citationResults, rankedCrossrefRecords],
+    () => rankedCrossrefRecords.filter(({ record }) => !localDois.has(record.doi?.trim().toLowerCase()) && !citationResults.some((local) => local.citekey.toLowerCase() === record.citekey.toLowerCase())),
+    [citationResults, rankedCrossrefRecords, localDois],
   )
   const crossrefRecords = useMemo(() => crossrefPickerResults.map(({ record }) => record), [crossrefPickerResults])
   const transientAcquisitionRecords = useMemo(
@@ -5740,6 +5748,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const toggleCitationPickerRecord = (record: CitationRecord) => {
+    if (!citations.some(source => source.citekey === record.citekey)) {
+      setStagedCitationRecords(current => mergeCitationRecords(current, [record]))
+    }
     setCitationPickerItems((current) => current.some((item) => item.citekey === record.citekey)
       ? current.filter((item) => item.citekey !== record.citekey)
       : [...current, { citekey: record.citekey }])
@@ -7986,7 +7997,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       )}
 
       {citationSearchOpen && (
-        <div className="modal-backdrop" onMouseDown={() => { if (citationAcquisitionState === 'idle') setCitationSearchOpen(false) }}>
+        <div className="modal-backdrop citation-backdrop" onMouseDown={() => { if (citationAcquisitionState === 'idle') setCitationSearchOpen(false) }}>
           <div
             className={`citation-picker ${citationDropActive ? 'drop-active' : ''}`}
             onMouseDown={(event) => event.stopPropagation()}
@@ -8023,77 +8034,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               aria-activedescendant={pickerResults[citationActiveIndex] ? `citation-result-${pickerResults[citationActiveIndex].citekey}` : undefined}
             /><kbd>esc</kbd></div>
             <div className="picker-body">
-              <div className="citation-intake-box">
-                <div className="citation-intake-heading"><span><Icon name="download" size={13} /><strong>Paste or drop a citation</strong></span><button onClick={() => bibliographyInputRef.current?.click()}>Choose file…</button></div>
-                <textarea
-                  value={citationIntakeText}
-                  onChange={(event) => setCitationIntakeText(event.target.value)}
-                  onPaste={(event) => {
-                    const payload = event.clipboardData.getData('text/plain')
-                    if (!payload.trim()) return
-                    event.preventDefault()
-                    showCitationIntake(payload)
-                  }}
-                  placeholder="Paste DOI, BibTeX, RIS/EndNote, or CSL JSON — or drop a citation file"
-                  aria-label="Paste DOI, BibTeX, RIS/EndNote, or CSL JSON"
-                />
-                <div className="citation-intake-actions"><span>Preview only · nothing is imported yet</span><button onClick={() => showCitationIntake(citationIntakeText)} disabled={!citationIntakeText.trim()}>Preview</button></div>
-              </div>
-              {citationIntakePreview && (
-                <div className="citation-intake-preview" aria-label="Citation import preview">
-                  <div className="citation-preview-head">
-                    <span><strong>{citationIntakePreview.format === 'csl-json' ? 'CSL JSON' : citationIntakePreview.format === 'endnote' ? 'EndNote' : citationIntakePreview.format.toUpperCase()} preview</strong><small>{citationIntakePreview.filename} · original payload retained</small></span>
-                    <button onClick={dismissCitationIntake} aria-label="Dismiss citation preview"><Icon name="close" size={14} /></button>
-                  </div>
-                  {citationIntakePreview.diagnostics.length > 0 && <div className="citation-preview-diagnostics">{citationIntakePreview.diagnostics.map((diagnostic) => <p className={diagnostic.level} key={diagnostic.code}><i />{diagnostic.message}</p>)}</div>}
-                  {citationIntakePreview.doi && (
-                    <div className="citation-doi-preview"><span className="source-icon">D</span><span><strong>{citationIntakePreview.doi}</strong><small>{citationIntakePreview.records.length ? 'Metadata resolved through Crossref; review the record below.' : 'Metadata has not been resolved; this DOI remains available to retry.'}</small></span><button onClick={() => void resolveCitationDoi()} disabled={doiLookupState === 'resolving'}>{doiLookupState === 'resolving' ? 'Resolving…' : citationIntakePreview.records.length ? 'Resolve again' : 'Retry lookup'}</button></div>
-                  )}
-                  {citationIntakePreview.records.length > 0 && (
-                    <>
-                      <div className="citation-preview-select"><span>{citationIntakeSelected.length} of {citationIntakePreview.records.length} selected</span><button onClick={() => setCitationIntakeSelected(citationIntakePreview.records.map((item) => item.id))}>Select all</button><button onClick={() => setCitationIntakeSelected([])}>None</button></div>
-                      <div className="citation-preview-records">{citationIntakePreview.records.map((item) => (
-                        <label key={item.id} className={item.duplicateCitekeys.length ? 'duplicate' : ''}>
-                          <input type="checkbox" checked={citationIntakeSelected.includes(item.id)} onChange={(event) => setCitationIntakeSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
-                          <span><strong>{item.record.title}</strong><small>{item.record.authors.join(' · ') || 'Unknown creator'}{item.record.year ? ` · ${item.record.year}` : ''} · @{item.record.citekey}</small>{item.duplicateCitekeys.length > 0 && <em>Possible duplicate of {item.duplicateCitekeys.map((key) => `@${key}`).join(', ')} · an explicit selection receives a collision-safe key</em>}{item.diagnostics.map((diagnostic) => <em key={diagnostic.code}>{diagnostic.message}</em>)}</span>
-                        </label>
-                      ))}</div>
-                      <div className="citation-preview-footer"><details><summary>Original payload</summary><pre>{citationIntakePreview.originalPayload.slice(0, 10000)}{citationIntakePreview.originalPayload.length > 10000 ? '\n…preview truncated; full payload retained in memory' : ''}</pre></details><button onClick={acceptCitationIntake} disabled={!citationIntakeSelected.length}>Stage selected · {citationIntakeSelected.length}</button></div>
-                    </>
-                  )}
-                </div>
-              )}
-              <div className="scholar-handoff">
-                <span><Icon name="link" size={14} /><span><strong>Still looking?</strong><small>Open the current query in Google Scholar. DraftMatter never reads or scrapes Scholar pages.</small></span></span>
-                <button onClick={() => void openScholarHandoff()} disabled={!citationQuery.trim()}>Search Google Scholar <Icon name="arrowRight" size={12} /></button>
-              </div>
-              {scholarHelpOpen && (
-                <div className="scholar-return" role="status">
-                  <span><strong>Bring the record back</strong><small>In Scholar choose <b>Cite</b> → <b>BibTeX</b> or <b>EndNote</b>, then paste or drop the export above. If you saved it with Zotero Connector, refresh the local results.</small></span>
-                  <button onClick={refreshZoteroResults}>Refresh Zotero results</button>
-                  <button className="icon-button" onClick={() => setScholarHelpOpen(false)} aria-label="Dismiss Google Scholar return instructions"><Icon name="close" size={12} /></button>
-                </div>
-              )}
-              <div className="picker-filter">
-                <span>
-                  {pickerResults.length} matching source{pickerResults.length === 1 ? '' : 's'}
-                  <small className={`zotero-state ${zoteroState}`}><i />{
-                    zoteroState === 'searching' ? 'Searching Zotero…'
-                      : zoteroState === 'available' ? 'Zotero connected'
-                        : zoteroState === 'unavailable' ? 'Zotero unavailable · cached sources shown'
-                          : zoteroState === 'desktop-only' ? 'Zotero search is available in the desktop app'
-                            : 'Project and cached sources'
-                  }</small>
-                  <small className={`crossref-state ${crossrefState}`}><i />{
-                    crossrefState === 'searching' ? 'Searching Crossref…'
-                      : crossrefState === 'available' ? `${crossrefRecords.length} Crossref result${crossrefRecords.length === 1 ? '' : 's'}`
-                        : crossrefState === 'unavailable' ? 'Crossref unavailable · local sources remain available'
-                          : crossrefState === 'desktop-only' ? 'Crossref search is available in the desktop app'
-                            : 'Crossref waits for a search'
-                  }</small>
-                </span>
-                <button onClick={() => bibliographyInputRef.current?.click()}>Import bibliography <Icon name="plus" size={13} /></button>
-              </div>
               {citationResults.length > 0 && <div className="citation-source-group"><span>Local, project & Zotero</span><small>{citationResults.length}</small></div>}
               {citationResults.map((record) => {
                 const isCited = citationPickerItems.some((item) => item.citekey === record.citekey)
@@ -8136,11 +8076,69 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 )
               })}
               {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms, open Zotero, search Crossref, or import a bibliography file.</p></div>}
+              {zoteroState === 'unavailable' && <small>Zotero unavailable · cached sources shown</small>}
+              {crossrefState === 'unavailable' && <small>Crossref unavailable</small>}
+              <details className="citation-import-options"><summary>Import a DOI or bibliography file</summary>
+              <div className="citation-intake-box">
+                <div className="citation-intake-heading"><span><Icon name="download" size={13} /><strong>Paste or drop a citation</strong></span><button onClick={() => bibliographyInputRef.current?.click()}>Choose file…</button></div>
+                <textarea
+                  value={citationIntakeText}
+                  onChange={(event) => setCitationIntakeText(event.target.value)}
+                  onPaste={(event) => {
+                    const payload = event.clipboardData.getData('text/plain')
+                    if (!payload.trim()) return
+                    event.preventDefault()
+                    showCitationIntake(payload)
+                  }}
+                  placeholder="Paste DOI, BibTeX, RIS/EndNote, or CSL JSON — or drop a citation file"
+                  aria-label="Paste DOI, BibTeX, RIS/EndNote, or CSL JSON"
+                />
+                <div className="citation-intake-actions"><span>Preview only · nothing is imported yet</span><button onClick={() => showCitationIntake(citationIntakeText)} disabled={!citationIntakeText.trim()}>Preview</button></div>
+              </div>
+              </details>
+              {citationIntakePreview && (
+                <div className="citation-intake-preview" aria-label="Citation import preview">
+                  <div className="citation-preview-head">
+                    <span><strong>{citationIntakePreview.format === 'csl-json' ? 'CSL JSON' : citationIntakePreview.format === 'endnote' ? 'EndNote' : citationIntakePreview.format.toUpperCase()} preview</strong><small>{citationIntakePreview.filename} · original payload retained</small></span>
+                    <button onClick={dismissCitationIntake} aria-label="Dismiss citation preview"><Icon name="close" size={14} /></button>
+                  </div>
+                  {citationIntakePreview.diagnostics.length > 0 && <div className="citation-preview-diagnostics">{citationIntakePreview.diagnostics.map((diagnostic) => <p className={diagnostic.level} key={diagnostic.code}><i />{diagnostic.message}</p>)}</div>}
+                  {citationIntakePreview.doi && (
+                    <div className="citation-doi-preview"><span className="source-icon">D</span><span><strong>{citationIntakePreview.doi}</strong><small>{citationIntakePreview.records.length ? 'Metadata resolved through Crossref; review the record below.' : 'Metadata has not been resolved; this DOI remains available to retry.'}</small></span><button onClick={() => void resolveCitationDoi()} disabled={doiLookupState === 'resolving'}>{doiLookupState === 'resolving' ? 'Resolving…' : citationIntakePreview.records.length ? 'Resolve again' : 'Retry lookup'}</button></div>
+                  )}
+                  {citationIntakePreview.records.length > 0 && (
+                    <>
+                      <div className="citation-preview-select"><span>{citationIntakeSelected.length} of {citationIntakePreview.records.length} selected</span><button onClick={() => setCitationIntakeSelected(citationIntakePreview.records.map((item) => item.id))}>Select all</button><button onClick={() => setCitationIntakeSelected([])}>None</button></div>
+                      <div className="citation-preview-records">{citationIntakePreview.records.map((item) => (
+                        <label key={item.id} className={item.duplicateCitekeys.length ? 'duplicate' : ''}>
+                          <input type="checkbox" checked={citationIntakeSelected.includes(item.id)} onChange={(event) => setCitationIntakeSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} />
+                          <span><strong>{item.record.title}</strong><small>{item.record.authors.join(' · ') || 'Unknown creator'}{item.record.year ? ` · ${item.record.year}` : ''} · @{item.record.citekey}</small>{item.duplicateCitekeys.length > 0 && <em>Possible duplicate of {item.duplicateCitekeys.map((key) => `@${key}`).join(', ')} · an explicit selection receives a collision-safe key</em>}{item.diagnostics.map((diagnostic) => <em key={diagnostic.code}>{diagnostic.message}</em>)}</span>
+                        </label>
+                      ))}</div>
+                      <div className="citation-preview-footer"><details><summary>Original payload</summary><pre>{citationIntakePreview.originalPayload.slice(0, 10000)}{citationIntakePreview.originalPayload.length > 10000 ? '\n…preview truncated; full payload retained in memory' : ''}</pre></details><button onClick={acceptCitationIntake} disabled={!citationIntakeSelected.length}>Stage selected · {citationIntakeSelected.length}</button></div>
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="scholar-handoff">
+                <button onClick={() => void openScholarHandoff()} disabled={!citationQuery.trim()}>Search Google Scholar <Icon name="arrowRight" size={12} /></button>
+              </div>
+              {scholarHelpOpen && (
+                <div className="scholar-return" role="status">
+                  <span><strong>Bring the record back</strong><small>In Scholar choose <b>Cite</b> → <b>BibTeX</b> or <b>EndNote</b>, then paste or drop the export above. If you saved it with Zotero Connector, refresh the local results.</small></span>
+                  <button onClick={refreshZoteroResults}>Refresh Zotero results</button>
+                  <button className="icon-button" onClick={() => setScholarHelpOpen(false)} aria-label="Dismiss Google Scholar return instructions"><Icon name="close" size={12} /></button>
+                </div>
+              )}
             </div>
+            {citationPickerItems.length > 0 && <div className="citation-picked" aria-label="Selected references"><strong>Selected</strong>
+              {citationPickerItems.map(item => <span key={item.citekey}>{localPickerRecords.find(record => record.citekey === item.citekey)?.title ?? item.citekey}
+                <button aria-label={`Remove ${item.citekey} from selection`} onClick={() => setCitationPickerItems(items => items.filter(other => other.citekey !== item.citekey))}>×</button></span>)}
+            </div>}
             <CitationFormSelect narrative={narrativeCitation} onChange={setNarrativeCitation} disabled={!canEditManuscript} />
             <div className="picker-footer">
               <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Select</span><span><kbd>⌘</kbd><kbd>↵</kbd> Confirm</span>
-              <button onClick={() => bibliographyInputRef.current?.click()}><Icon name="book" size={12} /> Import</button>
+
               <button className="confirm-citation" onClick={() => void confirmCitationPicker()} disabled={!canEditManuscript || !citationPickerItems.length || citationAcquisitionState === 'saving'}>{citationAcquisitionState === 'saving' ? 'Saving portable citation…' : canEditManuscript ? `Insert selected · ${citationPickerItems.length}` : 'Read-only citation browser'}</button>
             </div>
           </div>

@@ -546,13 +546,14 @@ export function formatCitationCluster(records: CitationRecord[], citationItems: 
 }
 
 export function searchCitations(records: CitationRecord[], query: string) {
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const terms = fold(query).trim().split(/\s+/).filter(Boolean)
   if (!terms.length) return records
   return records
     .map((record) => {
-      const title = record.title.toLowerCase()
-      const authors = record.authors.join(' ').toLowerCase()
-      const rest = [record.citekey, record.year, record.container, record.doi].filter(Boolean).join(' ').toLowerCase()
+      const title = fold(record.title)
+      const authors = fold(record.authors.join(' '))
+      const rest = fold([record.citekey, record.year, record.container, record.doi].filter(Boolean).join(' '))
       const termScores = terms.map((term) => (title.includes(term) ? 5 : 0) + (authors.includes(term) ? 3 : 0) + (rest.includes(term) ? 2 : 0))
       return { record, score: termScores.reduce((total, score) => total + score, 0), matchesAll: termScores.every((score) => score > 0) }
     })

@@ -28,7 +28,7 @@ import { manuscriptSchema } from './manuscriptSchema'
 import { adjacentTextUnit, joinedParagraphCaret, paragraphEdgeCaret, paragraphJoinBlocks, paragraphJoinText } from './reviewParagraphJoin'
 import { splitManuscriptListItem, taskCheckboxDecorations } from './manuscriptTaskLists'
 import { markdownImageOnEnter, markdownTextInput } from './manuscriptMarkdownInput'
-import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewChange, type ReviewProposalTarget } from './reviewMarkup'
+import { updateReviewRecordStatus, amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewChange, type ReviewProposalTarget } from './reviewMarkup'
 import { decidePortableSuggestion, type ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
 import { captureSuggestionEdits, SuggestionDependencyError, type SharedSuggestionEdit } from './sharedEditor/suggestionHistory'
 import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection, type ReviewSelection } from './reviewHistory'
@@ -586,6 +586,28 @@ interface ReviewDecorationIndex {
   pendingNested: Map<string, ReviewDecorationRecord[]>
 }
 
+function crossCommentBoundary(view: EditorView, index: ReviewDecorationIndex | null, forward: boolean, deleting: boolean) {
+  const { doc, selection } = view.state
+  if (!(selection instanceof TextSelection) || !selection.empty) return false
+  const direction = forward ? 1 : -1
+  let cursor = selection.$head
+  let adjacent = forward ? cursor.nodeAfter : cursor.nodeBefore
+  while (adjacent?.type === manuscriptSchema.nodes.review_anchor) {
+    const records = index?.records.get(adjacent.attrs.anchorId)
+    if (!records?.length || !records.every(record => record.kind === 'thread')) break
+    cursor = doc.resolve(cursor.pos + direction * adjacent.nodeSize)
+    adjacent = forward ? cursor.nodeAfter : cursor.nodeBefore
+  }
+  if (cursor.pos === selection.head || !adjacent?.isText) return false
+  const target = cursor.pos + direction * adjacentTextUnit(cursor, forward)
+  const tr = view.state.tr
+  const start = Math.min(cursor.pos, target)
+  if (deleting) tr.delete(start, Math.max(cursor.pos, target))
+  tr.setSelection(TextSelection.create(tr.doc, deleting ? start : target))
+  view.dispatch(tr.scrollIntoView())
+  return true
+}
+
 type SharedReviewHistoryEntry = { depth: number } & (
   { kind: 'decision'; entry: ReviewDecisionUndo } |
   { kind: 'typing'; edits: SharedSuggestionEdit[]; time: number }
@@ -639,6 +661,41 @@ function reviewDecorationIndex(source: string, document?: ProseMirrorNode): Revi
     return true
   })
   return index
+}
+
+// A DOM deletion can include the invisible closing marker when it ends at
+// the paragraph boundary. Map that edge with the edit while its old position is known.
+function mapDeletedCommentRanges(tr: Transaction, index: ReviewDecorationIndex) {
+  const step = tr.steps[0]?.toJSON()
+  if (tr.steps.length !== 1 || step.stepType !== 'replace' || step.slice || step.from >= step.to) return []
+  const deleted: string[] = []
+  const repairs: { pos: number; marker: ProseMirrorNode; remove: boolean }[] = []
+  const touched = new Set<string>()
+  tr.before.nodesBetween(Math.max(0, step.from - 1), Math.min(tr.before.content.size, step.to + 1), node => {
+    if (node.type === manuscriptSchema.nodes.review_anchor) touched.add(node.attrs.anchorId)
+  })
+  if (!touched.size) return deleted
+  const starts = new Map<string, { pos: number; node: ProseMirrorNode }>()
+  tr.before.descendants((node, pos) => {
+    if (node.type !== manuscriptSchema.nodes.review_anchor || !touched.has(node.attrs.anchorId)) return
+    const id = String(node.attrs.anchorId)
+    const records = index.records.get(id)
+    if (!records?.length || !records.every(r => r.kind === 'thread' && !r.proposalTarget) || records.every(r => r.status === 'deleted')) return
+    if (node.attrs.edge === 'start') starts.set(id, { pos, node })
+    const start = starts.get(id)
+    if (node.attrs.edge !== 'end' || !start) return
+    const entire = start.pos + 1 < pos && step.from <= start.pos + 1 && step.to >= pos
+    if (entire) deleted.push(...records.filter(r => r.status !== 'deleted').map(r => r.id))
+    for (const edge of [start, { pos, node }]) {
+      const lost = step.from <= edge.pos && edge.pos < step.to
+      if (lost !== entire) repairs.push({ pos: tr.mapping.map(edge.pos), marker: edge.node, remove: entire })
+    }
+  })
+  for (const repair of repairs.sort((a,b) => b.pos - a.pos)) {
+    if (repair.remove) tr.delete(repair.pos, repair.pos + 1)
+    else tr.insert(repair.pos, repair.marker)
+  }
+  return deleted
 }
 
 function sharedTrackDiff(view: EditorView, transaction: Transaction, metadata: StructuredManuscriptMetadata, accepted: string, intent: ReviewSuggestionIntent) {
@@ -5728,6 +5785,12 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       handleDOMEvents: {
         beforeinput: (editorView, event) => {
+          if (event.cancelable && !event.isComposing && !readOnlyRef.current
+            && (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward')
+            && crossCommentBoundary(editorView, reviewDecorationRef.current, event.inputType === 'deleteContentForward', true)) {
+            event.preventDefault()
+            return true
+          }
           const caret = editorView.state.selection
           if (event.inputType === 'insertText' && event.data && event.cancelable && !event.isComposing
             && !readOnlyRef.current && caret.empty && caret.$from.nodeBefore?.type === manuscriptSchema.nodes.review_wording
@@ -5907,6 +5970,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       handleTextInput: (editor, from, to, text) => (from !== to && replaceAcrossWording(editor, text)) || typeMarkdown(editor, from, to, text),
       handleKeyDown: (editorView, event) => {
         const { selection, doc } = editorView.state
+        if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+          && !readOnlyRef.current && ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(event.key)
+          && crossCommentBoundary(editorView, reviewDecorationRef.current, event.key === 'Delete' || event.key === 'ArrowRight',
+            event.key === 'Backspace' || event.key === 'Delete')) return true
         if (selection.empty && event.shiftKey && !event.metaKey && !event.isComposing
           && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
           const backward = event.key === 'ArrowLeft'
@@ -6185,6 +6252,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
               ? 'format'
               : 'structural')
           : undefined
+        if (!suggestionIntent && !reviewStep && !collaborationRef.current && !isHistoryTransaction(transaction)
+          && !transaction.getMeta('dm-presentation-only') && transaction.docChanged && reviewDecorationRef.current && metadataRef.current) {
+          const removed = mapDeletedCommentRanges(transaction, reviewDecorationRef.current)
+          if (removed.length) {
+            let updated = parseReviewMarkup(serializeEditorDocument(transaction.doc, metadataRef.current))
+            for (const id of removed) updated = updateReviewRecordStatus(updated, id, 'deleted')
+            const caret = projectedReviewCaret(view.state.apply(transaction), reviewDecorationRef.current)
+            publishReviewEdit(view, sourceRef.current, updated.source, caret)
+            return
+          }
+        }
         if (collaborationRef.current && suggestionIntent && metadataRef.current && !reviewWordingAt(view.state)) {
           // Applying even briefly would send proposed prose through ySync as an accepted edit.
           // The editor updates the wording widget and the shared document synchronously.

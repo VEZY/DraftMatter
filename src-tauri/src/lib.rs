@@ -3513,13 +3513,15 @@ fn set_collaboration_link(
 }
 
 #[tauri::command]
-fn zotero_status() -> ZoteroStatus {
-    zotero_status_impl()
+async fn zotero_status() -> Result<ZoteroStatus, HostError> {
+    tauri::async_runtime::spawn_blocking(zotero_status_impl).await
+        .map_err(|error| HostError::Integration(error.to_string()))
 }
 
 #[tauri::command]
-fn zotero_search(query: String, limit: Option<u8>) -> Result<ZoteroSearchResult, HostError> {
-    zotero_search_impl(&query, limit.unwrap_or(25))
+async fn zotero_search(query: String, limit: Option<u8>) -> Result<ZoteroSearchResult, HostError> {
+    tauri::async_runtime::spawn_blocking(move || zotero_search_impl(&query, limit.unwrap_or(25))).await
+        .map_err(|error| HostError::Integration(error.to_string()))?
 }
 
 #[tauri::command]
@@ -3528,10 +3530,11 @@ fn zotero_item_attachments(item_key: String) -> Result<Vec<ZoteroAttachment>, Ho
 }
 
 #[tauri::command]
-fn crossref_search(
+async fn crossref_search(
     request: CrossrefSearchRequest,
 ) -> Result<CrossrefSearchResponse, CrossrefCommandError> {
-    crossref_search_impl(request)
+    tauri::async_runtime::spawn_blocking(move || crossref_search_impl(request)).await
+        .map_err(|error| crossref_error("request", error.to_string()))?
 }
 
 #[tauri::command]

@@ -9484,3 +9484,7 @@ textarea:focus,
 .editor-review-context-menu button:disabled {
   opacity: .46;
 }
+
+.citation-import-options summary { cursor: pointer; color: var(--sage); padding: 8px; }
+.citation-picked { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .5rem .8rem; max-height: 7rem; overflow: auto; font-size: .8rem; }
+.citation-picked > span { display: inline-flex; align-items: center; gap: .4rem; background: #edf3ee; border-radius: .3rem; padding: .15rem .4rem; }

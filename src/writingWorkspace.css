@@ -225,3 +225,10 @@
 .recovery-legacy-notice { border-top: 1px solid #e4e9e2; color: #596b60; font-size: 11px; line-height: 1.5; margin: 0; padding: 12px 20px; }
 .floating-writing-toolbar-shell .toolbar-insert-menu small { color: #596b60; font-size: 10px; }
 .floating-writing-toolbar-shell .toolbar-insert-menu strong { font-size: 11px; }
+
+.modal-backdrop.citation-backdrop { align-items: center; padding: 12px; box-sizing: border-box; }
+.citation-backdrop .citation-picker { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); width: min(600px, 100%); }
+.citation-picker > * { flex: 0 0 auto; }
+.citation-picker .picker-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
+.citation-picker .citation-picked { max-height: 14dvh; overflow-y: auto; }
+.citation-picker .scholar-handoff { justify-content: flex-start; background: transparent; border: 0; padding: 4px 8px; }
