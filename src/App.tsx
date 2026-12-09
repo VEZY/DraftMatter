@@ -1291,7 +1291,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     [citations, stagedCitationRecords, collisionSafeZoteroRecords],
   )
   const projectKeys = useMemo(() => new Set(citations.map(record => record.citekey)), [citations])
-  const localDois = useMemo(() => new Set(localPickerRecords.map(record => record.doi?.trim().toLowerCase()).filter(Boolean)), [localPickerRecords])
+  const localDois = useMemo(() => new Set([...citations, ...collisionSafeZoteroRecords].map(record => record.doi?.trim().toLowerCase()).filter(Boolean)), [citations, collisionSafeZoteroRecords])
   const citationResults = useMemo(() => {
     const matches = searchCitations(localPickerRecords, citationQuery)
     const project = matches.filter(record => projectKeys.has(record.citekey))
@@ -1303,12 +1303,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     if (crossrefResultQuery !== citationQuery || zoteroResultQuery !== citationQuery) return []
     const occupied = [...localPickerRecords]
     return crossrefCandidates.slice(0, 8).map((candidate) => {
+      const staged = stagedCitationRecords.find(source => source.doi?.toLowerCase() === candidate.doi.toLowerCase())
+      if (staged) return { candidate, record: staged }
       const generated = crossrefCandidateToCitationRecord(candidate, occupied)
       const record = assignCollisionSafeCitekeys([generated], occupied).records[0]
       occupied.push(record)
       return { candidate, record }
     })
-  }, [localPickerRecords, crossrefCandidates, citationQuery, crossrefResultQuery, zoteroResultQuery])
+  }, [localPickerRecords, stagedCitationRecords, crossrefCandidates, citationQuery, crossrefResultQuery, zoteroResultQuery])
   const crossrefPickerResults = useMemo(
     () => rankedCrossrefRecords.filter(({ record }) => !localDois.has(record.doi?.trim().toLowerCase()) && !citationResults.some((local) => local.citekey.toLowerCase() === record.citekey.toLowerCase())),
     [citationResults, rankedCrossrefRecords, localDois],
