@@ -129,6 +129,19 @@ function structuredBlockRanges(document: ProseMirrorNode) {
   })
 }
 
+function withRetainedOutput(doc: ProseMirrorNode, from: number, to: number) {
+  const first = doc.resolve(from), last = doc.resolve(to)
+  if (first.depth === 0 && last.depth === 0) {
+    const source = first.nodeBefore, output = first.nodeAfter
+    if (source?.type === manuscriptSchema.nodes.code_cell && output?.type === manuscriptSchema.nodes.output_block
+      && source.attrs.id === output.attrs.cellId) from -= source.nodeSize
+    const code = last.nodeBefore, retained = last.nodeAfter
+    if (code?.type === manuscriptSchema.nodes.code_cell && retained?.type === manuscriptSchema.nodes.output_block
+      && code.attrs.id === retained.attrs.cellId) to += retained.nodeSize
+  }
+  return { from, to }
+}
+
 function structuredBlockLabel(range: StructuredBlockRange) {
   const isSection = range.headingLevel !== undefined
   const nodeKind = range.node.type.name.replaceAll('_', ' ')
@@ -238,7 +251,7 @@ export function shouldRequestStructuredCommands(state: EditorState, event: Pick<
 
 export interface StructuredManuscriptEditorHandle {
   focus: () => void
-  clipboardAction: (action: 'copy' | 'cut' | 'paste') => Promise<boolean>
+  clipboardAction: (action: 'copy' | 'cut' | 'paste', blockId?: string) => Promise<boolean>
   captureTextSelection: () => void
   setSearch: (query: string, settings?: ManuscriptSearchSettings) => ManuscriptSearchState
   replaceSearch: (replacement: string, all?: boolean) => ManuscriptReplacementResult
@@ -299,7 +312,7 @@ export interface StructuredManuscriptEditorProps {
   onCitationSelect?: (id: string, items: CitationItem[], anchor: HTMLElement) => void
   onComputedValueSelect?: SelectComputedValue
   onReviewSelectionChange?: (selection: StructuredReviewSelection | null) => void
-  onReviewContextMenu?: (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean }) => void
+  onReviewContextMenu?: (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean; blockId?: string }) => void
   onReviewAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void
   onCommandRequest?: () => void
   suggestionMode?: boolean
@@ -1294,7 +1307,9 @@ function blockHandleDecorations(
       const startX = event.clientX
       const startY = event.clientY
       let dragging = false
+      let preview: HTMLElement | undefined
       const cleanup = () => {
+        preview?.remove()
         ownerDocument.removeEventListener('pointermove', move, true)
         ownerDocument.removeEventListener('pointerup', finish, true)
         ownerDocument.removeEventListener('pointercancel', cancel, true)
@@ -1305,7 +1320,25 @@ function blockHandleDecorations(
         if (!dragging) {
           dragging = true
           handle.dataset.dragging = 'true'
+          const block = handle.nextElementSibling
+          if (block instanceof HTMLElement) {
+            preview = ownerDocument.createElement('div')
+            preview.className = 'structured-block-preview'
+            preview.inert = true
+            preview.setAttribute('aria-hidden', 'true')
+            preview.style.width = `${block.getBoundingClientRect().width}px`
+            const copy = block.cloneNode(true) as HTMLElement
+            copy.removeAttribute('id')
+            copy.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'))
+            copy.querySelectorAll('iframe, object, embed, script, button, input, textarea').forEach(element => element.remove())
+            preview.append(copy)
+            ownerDocument.body.append(preview)
+          }
           onDragStart(range.id)
+        }
+        if (preview) {
+          preview.style.left = `${Math.max(0, Math.min(moveEvent.clientX + 14, window.innerWidth - preview.offsetWidth))}px`
+          preview.style.top = `${Math.max(0, Math.min(moveEvent.clientY + 12, window.innerHeight - preview.offsetHeight))}px`
         }
         moveEvent.preventDefault()
         const scroller = handle.closest<HTMLElement>('.editor-area')
@@ -4965,11 +4998,60 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     return true
   }
 
+  // Keep the original fragment private to this editor. Clipboard HTML is a
+  // presentation format and can lose provenance, labels and review markers.
+  const lastCut = useRef<{ view: EditorView; token: string; slice: Slice; statuses: Map<string, string> } | null>(null)
+  const prepareCut = (view: EditorView, from: number, to: number) => {
+    const doc = view.state.doc
+    const left = doc.resolve(from).nodeBefore, right = doc.resolve(to).nodeAfter
+    if (left?.type === manuscriptSchema.nodes.review_anchor && left.attrs.edge === 'start'
+      && right?.type === left.type && right.attrs.edge === 'end' && right.attrs.anchorId === left.attrs.anchorId) {
+      from -= left.nodeSize
+      to += right.nodeSize
+    }
+    const slice = doc.slice(from, to)
+    const { dom, text } = view.serializeForClipboard(slice)
+    const wrapper = dom.ownerDocument.createElement('div')
+    const token = crypto.randomUUID()
+    wrapper.dataset.dmCut = token
+    wrapper.append(...Array.from(dom.childNodes))
+    return { html: wrapper.outerHTML, text, from, to, entry: { view, token, slice, statuses: new Map<string, string>() } }
+  }
+  const pasteLocalCut = (view: EditorView, html: string) => {
+    const entry = lastCut.current
+    if (!entry || entry.view !== view || !html.includes(`data-dm-cut="${entry.token}"`) || readOnlyRef.current) return false
+    const tr = view.state.tr.replaceSelection(entry.slice).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView()
+    tr.setMeta('dm-restored-threads', entry.statuses)
+    view.dispatch(tr)
+    lastCut.current = null
+    return true
+  }
+
   useImperativeHandle(forwardedRef, () => ({
     focus: () => viewRef.current?.focus(),
-    clipboardAction: async (action) => {
+    clipboardAction: async (action, blockId) => {
       const view = viewRef.current
       if (!view || (action !== 'copy' && readOnlyRef.current)) return false
+      if (blockId && action !== 'paste') {
+        const doc = view.state.doc
+        const range = structuredBlockRanges(doc).find(block => block.id === blockId)
+        if (!range) return false
+        const { from: start, to: end } = withRetainedOutput(doc, range.start, range.end)
+        const cut = action === 'cut' ? prepareCut(view, start, end) : undefined
+        const { dom, text } = view.serializeForClipboard(doc.slice(start, end))
+        try {
+          await navigator.clipboard.write([new ClipboardItem({
+            'text/html': new Blob([cut?.html ?? dom.innerHTML], { type: 'text/html' }),
+            'text/plain': new Blob([text], { type: 'text/plain' }),
+          })])
+        } catch { return false }
+        if (action === 'cut') {
+          if (view.isDestroyed || readOnlyRef.current || view.state.doc !== doc) return false
+          lastCut.current = cut!.entry
+          view.dispatch(view.state.tr.delete(cut!.from, cut!.to).setMeta('uiEvent', 'cut').setMeta('dm-suggestion-intent', 'structural'))
+        }
+        return true
+      }
       view.focus()
       if (action !== 'paste') return !view.state.selection.empty && view.dom.ownerDocument.execCommand(action)
       const { selection, doc } = view.state
@@ -4982,7 +5064,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         const text = item ? await (await item.getType(html ? 'text/html' : 'text/plain')).text() : await clipboard.readText()
         if (!text || view.isDestroyed || readOnlyRef.current || doc !== view.state.doc || !selection.eq(view.state.selection)) return false
         view.dispatch(closeHistory(view.state.tr))
-        return html ? view.pasteHTML(text) : view.pasteText(text)
+        return html ? pasteLocalCut(view, text) || view.pasteHTML(text) : view.pasteText(text)
       } catch {
         return false
       }
@@ -5810,6 +5892,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         return set
       },
       handleDOMEvents: {
+        cut: (editor, event) => {
+          if (!event.clipboardData || editor.state.selection.empty || readOnlyRef.current) return false
+          const { from, to } = withRetainedOutput(editor.state.doc, editor.state.selection.from, editor.state.selection.to)
+          const cut = prepareCut(editor, from, to)
+          event.clipboardData.setData('text/html', cut.html)
+          event.clipboardData.setData('text/plain', cut.text)
+          event.preventDefault()
+          lastCut.current = cut.entry
+          editor.dispatch(editor.state.tr.delete(cut.from, cut.to).setMeta('uiEvent', 'cut').scrollIntoView())
+          return true
+        },
         beforeinput: (editorView, event) => {
           if (event.cancelable && !event.isComposing && !readOnlyRef.current
             && (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward')
@@ -5956,6 +6049,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
           return false
         },
         paste: (editorView, event) => {
+          if (pasteLocalCut(editorView, event.clipboardData?.getData('text/html') ?? '')) {
+            event.preventDefault()
+            return true
+          }
           const files = [...(event.clipboardData?.files ?? [])]
           if (!files.some(isFigureFile)) return false
           event.preventDefault()
@@ -6224,6 +6321,13 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
     })
     const openReviewContextMenu = (event: MouseEvent) => {
+      const handle = event.target instanceof Element && event.target.closest<HTMLElement>('.structured-block-drag-handle')
+      if (handle && handle.dataset.blockId && onReviewContextMenuRef.current) {
+        event.preventDefault()
+        event.stopPropagation()
+        onReviewContextMenuRef.current(null, { x: event.clientX, y: event.clientY, hasSelection: true, blockId: handle.dataset.blockId })
+        return
+      }
       if (onComputedValueSelectRef.current && event.target instanceof Element && event.target.closest('[data-dm-node="published-value"]')) return
       const button = event.target instanceof Element && event.target.closest('.structured-citation')
       if (button && citationContextRef.current && !readOnlyRef.current) {
@@ -6281,9 +6385,15 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         if (!suggestionIntent && !reviewStep && !collaborationRef.current && !isHistoryTransaction(transaction)
           && !transaction.getMeta('dm-presentation-only') && transaction.docChanged && reviewDecorationRef.current && metadataRef.current) {
           const removed = mapDeletedCommentRanges(transaction, reviewDecorationRef.current)
-          if (removed.length) {
+          const restored = transaction.getMeta('dm-restored-threads') as Map<string, string> | undefined
+          if (removed.length || restored?.size) {
             let updated = parseReviewMarkup(serializeEditorDocument(transaction.doc, metadataRef.current))
-            for (const id of removed) updated = updateReviewRecordStatus(updated, id, 'deleted')
+            for (const id of removed) {
+              const record = reviewDecorationRef.current.byId.get(id)
+              if (record && transaction.getMeta('uiEvent') === 'cut') lastCut.current?.statuses.set(id, record.status)
+              updated = updateReviewRecordStatus(updated, id, 'deleted')
+            }
+            for (const [id, status] of restored ?? []) updated = updateReviewRecordStatus(updated, id, status)
             const caret = projectedReviewCaret(view.state.apply(transaction), reviewDecorationRef.current)
             publishReviewEdit(view, sourceRef.current, updated.source, caret)
             return

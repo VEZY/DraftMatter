@@ -199,8 +199,12 @@ const nodes: Record<string, NodeSpec> = {
     group: 'block',
     atom: true,
     isolating: true,
-    parseDOM: [{ tag: 'section[data-dm-node="output"]' }],
-    toDOM: (node) => ['section', { 'data-dm-node': 'output', 'data-dm-id': node.attrs.id ?? '', 'data-cell': node.attrs.cellId }, ['pre', node.attrs.markdown]],
+    parseDOM: [{ tag: 'section[data-dm-node="output"]', getAttrs: element => {
+      const cellId = element.getAttribute('data-cell'), markdown = element.querySelector('pre')?.textContent
+      if (!cellId || !markdown) return false
+      return { cellId, markdown, id: element.getAttribute('data-dm-id') || null, kind: element.getAttribute('data-kind') || 'markdown', runHash: element.getAttribute('data-run') }
+    } }],
+    toDOM: (node) => ['section', { 'data-dm-node': 'output', 'data-dm-id': node.attrs.id ?? '', 'data-cell': node.attrs.cellId, 'data-kind': node.attrs.kind, 'data-run': node.attrs.runHash }, ['pre', node.attrs.markdown]],
   },
   raw_block: {
     attrs: { ...identified, raw: { default: '' }, format: { default: null } },

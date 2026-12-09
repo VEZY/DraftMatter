@@ -51,7 +51,16 @@ pub(crate) fn configure_project_environment(
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct JuliaInstallation {
+    pub executable: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RuntimeExecutableProbe {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installations: Vec<JuliaInstallation>,
     pub language: RuntimeLanguage,
     pub health: RuntimeHealth,
     pub executable: Option<String>,
@@ -255,10 +264,117 @@ fn first_output_line(output: &ProbeOutput) -> Option<String> {
         })
 }
 
+fn julia_installations(paths: &[PathBuf]) -> Vec<JuliaInstallation> {
+    let binary = if cfg!(windows) { "julia.exe" } else { "julia" };
+    let mut candidates: Vec<_> = paths
+        .iter()
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(binary))
+        .collect();
+    let mut parents = Vec::new();
+    if let Some(home) = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
+        parents.push(home.join(".julia/juliaup"));
+        parents.push(home.join("Applications"));
+    }
+    for key in ["JULIAUP_DEPOT_PATH", "JULIA_DEPOT_PATH"] {
+        if let Some(value) = env::var_os(key) {
+            parents.extend(
+                env::split_paths(&value)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("juliaup")),
+            );
+        }
+    }
+    if cfg!(unix) {
+        parents.extend(
+            [
+                "/opt",
+                "/usr/local",
+                "/opt/homebrew/Cellar/julia",
+                "/usr/local/Cellar/julia",
+            ]
+            .map(PathBuf::from),
+        );
+    }
+    if cfg!(target_os = "macos") {
+        parents.push(PathBuf::from("/Applications"));
+    }
+    if cfg!(windows) {
+        if let Some(local) = env::var_os("LOCALAPPDATA") {
+            parents.push(PathBuf::from(local).join("Programs"));
+        }
+        if let Some(programs) = env::var_os("ProgramFiles") {
+            parents.push(PathBuf::from(programs));
+        }
+    }
+    for parent in parents {
+        for entry in fs::read_dir(&parent).into_iter().flatten().flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .starts_with("julia")
+                && !parent.ends_with("Cellar/julia")
+            {
+                continue;
+            }
+            for layout in ["bin", "Contents/Resources/julia/bin", "libexec/bin"] {
+                candidates.push(entry.path().join(layout).join(binary));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut installs = Vec::new();
+    for path in candidates {
+        let Ok(path) = fs::canonicalize(path) else {
+            continue;
+        };
+        if !seen.insert(path.clone()) || !executable_file(&path) {
+            continue;
+        }
+        let Some(root) = path.parent().and_then(Path::parent) else {
+            continue;
+        };
+        let Ok(header) = fs::read_to_string(root.join("include/julia/julia_version.h")) else {
+            continue;
+        };
+        if let Some(version) = header.lines().find_map(|line| {
+            line.strip_prefix("#define JULIA_VERSION_STRING ")
+                .map(|s| s.trim_matches('"'))
+        }) {
+            installs.push(JuliaInstallation {
+                executable: path.to_string_lossy().into_owned(),
+                version: version.to_string(),
+            });
+        }
+    }
+    installs.sort_by(|a, b| {
+        b.version
+            .split('.')
+            .map(|s| s.parse::<u32>().unwrap_or(0))
+            .cmp(a.version.split('.').map(|s| s.parse::<u32>().unwrap_or(0)))
+            .then(a.executable.cmp(&b.executable))
+    });
+    installs
+}
+
 pub fn probe_runtime_executable_impl(language: RuntimeLanguage) -> RuntimeExecutableProbe {
     let paths = search_paths();
-    let Some(executable) = resolve_runtime(language, &paths) else {
+    let installations = if language == RuntimeLanguage::Julia {
+        julia_installations(&paths)
+    } else {
+        Vec::new()
+    };
+    let Some(executable) = resolve_runtime(language, &paths).or_else(|| {
+        installations
+            .first()
+            .map(|install| PathBuf::from(&install.executable))
+    }) else {
         return RuntimeExecutableProbe {
+            installations,
             language,
             health: RuntimeHealth::Missing,
             executable: None,
@@ -272,6 +388,7 @@ pub fn probe_runtime_executable_impl(language: RuntimeLanguage) -> RuntimeExecut
     let executable_text = executable.to_string_lossy().into_owned();
     match run_version_probe(&executable) {
         Ok(output) if output.success => RuntimeExecutableProbe {
+            installations,
             language,
             health: RuntimeHealth::Available,
             executable: Some(executable_text),
@@ -279,6 +396,7 @@ pub fn probe_runtime_executable_impl(language: RuntimeLanguage) -> RuntimeExecut
             message: None,
         },
         Ok(output) => RuntimeExecutableProbe {
+            installations,
             language,
             health: RuntimeHealth::Unhealthy,
             executable: Some(executable_text),
@@ -289,6 +407,7 @@ pub fn probe_runtime_executable_impl(language: RuntimeLanguage) -> RuntimeExecut
             )),
         },
         Err(message) => RuntimeExecutableProbe {
+            installations,
             language,
             health: RuntimeHealth::Unhealthy,
             executable: Some(executable_text),
@@ -522,10 +641,12 @@ fn setup_failure(language: RuntimeLanguage, stderr: &[u8], stdout: &[u8]) -> Hos
         .iter()
         .find_map(|line| {
             let trimmed = line.trim();
-            ["ERROR:", "Error", "Erreur", "Fehler", "Errore", "Erro", "Fout"]
-                .iter()
-                .any(|prefix| trimmed.starts_with(prefix))
-                .then_some(trimmed)
+            [
+                "ERROR:", "Error", "Erreur", "Fehler", "Errore", "Erro", "Fout",
+            ]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+            .then_some(trimmed)
         })
         .or_else(|| {
             lines.iter().rev().find_map(|line| {
@@ -1017,14 +1138,14 @@ pub(crate) fn setup_runtime_executable(
     Ok(executable)
 }
 
-fn julia_setup_expression(root: &Path, display_name: &str) -> String {
+fn julia_setup_expression(root: &Path, kernel_name: &str) -> String {
     let project = root
         .to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
     format!(
-        "using Pkg; project = \"{}\"; Pkg.activate(project); project_file = Base.active_project(); isfile(project_file) || write(project_file, \"[deps]\\n\"); Pkg.instantiate(); Pkg.resolve(); Pkg.add(\"IJulia\"); using IJulia; IJulia.installkernel(\"{}\", \"--startup-file=no\", \"--project=.\"; env=Dict(\"JULIA_PROJECT\" => project))",
-        project, display_name
+        "using Pkg; project = \"{}\"; Pkg.activate(project); project_file = Base.active_project(); isfile(project_file) || write(project_file, \"[deps]\\n\"); Pkg.instantiate(); Pkg.resolve(); Pkg.add(\"IJulia\"); using IJulia; IJulia.installkernel(string(\"Julia \", VERSION, \" · DraftMatter\" ), \"--startup-file=no\", \"--project=.\"; specname=\"{}\", env=Dict(\"JULIA_PROJECT\" => project))",
+        project, kernel_name
     )
 }
 
@@ -1201,7 +1322,7 @@ pub fn setup_kernel_integration_with_progress_impl(
             write_r_kernel_spec(&executable, &kernel_name, &display_name)?;
         }
         RuntimeLanguage::Julia => {
-            let expression = julia_setup_expression(&root, &display_name);
+            let expression = julia_setup_expression(&root, &kernel_name);
             run_setup_command(
                 &executable,
                 &[
@@ -1224,8 +1345,7 @@ pub fn setup_kernel_integration_with_progress_impl(
         .find(|kernel| {
             kernel.language == Some(language)
                 && kernel.health == RuntimeHealth::Available
-                && (kernel.name == kernel_name
-                    || kernel.display_name.contains("DraftMatter"))
+                && kernel.name == kernel_name
         })
         .map(|kernel| kernel.name.clone());
     if installed.is_none() {
@@ -1277,8 +1397,8 @@ mod tests {
 
     #[test]
     fn kernel_setup_rejects_an_ambiguous_relative_environment_path() {
-        let error = setup_runtime_executable(RuntimeLanguage::Python, Some("env/bin/python"))
-            .unwrap_err();
+        let error =
+            setup_runtime_executable(RuntimeLanguage::Python, Some("env/bin/python")).unwrap_err();
         assert!(matches!(error, HostError::InvalidPath(_)));
     }
 
@@ -1324,12 +1444,23 @@ mod tests {
     fn draftmatter_kernel_names_are_safe_and_environment_specific() {
         let executable = Path::new("/opt/research/python");
         let first = setup_kernel_name(RuntimeLanguage::Python, executable, Path::new("/project-a"));
-        let second = setup_kernel_name(RuntimeLanguage::Python, executable, Path::new("/project-b"));
-        let julia_first = setup_kernel_name(RuntimeLanguage::Julia, Path::new("/opt/julia"), Path::new("/project-a"));
-        let julia_second = setup_kernel_name(RuntimeLanguage::Julia, Path::new("/opt/julia"), Path::new("/project-b"));
+        let second =
+            setup_kernel_name(RuntimeLanguage::Python, executable, Path::new("/project-b"));
+        let julia_first = setup_kernel_name(
+            RuntimeLanguage::Julia,
+            Path::new("/opt/julia"),
+            Path::new("/project-a"),
+        );
+        let julia_second = setup_kernel_name(
+            RuntimeLanguage::Julia,
+            Path::new("/opt/julia"),
+            Path::new("/project-b"),
+        );
         assert_eq!(first, second);
         assert_ne!(julia_first, julia_second);
-        assert!(first.chars().all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'));
+        assert!(first.chars().all(|character| character.is_ascii_lowercase()
+            || character.is_ascii_digit()
+            || character == '-'));
     }
 
     #[test]
@@ -1484,13 +1615,41 @@ mod tests {
         assert_eq!(spec.display_name, "R · DraftMatter");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn julia_discovery_keeps_patch_versions_and_deduplicates_bin_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for version in ["1.13.1", "1.13.3"] {
+            let root = temp.path().join(version);
+            fs::create_dir_all(root.join("bin")).unwrap();
+            fs::create_dir_all(root.join("include/julia")).unwrap();
+            make_executable(&root.join("bin/julia"));
+            fs::write(
+                root.join("include/julia/julia_version.h"),
+                format!("#define JULIA_VERSION_STRING \"{version}\""),
+            )
+            .unwrap();
+            paths.extend([root.join("bin"), root.join("bin")]);
+        }
+        let versions: Vec<_> = julia_installations(&paths)
+            .into_iter()
+            .filter(|i| {
+                Path::new(&i.executable).starts_with(fs::canonicalize(temp.path()).unwrap())
+            })
+            .map(|i| i.version)
+            .collect();
+        assert_eq!(versions, ["1.13.3", "1.13.1"]);
+    }
+
     #[test]
     fn julia_setup_never_switches_back_to_the_global_environment() {
-        let expression = julia_setup_expression(Path::new("/research/project"), "Julia · DraftMatter");
+        let expression =
+            julia_setup_expression(Path::new("/research/project"), "draftmatter-julia-abc");
 
         assert!(expression.contains("Pkg.activate(project)"));
         assert!(!expression.contains("Pkg.activate();"));
         assert!(expression.contains("Pkg.add(\"IJulia\")"));
-        assert!(expression.contains("installkernel(\"Julia · DraftMatter\", \"--startup-file=no\", \"--project=.\""));
+        assert!(expression.contains("specname=\"draftmatter-julia-abc\""));
     }
 }

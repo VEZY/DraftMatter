@@ -9509,3 +9509,21 @@ textarea:focus,
   background: transparent;
   text-decoration: line-through solid currentColor 1.5px;
 }
+
+.structured-block-preview {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  overflow: hidden;
+  max-width: min(34rem, 75vw);
+  max-height: min(12rem, 30vh);
+  padding: .5rem .75rem;
+  border: 1px solid #aeb8b3;
+  border-radius: .5rem;
+  background: white;
+  color: #242724;
+  box-shadow: 0 4px 16px #20302922;
+  opacity: .78;
+}
+.structured-block-preview > * { margin: 0; }
+.structured-block-preview img { max-width: 100%; max-height: 10rem; object-fit: contain; }

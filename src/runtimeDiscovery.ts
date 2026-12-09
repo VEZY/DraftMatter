@@ -2,6 +2,7 @@ export type RuntimeLanguage = 'python' | 'r' | 'julia'
 export type RuntimeHealth = 'available' | 'missing' | 'unhealthy'
 
 export interface RuntimeExecutableProbe {
+  installations?: { version: string; executable: string }[]
   language: RuntimeLanguage
   health: RuntimeHealth
   executable?: string

@@ -968,7 +968,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [structuredOutline, setStructuredOutline] = useState<StructuredOutlineItem[]>([])
   const [activeOutlineId, setActiveOutlineId] = useState<string>()
   const [structuredReviewSelection, setStructuredReviewSelection] = useState<StructuredReviewSelection | null>(null)
-  const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection | null; hasSelection: boolean } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
+  const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection | null; hasSelection: boolean; blockId?: string } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
   const [openCommentRequest, setOpenCommentRequest] = useState(0)
   const [externalExportSource, setExternalExportSource] = useState<string>()
   const [submissionExportSource, setSubmissionExportSource] = useState<string>()
@@ -994,6 +994,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [executionTrustWarning, setExecutionTrustWarning] = useState('')
   const [executionTrustBusy, setExecutionTrustBusy] = useState(false)
   const [executionTrustPurpose, setExecutionTrustPurpose] = useState<'trust' | 'run' | 'packages' | 'format' | 'formatter-setup' | 'console' | 'kernel-setup' | 'project-setup'>('run')
+  const [kernelSetupExecutable, setKernelSetupExecutable] = useState<string>()
   const [kernelSetupLanguage, setKernelSetupLanguage] = useState<ExecutionLanguage>()
   const [kernelSetupBusy, setKernelSetupBusy] = useState(false)
   const [formatterSetupLanguage, setFormatterSetupLanguage] = useState<Exclude<ExecutionLanguage, 'julia'>>()
@@ -3135,7 +3136,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
   }
 
-  const setupKernelIntegrationTrusted = async (language: ExecutionLanguage, inventoryOverride = runtimeInventory, origin: SetupOrigin = 'user') => {
+  const setupKernelIntegrationTrusted = async (language: ExecutionLanguage, inventoryOverride = runtimeInventory, origin: SetupOrigin = 'user', executable?: string) => {
     const session = desktopSessionRef.current
     if (!session || kernelSetupBusy) return
     setKernelSetupBusy(true)
@@ -3147,7 +3148,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       origin,
     )
     try {
-      const environment = runtimeExecutableForKernelSetup(
+      const environment = executable ?? runtimeExecutableForKernelSetup(
         selectedKernelForLanguage(language, inventoryOverride),
         selectedEnvironmentPaths[language],
         inventoryOverride?.executables[language],
@@ -3193,12 +3194,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
   }
 
-  const requestKernelIntegrationSetup = async (language: ExecutionLanguage) => {
+  const requestKernelIntegrationSetup = async (language: ExecutionLanguage, executable?: string) => {
     const session = desktopSessionRef.current
     const runtime = runtimeInventory?.executables[language]
     if (!session) return
     setSelectedEnvironmentLanguage(language)
-    const environment = runtimeExecutableForKernelSetup(
+    const environment = executable ?? runtimeExecutableForKernelSetup(
       selectedKernelForLanguage(language),
       selectedEnvironmentPaths[language],
       runtime,
@@ -3207,6 +3208,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setExecutionProblem(runtimeInstallationGuidance(language))
       return
     }
+    setKernelSetupExecutable(executable)
     setKernelSetupLanguage(language)
     try {
       const trust = await executionTrust.executionTrustStatus(session.root)
@@ -3220,7 +3222,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         setExecutionTrustOpen(true)
         return
       }
-      await setupKernelIntegrationTrusted(language)
+      await setupKernelIntegrationTrusted(language, runtimeInventory, 'user', executable)
     } catch (error) {
       const message = normaliseHostFailure(error).message
       setExecutionProblem(message)
@@ -4104,7 +4106,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }
       if (executionTrustPurpose === 'kernel-setup') {
         const language = kernelSetupLanguage
-        if (language) await setupKernelIntegrationTrusted(language)
+        if (language) await setupKernelIntegrationTrusted(language, runtimeInventory, 'user', kernelSetupExecutable)
         return
       }
       if (executionTrustPurpose === 'console') {
@@ -4619,7 +4621,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     } else setToast('Track changes off · edits apply directly')
   }
 
-  const openReviewContextMenu = (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean }) => {
+  const openReviewContextMenu = (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean; blockId?: string }) => {
     setStructuredReviewSelection(selection)
     setReviewContextMenu({ selection, ...point })
   }
@@ -7471,7 +7473,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                       installationGuidance={checked && !executable && runtime?.health === 'missing' ? runtimeInstallationGuidance(language) : undefined}
                       problem={language === 'julia' ? juliaPackageProblem : undefined}
                       onSelectKernel={(name) => void selectExecutionKernel(language, name)}
-                      onSetup={() => void requestKernelIntegrationSetup(language)}
+                      installations={checked ? runtime?.installations : undefined}
+                      onSetup={path => void requestKernelIntegrationSetup(language, path)}
                       onInstallFormatter={() => language === 'julia' ? void requestJuliaFormatterSetup() : void requestCodeFormatterSetup(language)}
                       onRestart={() => void restartExecution(language)}
                       onTerminate={() => void terminateExecution(language)}
@@ -7599,7 +7602,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             }}>
               Switch to {reviewContextMenu.citation.item.narrative ? 'parenthetical' : 'narrative'}
             </button>
-          ) : <>
+          ) : reviewContextMenu.blockId ? (['cut', 'copy'] as const).map(action => (
+            <button type="button" role="menuitem" key={action} disabled={action === 'cut' && !canEditManuscript}
+              onClick={async () => {
+                setReviewContextMenu(undefined)
+                if (!await structuredEditorRef.current?.clipboardAction(action, reviewContextMenu.blockId)) setToast('Could not copy the block to the clipboard.')
+              }}>{action === 'cut' ? 'Cut' : 'Copy'}</button>
+          )) : <>
             {(['undo', 'redo'] as const).map(action => <button key={action} type="button" role="menuitem" disabled={!canEditManuscript}
               onClick={() => { setReviewContextMenu(undefined); structuredEditorRef.current?.[action]() }}>
               <Icon name={action} size={15} />{action === 'undo' ? 'Undo' : 'Redo'}
