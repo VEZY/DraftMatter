@@ -467,7 +467,7 @@ function selectedReviewText(view: EditorView, source?: string, metadata?: Struct
           if (serialized.indexOf(startMarker, start + startMarker.length) >= 0 || serialized.indexOf(endMarker, end + endMarker.length) >= 0) continue
           const rawQuote = serialized.slice(start + startMarker.length, end)
           const restored = serialized.slice(0, start) + rawQuote + serialized.slice(end + endMarker.length)
-          if (!rawQuote || restored !== source) continue
+          if (!rawQuote || (restored !== source && restored !== source + '\n')) continue
           let occurrence = 0
           let offset = source.indexOf(rawQuote)
           while (offset >= 0 && offset < start) {

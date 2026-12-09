@@ -717,7 +717,10 @@ test('a margin bubble brings a displaced discussion back to its sentence', async
   const anchor = await marker.getAttribute('data-review-anchor')
   const thread = page.locator(`.portable-comment-bubble[data-review-balloon-anchor="${anchor}"]`).first()
   // The reader has scrolled the discussion margin independently of the paper.
-  await page.locator('.review-scroll').evaluate(rail => { rail.scrollTop = rail.scrollHeight })
+  await expect(async () => {
+    await page.locator('.review-scroll').evaluate(rail => { rail.scrollTop = 0 })
+    await expect(thread).not.toBeInViewport({ timeout: 500 })
+  }).toPass({ timeout: 5000 })
   await expect(thread).not.toBeInViewport()
   await marker.click()
   await expect(thread).toBeInViewport()

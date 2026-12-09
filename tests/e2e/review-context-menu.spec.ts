@@ -251,3 +251,32 @@ for (const shortcut of ['Control+Enter', 'Meta+Enter']) {
     await expect.poll(() => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1') ?? '')).toContain('First line\nSecond line')
   })
 }
+
+test('keeps a deep multi-paragraph comment beside the selection and sizes its edit field', async ({ page }) => {
+  const paragraphs = Array.from({ length: 60 }, (_, i) => `Observation number ${i} in the manuscript.`)
+  await page.addInitScript(source => {
+    localStorage.setItem('draftmatter.structured-source.v1', source)
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  }, ['# Study', ...paragraphs].join('\n\n'))
+  await page.goto('/draft')
+  const paragraph = page.locator('.ProseMirror p').filter({ hasText: paragraphs[45] })
+  await paragraph.evaluate(element => {
+    element.scrollIntoView({ block: 'center' })
+    const range = document.createRange()
+    range.setStartBefore(element.firstChild!)
+    range.setEndAfter(element.nextElementSibling!.nextElementSibling!.lastChild!)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+  })
+  await page.getByRole('button', { name: 'Add comment to selection' }).click()
+  const draft = page.getByRole('group', { name: 'New comment' })
+  await expect(draft.locator('textarea')).toBeFocused()
+  await expect.poll(async () => Math.abs((await draft.boundingBox())!.y - (await paragraph.boundingBox())!.y)).toBeLessThan(12)
+  await draft.locator('textarea').fill('Review this observation. '.repeat(12))
+  await draft.getByRole('button', { name: 'Add comment' }).click()
+  const thread = page.locator('.portable-comment-bubble').filter({ hasText: 'Review this observation.' })
+  await thread.getByRole('button', { name: 'Edit', exact: true }).click()
+  const field = thread.getByRole('textbox', { name: 'Edit message' })
+  await expect(field).toBeFocused()
+  expect(await field.evaluate(e => e.clientHeight >= e.scrollHeight - 1)).toBe(true)
+})
