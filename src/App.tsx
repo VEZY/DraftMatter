@@ -1,3 +1,5 @@
+import { citationLabelRuns } from './citation'
+import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AuthorDirectorySearch } from './AuthorDirectory'
 import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { ReviewMargin } from './ReviewMargin'
@@ -14,7 +16,7 @@ import { base64ToBytes, sharedImage, publishProjectResources, readProjectResourc
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, searchCitations } from './bibliography'
+import { formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, pickerAuthorLabel, searchCitations } from './bibliography'
 import { desktopHost, projectAssetHash, normaliseHostFailure, resolveMainDocument, type AgentIntegrationStatus, type CodeFormatterStatus, type DocumentRecoverySnapshot, type JuliaEnvironment, type ProjectExecutionPreferences, type ProjectSnapshot, type RecoveryVersionOptions, type SavedDocumentVersionMetadata, type ZoteroAttachment } from './desktopHost'
 import type { AssistantConnectionsStatus } from './desktopHost'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
@@ -77,7 +79,7 @@ import { PortableReviewItems } from './PortableReviewItems'
 import { AlignedReviewRail } from './AlignedReviewRail'
 import { SelectionCommentButton } from './SelectionCommentButton'
 import { ProjectChecksDialog, ProjectDiagnostics, prioritizeProjectDiagnostics, type ProjectCheckAction } from './ProjectDiagnostics'
-import { buildReviewQueue, currentReviewChange, nextChangeAfterDecision } from './reviewQueue'
+import { buildReviewQueue, isPendingReviewChange, nextChangeAfterDecision } from './reviewQueue'
 import { decidePortableSuggestion } from './sharedEditor/collaborativeReview'
 import { projectPortableReviewSource } from './reviewProjector'
 import { renderReviewReport } from './reviewExport'
@@ -124,14 +126,7 @@ import { KernelConsole, type KernelCellFailure, type KernelConsoleRestartEpochs,
 import { DESKTOP_RESULT_NOTE } from './retainedOutputPresentation'
 import { ManagedCodeCellEditor } from './ManagedCodeCellEditor'
 import sampleFigure from './fixtures/canopy-response.svg?raw'
-import completeExampleSource from './fixtures/projects/alpha-article/paper.qmd?raw'
-import completeExampleReferences from './fixtures/projects/alpha-article/references.json?raw'
-import completeExamplePythonFigure from './fixtures/projects/alpha-article/figures/python-canopy.svg?raw'
-import completeExampleRFigure from './fixtures/projects/alpha-article/figures/r-allocation.svg?raw'
-import completeExampleJuliaFigure from './fixtures/projects/alpha-article/figures/julia-model.svg?raw'
-import completeExampleCanopyData from './fixtures/projects/alpha-article/data/canopy.csv?raw'
-import completeExampleAllocationData from './fixtures/projects/alpha-article/data/allocation.csv?raw'
-import completeExamplePredictionData from './fixtures/projects/alpha-article/data/model-predictions.csv?raw'
+import { builtInExamples, exampleRuns, inspectableExample, savedExampleId, type BuiltInExampleId } from './builtInExamples'
 
 const STRUCTURED_SOURCE_KEY = 'draftmatter.structured-source.v1'
 const STRUCTURED_MODE_KEY = 'draftmatter.structured-mode.v1'
@@ -151,37 +146,23 @@ const MANUSCRIPT_VIEWS = [
   { mode: 'original', label: 'Original text', icon: 'history', title: 'Preview the manuscript before pending changes' },
   { mode: 'final', label: 'Final preview', icon: 'eye', title: 'Preview the manuscript with pending changes accepted' },
 ] as const
-const completeExampleBibliography = parseBibliographyFile('references.json', completeExampleReferences, 'project-file')
-const completeExampleCitations = completeExampleBibliography.records.map((record) => ({
-  ...record,
-  availability: 'cached' as const,
-}))
-const completeExampleAssetUrls: Record<string, string> = {
-  'figures/python-canopy.svg': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(completeExamplePythonFigure)}`,
-  'figures/r-allocation.svg': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(completeExampleRFigure)}`,
-  'figures/julia-model.svg': `data:image/svg+xml;charset=utf-8,${encodeURIComponent(completeExampleJuliaFigure)}`,
-}
-const completeExampleProjectFiles = [
-  { path: 'data/canopy.csv', content: completeExampleCanopyData },
-  { path: 'data/allocation.csv', content: completeExampleAllocationData },
-  { path: 'data/model-predictions.csv', content: completeExamplePredictionData },
-  { path: 'figures/python-canopy.svg', content: completeExamplePythonFigure },
-  { path: 'figures/r-allocation.svg', content: completeExampleRFigure },
-  { path: 'figures/julia-model.svg', content: completeExampleJuliaFigure },
-]
-
 interface PortableFileOpenOptions {
   projectName?: string
   citations?: CitationRecord[]
   bibliographyDiagnostics?: DocumentDiagnostic[]
   citationStyle?: CitationStyleId
   citationLocale?: CitationLocale
-  builtInProject?: 'complete-example'
+  builtInProject?: BuiltInExampleId
   successMessage?: string
 }
 
 function executionObjectPresentation(cell: ExecutableCell) {
   const reference = typeof cell.attributes.reference === 'string' ? cell.attributes.reference : undefined
+  if (typeof cell.attributes.caption === 'string') return {
+    label: reference,
+    caption: cell.attributes.caption,
+    alt: typeof cell.attributes.alt === 'string' ? cell.attributes.alt : undefined,
+  }
   if (cell.id === PRIMARY_EXECUTION_CELL) return {
     label: reference ?? 'fig-canopy-result',
     alt: 'Canopy response over twelve weeks',
@@ -433,7 +414,8 @@ function getInitialProjectMeta() {
 }
 
 function getInitialCitations(): CitationRecord[] {
-  if (localStorage.getItem(BUILT_IN_PROJECT_KEY) === 'complete-example') return completeExampleCitations
+  const example = savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
+  if (example) return builtInExamples[example].citations
   try {
     const saved = JSON.parse(localStorage.getItem(CITATIONS_KEY) ?? '[]')
     return Array.isArray(saved) && saved.length ? mergeCitationRecords(sampleCitations, saved) : sampleCitations
@@ -485,10 +467,33 @@ function Avatar({ initials, tone = 'sage', small = false, label }: { initials: s
   return <span className={`avatar avatar-${tone} ${small ? 'avatar-small' : ''}`} role={label ? 'img' : undefined} aria-label={label} title={label}>{initials}</span>
 }
 
+function CitationLabel({ label }: { label: string }) {
+  return <>{citationLabelRuns(label).map(({ tag: Tag, text }, index) => Tag ? <Tag key={index}>{text}</Tag> : text)}</>
+}
+
+function formatCitationInput(event: React.KeyboardEvent<HTMLInputElement>) {
+  const input = event.currentTarget
+  const key = event.key.toLowerCase()
+  if (input.readOnly || !(event.metaKey || event.ctrlKey) || event.altKey || !['i', 'b'].includes(key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const marker = key === 'i' ? '*' : '**'
+  const start = input.selectionStart ?? 0
+  const end = input.selectionEnd ?? start
+  const unwrap = input.value.slice(0, start).endsWith(marker) && input.value.slice(end).startsWith(marker)
+  const left = unwrap ? start - marker.length : start
+  const right = unwrap ? end + marker.length : end
+  const selected = input.value.slice(start, end)
+  input.setRangeText(unwrap ? selected : marker + selected + marker, left, right, 'end')
+  const caret = unwrap ? left : left + marker.length
+  input.setSelectionRange(caret, caret + selected.length)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 function CitationChip({ onClick, label }: { onClick: () => void; label: string }) {
   return (
     <button className="citation-chip" onClick={onClick} aria-label="Open citation details">
-      {label}
+      <CitationLabel label={label} />
     </button>
   )
 }
@@ -529,7 +534,7 @@ function CitationRecordInspector({
       {(record.doi || record.url || record.sourceIdentity?.provider === 'zotero') && (
         <div className="citation-record-links">
           {record.doi && <button onClick={() => onOpenLink({ kind: 'doi', value: record.doi! })}><Icon name="link" size={13} /> Open DOI</button>}
-          {record.url && <button onClick={() => onOpenLink({ kind: 'record-url', value: record.url! })}><Icon name="arrowRight" size={13} /> Source page</button>}
+          {record.url && <button onClick={() => onOpenLink({ kind: 'record-url', value: record.url! })}><Icon name="arrowRight" size={13} /> {record.type.startsWith('article') ? 'Read article online' : 'View online'}</button>}
           {record.sourceIdentity?.provider === 'zotero' && <button onClick={() => onOpenLink({ kind: 'zotero-item', value: record.sourceIdentity!.itemKey })}><Icon name="book" size={13} /> Show in Zotero</button>}
         </div>
       )}
@@ -566,6 +571,24 @@ function citationSourceBadge(record?: CitationRecord) {
 function StatusPill({ status }: { status: SuggestionStatus }) {
   const label = status === 'needs-rebase' ? 'Needs rebase' : status[0].toUpperCase() + status.slice(1)
   return <span className={`status-pill status-${status}`}>{label}</span>
+}
+
+function CitationFormSelect({ narrative, legacy, disabled, onChange }: {
+  narrative: boolean
+  legacy?: boolean
+  disabled: boolean
+  onChange: (narrative: boolean) => void
+}) {
+  return (
+    <label className="citation-form-choice">Citation form{' '}
+      <select value={legacy ? 'legacy' : narrative ? 'narrative' : 'parenthetical'} disabled={disabled}
+        onChange={(event) => onChange(event.target.value === 'narrative')}>
+        {legacy && <option value="legacy" disabled>Custom · author omitted</option>}
+        <option value="parenthetical">Parenthetical · (Author, year)</option>
+        <option value="narrative">Narrative · Author (year)</option>
+      </select>
+    </label>
+  )
 }
 
 function CitationFormattingControls({
@@ -715,7 +738,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }, [focusedThreadId])
   const [railNavigation, setRailNavigation] = useState<{ id: string }>()
   const [activeReviewId, setActiveReviewId] = useState<string>()
-  const [rightPanelOpen, setRightPanelOpen] = useState(true)
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => !window.matchMedia?.('(max-width: 980px)').matches)
+  useEffect(() => {
+    const overlay = window.matchMedia?.('(max-width: 980px)')
+    const updateLayout = (event: MediaQueryListEvent) => setRightPanelOpen(!event.matches)
+    overlay?.addEventListener?.('change', updateLayout)
+    return () => overlay?.removeEventListener?.('change', updateLayout)
+  }, [])
   const [reviewOptionsOpen, setReviewOptionsOpen] = useState(false)
   const reviewOptionsId = useId()
   const reviewTrackingStatusId = useId()
@@ -739,6 +768,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [citationOpen, setCitationOpen] = useState(false)
   const [citationSearchOpen, setCitationSearchOpen] = useState(false)
   const [citationPickerItems, setCitationPickerItems] = useState<CitationItem[]>([])
+  const [narrativeCitation, setNarrativeCitation] = useState(false)
   const [citationPickerTarget, setCitationPickerTarget] = useState<'legacy-cluster' | 'structured-selection' | 'structured-citation'>('legacy-cluster')
   const [structuredCitationSelection, setStructuredCitationSelection] = useState<{ id: string; items: CitationItem[]; anchor: HTMLElement } | null>(null)
   const [citationActiveIndex, setCitationActiveIndex] = useState(0)
@@ -790,11 +820,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const browserAssetScopeRef = useRef(browserAssetScope)
   browserAssetScopeRef.current = browserAssetScope
   const [exampleTourOpen, setExampleTourOpen] = useState(startExampleTour)
-  const [builtInProject, setBuiltInProject] = useState<'complete-example' | null>(() =>
-    initialExperience !== 'browser-new' && localStorage.getItem(BUILT_IN_PROJECT_KEY) === 'complete-example' ? 'complete-example' : null
+  const [builtInProject, setBuiltInProject] = useState<BuiltInExampleId | null>(() =>
+    initialExperience === 'browser-new' ? null : savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
   )
   const [projectChecksOpen, setProjectChecksOpen] = useState(false)
   const [agentIntegrationOpen, setAgentIntegrationOpen] = useState(false)
+  const { files: completeExampleProjectFiles, urls: completeExampleAssetUrls, references: completeExampleReferences } =
+    builtInExamples[builtInProject ?? 'inspectable-paper']
   const [agentIntegrationStatus, setAgentIntegrationStatus] = useState<AgentIntegrationStatus>()
   const [agentIntegrationTrust, setAgentIntegrationTrust] = useState<ExecutionTrustStatus>()
   const [agentIntegrationBusy, setAgentIntegrationBusy] = useState(false)
@@ -843,6 +875,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [citationLockHostDiagnostics, setCitationLockHostDiagnostics] = useState<DocumentDiagnostic[]>([])
   const [citationCacheDiagnostics, setCitationCacheDiagnostics] = useState<DocumentDiagnostic[]>([])
   const [zoteroDiagnostics, setZoteroDiagnostics] = useState<DocumentDiagnostic[]>([])
+  const [zoteroResultQuery, setZoteroResultQuery] = useState<string | null>(null)
+  const [crossrefResultQuery, setCrossrefResultQuery] = useState<string | null>(null)
   const [zoteroState, setZoteroState] = useState<'idle' | 'searching' | 'available' | 'unavailable' | 'desktop-only'>('idle')
   const [zoteroRefreshRevision, setZoteroRefreshRevision] = useState(0)
   const [zoteroRecords, setZoteroRecords] = useState<CitationRecord[]>([])
@@ -932,7 +966,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [structuredOutline, setStructuredOutline] = useState<StructuredOutlineItem[]>([])
   const [activeOutlineId, setActiveOutlineId] = useState<string>()
   const [structuredReviewSelection, setStructuredReviewSelection] = useState<StructuredReviewSelection | null>(null)
-  const [reviewContextMenu, setReviewContextMenu] = useState<{ selection: StructuredReviewSelection; x: number; y: number }>()
+  const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection | null; hasSelection: boolean } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
   const [openCommentRequest, setOpenCommentRequest] = useState(0)
   const [externalExportSource, setExternalExportSource] = useState<string>()
   const [submissionExportSource, setSubmissionExportSource] = useState<string>()
@@ -1249,26 +1283,37 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     ? 'reduced leaf area by 18%'
     : 'lowered leaf expansion during the treatment period'
   const collisionSafeZoteroRecords = useMemo(
-    () => assignCollisionSafeCitekeys(zoteroRecords, mergeCitationRecords(citations, stagedCitationRecords)).records,
-    [citations, stagedCitationRecords, zoteroRecords],
+    () => assignCollisionSafeCitekeys(zoteroResultQuery === citationQuery ? zoteroRecords : [], mergeCitationRecords(citations, stagedCitationRecords)).records,
+    [citations, stagedCitationRecords, zoteroRecords, zoteroResultQuery, citationQuery],
   )
   const localPickerRecords = useMemo(
     () => mergeCitationRecords(citations, [...stagedCitationRecords, ...collisionSafeZoteroRecords]),
     [citations, stagedCitationRecords, collisionSafeZoteroRecords],
   )
-  const citationResults = useMemo(() => searchCitations(localPickerRecords, citationQuery).slice(0, 8), [localPickerRecords, citationQuery])
+  const projectKeys = useMemo(() => new Set(citations.map(record => record.citekey)), [citations])
+  const localDois = useMemo(() => new Set([...citations, ...collisionSafeZoteroRecords].map(record => record.doi?.trim().toLowerCase()).filter(Boolean)), [citations, collisionSafeZoteroRecords])
+  const citationResults = useMemo(() => {
+    const matches = searchCitations(localPickerRecords, citationQuery)
+    const project = matches.filter(record => projectKeys.has(record.citekey))
+    const projectDois = new Set(project.map(record => record.doi?.trim().toLowerCase()).filter(Boolean))
+    const other = matches.filter(record => !projectKeys.has(record.citekey) && !projectDois.has(record.doi?.trim().toLowerCase()))
+    return [...project, ...other].slice(0, 8)
+  }, [localPickerRecords, citationQuery, projectKeys])
   const rankedCrossrefRecords = useMemo(() => {
+    if (crossrefResultQuery !== citationQuery || zoteroResultQuery !== citationQuery) return []
     const occupied = [...localPickerRecords]
     return crossrefCandidates.slice(0, 8).map((candidate) => {
+      const staged = stagedCitationRecords.find(source => source.doi?.toLowerCase() === candidate.doi.toLowerCase())
+      if (staged) return { candidate, record: staged }
       const generated = crossrefCandidateToCitationRecord(candidate, occupied)
       const record = assignCollisionSafeCitekeys([generated], occupied).records[0]
       occupied.push(record)
       return { candidate, record }
     })
-  }, [localPickerRecords, crossrefCandidates])
+  }, [localPickerRecords, stagedCitationRecords, crossrefCandidates, citationQuery, crossrefResultQuery, zoteroResultQuery])
   const crossrefPickerResults = useMemo(
-    () => rankedCrossrefRecords.filter(({ record }) => !citationResults.some((local) => local.citekey.toLowerCase() === record.citekey.toLowerCase())),
-    [citationResults, rankedCrossrefRecords],
+    () => rankedCrossrefRecords.filter(({ record }) => !localDois.has(record.doi?.trim().toLowerCase()) && !citationResults.some((local) => local.citekey.toLowerCase() === record.citekey.toLowerCase())),
+    [citationResults, rankedCrossrefRecords, localDois],
   )
   const crossrefRecords = useMemo(() => crossrefPickerResults.map(({ record }) => record), [crossrefPickerResults])
   const transientAcquisitionRecords = useMemo(
@@ -1470,7 +1515,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setDesktopSession(next)
   }
 
-  const replaceBuiltInProject = (next: 'complete-example' | null) => {
+  const replaceBuiltInProject = (next: BuiltInExampleId | null) => {
     if (next) localStorage.setItem(BUILT_IN_PROJECT_KEY, next)
     else localStorage.removeItem(BUILT_IN_PROJECT_KEY)
     setBuiltInProject(next)
@@ -2013,6 +2058,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }, citationQuery, zoteroVersionRef.current)
       if (disposed) return
 
+      setZoteroResultQuery(citationQuery)
       setZoteroState(result.available ? 'available' : 'unavailable')
       setZoteroDiagnostics(result.diagnostics)
       if (!result.available) {
@@ -2043,6 +2089,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const session = crossrefSessionRef.current!
     if (!citationSearchOpen) {
       session.cancel()
+      setCrossrefResultQuery(null)
+      setZoteroResultQuery(null)
       setCrossrefCandidates([])
       setStagedCitationRecords([])
       setCrossrefState('idle')
@@ -2066,6 +2114,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setCrossrefState('searching')
       const result = await session.search(citationQuery)
       if (disposed || result.stale) return
+      setCrossrefResultQuery(citationQuery)
       setCrossrefCandidates(result.candidates)
       setCrossrefDiagnostics(result.diagnostics)
       setCrossrefState(result.diagnostics.some((diagnostic) => diagnostic.code !== 'crossref-empty') ? 'unavailable' : 'available')
@@ -2203,7 +2252,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     ? allReviewQueue
     : allReviewQueue.filter((item) => item.authorId === reviewAuthorFilter), [allReviewQueue, reviewAuthorFilter])
   const hasReviewChanges = reviewQueue.some((item) => item.kind === 'change' || item.kind === 'unplaced-change')
-  const toolbarChange = useMemo(() => currentReviewChange(reviewQueue, activeReviewId), [reviewQueue, activeReviewId])
+  const pendingReviewChanges = useMemo(() => reviewQueue.filter(isPendingReviewChange), [reviewQueue])
+  const [decisionTargetId, setDecisionTargetId] = useState<string>()
+  const decisionTarget = pendingReviewChanges.find(item => item.id === decisionTargetId)
+
+
   const activeReviewAnchorId = allReviewQueue.find((item) => item.id === activeReviewId)?.anchorId
     ?? reviewDocument.changes.find((change) => change.id === activeReviewId)?.anchorId
     ?? reviewDocument.threads.find((thread) => thread.id === activeReviewId)?.anchorId
@@ -2227,7 +2280,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const sharedManuscript = Boolean(activeCollaborationLaunch || collaborationSessionActive)
   const executionBoundaryKind = desktopSession
     ? 'desktop'
-    : builtInProject === 'complete-example'
+    : builtInProject
       ? 'template'
       : sharedManuscript
         ? desktopHost.available ? 'shared-desktop' : 'shared-browser'
@@ -2416,7 +2469,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     void (async () => {
       let tracker = executionTrackerRef.current
       if (!tracker || executionTrackerRootRef.current !== trackerRoot) {
-        tracker = await ExecutionFreshnessTracker.create(executableCells)
+        tracker = await ExecutionFreshnessTracker.create(executableCells, exampleRuns(builtInProject).map(run => run.manifest))
         if (cancelled) return
         executionTrackerRef.current = tracker
         executionTrackerRootRef.current = trackerRoot
@@ -2428,7 +2481,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setCleanRunCertification(tracker.cleanRunCertification())
     })()
     return () => { cancelled = true }
-  }, [desktopSession?.root, filename, manuscriptSource])
+  }, [desktopSession?.root, filename, manuscriptSource, builtInProject])
 
   useEffect(() => {
     const root = desktopSession?.root
@@ -4172,6 +4225,28 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return nextSource
   }
 
+  useEffect(() => {
+    if (!decisionTargetId) return
+    if (!decisionTarget || !manuscriptFileActive || sourceEditing || !canDecideReview) {
+      setDecisionTargetId(undefined)
+      return
+    }
+    const leaveReview = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.sequential-review-actions')) setDecisionTargetId(undefined)
+    }
+    const cancelShortcut = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.metaKey || event.ctrlKey) setDecisionTargetId(undefined)
+    }
+    window.addEventListener('pointerdown', leaveReview, true)
+    window.addEventListener('focusin', leaveReview, true)
+    window.addEventListener('keydown', cancelShortcut, true)
+    return () => {
+      window.removeEventListener('pointerdown', leaveReview, true)
+      window.removeEventListener('focusin', leaveReview, true)
+      window.removeEventListener('keydown', cancelShortcut, true)
+    }
+  }, [decisionTargetId, decisionTarget, manuscriptFileActive, sourceEditing, canDecideReview])
+
   const decideSuggestion = (changeId: string, action: 'accepted' | 'rejected', advance = false) => {
     if (!canDecideReview || !manuscriptFileActive || sourceEditing) return
     try {
@@ -4193,7 +4268,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         authorIds: reviewAuthorFilter === 'all' ? undefined : [reviewAuthorFilter],
       })
       const next = nextChangeAfterDecision(reviewQueue, queue, changeId)
+      setDecisionTargetId(next?.id)
       setActiveReviewId(next?.id)
+      if (next) setRailNavigation({ id: next.id })
       showReviewPanel()
       if (markupView === 'original' || markupView === 'final') setMarkupView('all')
       if (next) {
@@ -4211,6 +4288,22 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     } catch (error) {
       setToast(readableError(error))
     }
+  }
+
+  const reviewFromToolbar = (action: 'accepted' | 'rejected') => {
+    if (decisionTarget) {
+      decideSuggestion(decisionTarget.id, action, true)
+      return
+    }
+    const anchor = structuredEditorRef.current?.reviewAnchorAtCaret(new Set(pendingReviewChanges.map(item => item.anchorId)))
+    const first = pendingReviewChanges.find(item => item.anchorId === anchor) ?? pendingReviewChanges[0]
+    if (!first) return
+    if (markupView === 'original' || markupView === 'final') setMarkupView('all')
+    setDecisionTargetId(first.id)
+    setActiveReviewId(first.id)
+    setRailNavigation({ id: first.id })
+    showReviewPanel()
+    requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(first.anchorId))
   }
 
   const queueFileExport = (file: GeneratedFileExport) => {
@@ -4249,7 +4342,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const download = (kind: 'reviewed' | 'final' | 'original' | 'report') => {
-    if (kind === 'reviewed' && (builtInProject === 'complete-example' || browserProjectImages.length || sharedResources.images.length)) {
+    if (kind === 'reviewed' && (builtInProject || browserProjectImages.length || sharedResources.images.length)) {
       void downloadProjectCopy()
       return
     }
@@ -4303,7 +4396,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const shared = sharedResources.images.find((image) => image.path === path)
       if (shared) return [{ path, bytes: base64ToBytes(shared.base64), mimeType: shared.mimeType }]
       if (path === 'figures/generated/fig-canopy.svg' && !collaborationLaunch) return [{ path, bytes: new TextEncoder().encode(sampleFigure), mimeType: 'image/svg+xml' }]
-      const fixture = builtInProject === 'complete-example' ? completeExampleProjectFiles.find((file) => file.path === path) : undefined
+      const fixture = builtInProject ? completeExampleProjectFiles.find((file) => file.path === path) : undefined
       return fixture ? [{ path, bytes: new TextEncoder().encode(fixture.content), mimeType: 'image/svg+xml' }] : []
     })
     const missing = paths.filter((path) => !known.some((asset) => asset.path === path))
@@ -4318,7 +4411,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const downloadProjectCopy = async () => {
     try {
       const files = new Map<string, string | Uint8Array>()
-      if (builtInProject === 'complete-example') for (const file of completeExampleProjectFiles) files.set(file.path, file.content)
+      if (builtInProject) {
+        for (const file of completeExampleProjectFiles) files.set(file.path, file.content)
+        for (const run of exampleRuns(builtInProject)) files.set(run.path, serializeExecutionManifest(run.manifest))
+      }
       for (const image of [...browserProjectImages, ...sharedResources.images]) files.set(image.path, base64ToBytes(image.base64))
       for (const asset of await readPublicationAssets(manuscriptSource)) files.set(asset.path, asset.bytes)
       const bibliography = citations.length ? {
@@ -4520,7 +4616,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     } else setToast('Track changes off · edits apply directly')
   }
 
-  const openReviewContextMenu = (selection: StructuredReviewSelection, point: { x: number; y: number }) => {
+  const openReviewContextMenu = (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean }) => {
     setStructuredReviewSelection(selection)
     setReviewContextMenu({ selection, ...point })
   }
@@ -4535,13 +4631,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setStructuredReviewSelection(selection)
     setReviewContextMenu(undefined)
     setCommentComposerOpen(true)
+    setRailNavigation({ id: 'new-comment' })
     showReviewPanel()
     if (markupView === 'original' || markupView === 'final') setMarkupView('all')
     setOpenCommentRequest((request) => request + 1)
   }
 
   const addCommentFromContextMenu = () => {
-    if (!reviewContextMenu) return
+    if (!reviewContextMenu || !('selection' in reviewContextMenu) || !reviewContextMenu.selection) return
     const native = window.getSelection()
     const range = native?.rangeCount && !native.isCollapsed ? native.getRangeAt(0).cloneRange() : undefined
     addCommentToSelection(reviewContextMenu.selection, range)
@@ -4554,7 +4651,17 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(anchorId))
   }
 
-  const selectReviewAnchor = (anchorId: string, reviewId?: string) => {
+  const selectReviewAnchor = (anchorId: string, reviewId?: string, toggle = false) => {
+    if (toggle && rightPanelOpen && !focusMode && reviewId === activeReviewId && reviewId === focusedThreadId) {
+      const card = globalThis.document.getElementById(`review-item-${reviewId}`)
+      const viewport = card?.closest('.review-scroll')?.getBoundingClientRect()
+      const bounds = card?.getBoundingClientRect()
+      if (viewport && bounds && bounds.top >= viewport.top && bounds.top + 32 <= viewport.bottom) {
+        setFocusedThreadId(undefined)
+        setRightPanelOpen(false)
+        return
+      }
+    }
     showReviewPanel()
     const candidates = reviewQueue.filter((item) => item.anchorId === anchorId)
     const id = reviewId ?? candidates.find((candidate) => candidate.id === activeReviewId)?.id ?? candidates[0]?.id
@@ -4586,7 +4693,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const parsed = parsePortableDocument(source, initialDraft)
     const nextName = file.name.replace(/\.(qmd|md)$/i, '')
     const cacheResult = readCitationCache(localStorage, `browser:${file.name}`)
-    const executionTracker = await ExecutionFreshnessTracker.create(parsed.executableCells)
+    const executionTracker = await ExecutionFreshnessTracker.create(parsed.executableCells, exampleRuns(options.builtInProject).map(run => run.manifest))
     if (!await flushDraftBeforeLeave()) return
     const previousRevision = draftRevisionRef.current
     await resetKernelSessions()
@@ -4668,15 +4775,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     try {
       await openPortableFile({
         name: COMPLETE_EXAMPLE_FILENAME,
-        size: new TextEncoder().encode(completeExampleSource).byteLength,
-        text: async () => completeExampleSource,
+        size: new TextEncoder().encode(inspectableExample.source).byteLength,
+        text: async () => inspectableExample.source,
       } as File, {
         projectName: COMPLETE_EXAMPLE_PROJECT_NAME,
-        citations: completeExampleCitations,
-        bibliographyDiagnostics: completeExampleBibliography.diagnostics,
+        citations: inspectableExample.citations,
+        bibliographyDiagnostics: inspectableExample.bibliography.diagnostics,
         citationStyle: 'draftmatter-author-date',
         citationLocale: 'en-US',
-        builtInProject: 'complete-example',
+        builtInProject: 'inspectable-paper',
         successMessage: 'Opened the complete example · editable browser copy',
       })
     } catch (error) {
@@ -5215,7 +5322,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         expectedHash: document.hash,
       })
     }
-    if (builtInProject === 'complete-example') {
+    if (builtInProject) {
       const encoder = new TextEncoder()
       await desktopHost.seedProjectFiles(project.root, completeExampleProjectFiles.map((file) => ({
         path: file.path,
@@ -5223,7 +5330,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       })))
     }
     const copiedImages = [...new Map([...browserProjectImages, ...sharedResources.images].map((image) => [image.path, image])).values()]
-      .filter((image) => builtInProject !== 'complete-example' || !completeExampleProjectFiles.some((file) => file.path === image.path))
+      .filter((image) => !builtInProject || !completeExampleProjectFiles.some((file) => file.path === image.path))
+      for (const { manifest } of exampleRuns(builtInProject)) {
+        await desktopHost.saveExecutionManifest({
+          root: project.root, cellId: manifest.cellId,
+          content: serializeExecutionManifest(manifest), expectedHash: null,
+        })
+      }
     if (copiedImages.length) {
       await desktopHost.seedProjectFiles(project.root, copiedImages.map((image) => ({ path: image.path, bytes: [...base64ToBytes(image.base64)] })))
     }
@@ -5498,6 +5611,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setInsertMenuOpen(false)
     setCommandOpen(false)
     const editingStructuredCitation = structuredMode && intent === 'edit' && structuredCitationSelection
+    setNarrativeCitation(Boolean((editingStructuredCitation ? editingStructuredCitation.items : structuredMode ? [] : citationItemsForDraft(draft))[0]?.narrative))
     setCitationPickerTarget(editingStructuredCitation ? 'structured-citation' : structuredMode ? 'structured-selection' : 'legacy-cluster')
     setCitationPickerItems(editingStructuredCitation ? editingStructuredCitation.items : structuredMode ? [] : citationItemsForDraft(draft))
     setCitationActiveIndex(0)
@@ -5668,6 +5782,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const toggleCitationPickerRecord = (record: CitationRecord) => {
+    if (!citations.some(source => source.citekey === record.citekey)) {
+      setStagedCitationRecords(current => mergeCitationRecords(current, [record]))
+    }
     setCitationPickerItems((current) => current.some((item) => item.citekey === record.citekey)
       ? current.filter((item) => item.citekey !== record.citekey)
       : [...current, { citekey: record.citekey }])
@@ -5682,34 +5799,37 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setToast('Select at least one source for the citation')
       return
     }
-    const selectedAcquisitions = transientAcquisitionRecords.filter((record) => citationPickerItems.some((item) => item.citekey === record.citekey))
+    const selectedItems = citationPickerItems.map((item) => ({
+      ...item, narrative: narrativeCitation, suppressAuthor: narrativeCitation ? false : item.suppressAuthor,
+    }))
+    const selectedAcquisitions = transientAcquisitionRecords.filter((record) => selectedItems.some((item) => item.citekey === record.citekey))
     const session = desktopSessionRef.current
-    const structuredCitationLabel = formatCitationCluster(mergeCitationRecords(citations, selectedAcquisitions), citationPickerItems)
+    const structuredCitationLabel = formatCitationCluster(mergeCitationRecords(citations, selectedAcquisitions), selectedItems)
     if (!session || collaborationSessionActiveRef.current || !selectedAcquisitions.length) {
       if (collaborationSessionActiveRef.current && collaborativeEditorBinding) {
-        const selected = mergeCitationRecords(citations, selectedAcquisitions).filter((record) => citationPickerItems.some((item) => item.citekey === record.citekey))
+        const selected = mergeCitationRecords(citations, selectedAcquisitions).filter((record) => selectedItems.some((item) => item.citekey === record.citekey))
         try { publishProjectResources(collaborativeEditorBinding.document, { images: [], citations: selected }) }
         catch (error) { setToast(`Citation could not be shared · ${readableError(error)}`); return }
       }
       if (selectedAcquisitions.length) setCitations((current) => mergeCitationRecords(current, selectedAcquisitions))
       if (citationPickerTarget === 'structured-selection') {
-        if (!structuredEditorRef.current?.insertCitation(citationPickerItems, structuredCitationLabel)) {
+        if (!structuredEditorRef.current?.insertCitation(selectedItems, structuredCitationLabel)) {
           setToast('Place the cursor in the manuscript before inserting a citation')
           return
         }
       } else if (citationPickerTarget === 'structured-citation') {
-        if (!structuredCitationSelection || !structuredEditorRef.current?.replaceCitation(structuredCitationSelection.id, citationPickerItems, structuredCitationLabel)) {
+        if (!structuredCitationSelection || !structuredEditorRef.current?.replaceCitation(structuredCitationSelection.id, selectedItems, structuredCitationLabel)) {
           setToast('That citation is no longer present in the manuscript')
           return
         }
-        setStructuredCitationSelection({ ...structuredCitationSelection, items: citationPickerItems })
+        setStructuredCitationSelection({ ...structuredCitationSelection, items: selectedItems })
       } else {
-        updateDraft(applyDraftCitationTransaction(draft, citationPickerItems))
+        updateDraft(applyDraftCitationTransaction(draft, selectedItems))
       }
       setCitationSearchOpen(false)
       setCitationQuery('')
-      setCitationEditKey(citationPickerItems[0].citekey)
-      setToast(`${citationPickerItems.length} source${citationPickerItems.length === 1 ? '' : 's'} in citation`)
+      setCitationEditKey(selectedItems[0].citekey)
+      setToast(`${selectedItems.length} source${selectedItems.length === 1 ? '' : 's'} in citation`)
       return
     }
 
@@ -5741,12 +5861,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const nextCitations = mergeCitationRecords(citations, canonicalRecords)
       const nextDraft: DraftState = citationPickerTarget !== 'legacy-cluster'
         ? draft
-        : { ...draft, ...applyDraftCitationTransaction(draft, citationPickerItems) }
-      const citationLabel = formatCitationCluster(nextCitations, citationPickerItems)
+        : { ...draft, ...applyDraftCitationTransaction(draft, selectedItems) }
+      const citationLabel = formatCitationCluster(nextCitations, selectedItems)
       const structuredSource = citationPickerTarget === 'structured-selection'
-        ? structuredEditorRef.current?.citationSource(citationPickerItems, citationLabel)
+        ? structuredEditorRef.current?.citationSource(selectedItems, citationLabel)
         : citationPickerTarget === 'structured-citation' && structuredCitationSelection
-          ? structuredEditorRef.current?.citationReplacementSource(structuredCitationSelection.id, citationPickerItems, citationLabel)
+          ? structuredEditorRef.current?.citationReplacementSource(structuredCitationSelection.id, selectedItems, citationLabel)
           : null
       if (citationPickerTarget !== 'legacy-cluster' && !structuredSource) {
         throw new Error('Place the cursor in the manuscript before inserting a citation.')
@@ -5777,7 +5897,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       replaceManuscriptSource(documentContent)
       setStructuredMode(citationPickerTarget !== 'legacy-cluster' || structuredMode)
       if (citationPickerTarget === 'structured-citation' && structuredCitationSelection) {
-        setStructuredCitationSelection({ ...structuredCitationSelection, items: citationPickerItems })
+        setStructuredCitationSelection({ ...structuredCitationSelection, items: selectedItems })
       }
       commitDraftHistory(savedDraft.draft)
       setDiagnostics(savedDraft.diagnostics)
@@ -5806,10 +5926,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }
       setCitationSearchOpen(false)
       setCitationQuery('')
-      setCitationEditKey(citationPickerItems[0].citekey)
+      setCitationEditKey(selectedItems[0].citekey)
       setSaveProblem('')
       setSaveState('saved')
-      setToast(`${result.acquired ? `${result.acquired} portable record${result.acquired === 1 ? '' : 's'} acquired` : 'Citation already acquired'} · ${citationPickerItems.length} source${citationPickerItems.length === 1 ? '' : 's'} in citation`)
+      setToast(`${result.acquired ? `${result.acquired} portable record${result.acquired === 1 ? '' : 's'} acquired` : 'Citation already acquired'} · ${selectedItems.length} source${selectedItems.length === 1 ? '' : 's'} in citation`)
     } catch (error) {
       const failure = normaliseHostFailure(error)
       if (failure.kind === 'conflict') {
@@ -5839,9 +5959,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setCitationOpen(true)
   }
 
-  const updateCitationItem = (citekey: string, patch: Partial<CitationItem>) => {
+  const updateCitationItems = (items: CitationItem[]) => {
     if (!canEditManuscript) return
-    const items = detailCitationItems.map((item) => item.citekey === citekey ? { ...item, ...patch } : item)
     if (structuredMode && structuredCitationSelection) {
       const rendered = formatCitationCluster(citations, items)
       if (structuredEditorRef.current?.replaceCitation(structuredCitationSelection.id, items, rendered)) {
@@ -5851,6 +5970,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
     updateDraft(applyDraftCitationTransaction(draft, items))
   }
+
+  const updateCitationItem = (citekey: string, patch: Partial<CitationItem>) =>
+    updateCitationItems(detailCitationItems.map(item => item.citekey === citekey ? { ...item, ...patch } : item))
+
+  const citationFormControl = <CitationFormSelect narrative={Boolean(detailCitationItems[0]?.narrative)}
+    legacy={detailCitationItems.some(item => item.suppressAuthor)} disabled={!canEditManuscript}
+    onChange={narrative => updateCitationItems(detailCitationItems.map(item => ({ ...item, narrative, suppressAuthor: false })))} />
 
   const removeCitationItem = (citekey: string) => {
     if (!canEditManuscript) return
@@ -6393,7 +6519,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   return (
     <>
     {manuscriptPicker}
-    <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
+    <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${decisionTarget ? 'reviewing-decision' : ''} ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
       {demoMode && <BrowserDemoNotice onStartTour={() => setExampleTourOpen(true)} />}
       <svg className="app-sketch-defs" aria-hidden="true">
         <defs>
@@ -6435,7 +6561,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   <span className="project-file-icon"><Icon name="document" size={17} /></span>
                   <span><strong>{desktopSession?.path ?? filename}</strong><small title={desktopSession?.root}>{desktopSession
                     ? 'Project folder · saved on disk'
-                    : builtInProject === 'complete-example'
+                    : builtInProject
                       ? 'Built-in example · copy before execution'
                       : sharedManuscript
                         ? desktopHost.available ? 'Shared online manuscript · local project not created' : 'Shared online manuscript'
@@ -6541,14 +6667,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   </select>
                 </label>
               </div>}
-              {manuscriptFileActive && canDecideReview && !sourceEditing && toolbarChange && (
+              {manuscriptFileActive && canDecideReview && !sourceEditing && pendingReviewChanges.length > 0 && (
                 <div className="sequential-review-actions" role="group" aria-label="Review tracked changes">
                   <button type="button" className="accept-change" aria-label="Accept and go to next change"
-                    data-tooltip="Accept and go to next change" onClick={() => decideSuggestion(toolbarChange.id, 'accepted', true)}>
+                    aria-description={decisionTarget ? undefined : "First click highlights the suggestion without deciding."}
+                    data-tooltip={decisionTarget ? "Accept and go to next change" : "Show next suggestion from cursor"} onClick={() => reviewFromToolbar('accepted')}>
                     <Icon name="check" size={16} />
                   </button>
                   <button type="button" className="reject-change" aria-label="Reject and go to next change"
-                    data-tooltip="Reject and go to next change" onClick={() => decideSuggestion(toolbarChange.id, 'rejected', true)}>
+                    aria-description={decisionTarget ? undefined : "First click highlights the suggestion without deciding."}
+                    data-tooltip={decisionTarget ? "Reject and go to next change" : "Show next suggestion from cursor"} onClick={() => reviewFromToolbar('rejected')}>
                     <Icon name="x" size={16} />
                   </button>
                 </div>
@@ -6648,6 +6776,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {kernelConsoleDirty && <i title="Interactive state present" />}
               </button>
             )}
+            <DesktopUpdateButton />
             <button data-label="Settings" aria-label="Settings" onClick={openSettings} aria-haspopup="dialog" aria-expanded={settingsOpen}><Icon name="settings" /></button>
           </div>
         </nav>
@@ -6672,8 +6801,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             source={manuscriptSource}
             browserImages={browserProjectImages}
             sharedImages={sharedResources.images}
-            builtInFiles={builtInProject === 'complete-example' ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
-            location={desktopSession ? 'local' : collaborationSessionActive ? 'online' : builtInProject === 'complete-example' ? 'example' : 'browser'}
+            builtInFiles={builtInProject ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
+            location={desktopSession ? 'local' : collaborationSessionActive ? 'online' : builtInProject ? 'example' : 'browser'}
             projectName={projectName}
             collaborationFileContext={collaborationFileService}
             synchronizationPanel={selectiveSync.active ? <SelectiveSyncPanel model={selectiveSync} /> : desktopProject ? <div className="selective-sync-disconnected"><strong>Keep selected files in sync</strong><p>Connect this project to its collaboration server to synchronize the manuscript, figures, and references. Choose additional files after connecting.</p><button onClick={() => { setProjectFilesOpen(false); if (!desktopProject.config.collaboration && collaborationSession) setStartCollaborationOpen(true); else setCollaborationOpen(true) }}>Connect project…</button></div> : undefined}
@@ -6778,13 +6907,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         <ProjectDocumentWorkspace
           workspaceRef={fileWorkspaceRef}
           onManuscriptActiveChange={setManuscriptFileActive}
-          scope={desktopProject?.root ?? `${builtInProject === 'complete-example' ? 'example' : browserAssetScope}:${activeCollaborationLaunch?.serviceUrl ?? ''}:${activeCollaborationLaunch?.workspaceId ?? ''}:${activeCollaborationLaunch?.projectId ?? ''}`}
+          scope={desktopProject?.root ?? `${builtInProject ?? browserAssetScope}:${activeCollaborationLaunch?.serviceUrl ?? ''}:${activeCollaborationLaunch?.workspaceId ?? ''}:${activeCollaborationLaunch?.projectId ?? ''}`}
           root={desktopProject?.root}
           manuscriptPath={desktopSession?.path ?? filename}
           context={collaborationFileService}
           images={browserProjectImages}
           sharedImages={sharedResources.images}
-          bundledFiles={builtInProject === 'complete-example' ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
+          bundledFiles={builtInProject ? [...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }] : []}
           onNotice={setToast}
           onInsertFigure={canEditManuscript ? async (path, bytes, online) => {
             fileWorkspaceRef.current?.showManuscript()
@@ -6922,6 +7051,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               onSearchChange={setFindResult}
               searchRegions={documentSearchRegions}
               onInspectRaw={openSourceInspector}
+              onCitationContextMenu={canEditManuscript ? (id, item, point) => {
+                setCitationOpen(false)
+                setReviewContextMenu({ citation: { id, item }, ...point })
+              } : undefined}
               onCitationSelect={openStructuredCitationDetails}
               onComputedValueSelect={(name, anchor, action) => {
                 const resolved = computedValueSource(name, executableCellParse, retainedPublishedValueParse)
@@ -6930,7 +7063,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 else setValueSelection({ name, anchor, cellId: resolved.cell?.id })
               }}
               onReviewSelectionChange={setStructuredReviewSelection}
-              onReviewContextMenu={canCommentReview ? openReviewContextMenu : undefined}
+              onReviewContextMenu={openReviewContextMenu}
               onReviewAnchorSelect={selectReviewAnchor}
               onCommandRequest={() => setCommandOpen(true)}
               suggestionMode={canSuggestReview && suggestionMode && markupView !== 'original' && markupView !== 'final'}
@@ -6958,8 +7091,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               onFormatCodeCell={formatCodeCell}
               markupView={markupView}
               reviewAuthorId={reviewAuthorFilter === 'all' ? undefined : reviewAuthorFilter}
-              activeReviewId={activeReviewId}
-              activeReviewAnchorId={activeReviewAnchorId}
+              activeReviewId={rightPanelOpen && !focusMode ? activeReviewId : undefined}
+              activeReviewAnchorId={rightPanelOpen && !focusMode ? activeReviewAnchorId : undefined}
               collaboration={collaborativeEditorBinding}
               readOnly={!canEditManuscript}
               resolveAssetUrl={(path) => sharedResources.images.some((image) => image.path === path)
@@ -6968,7 +7101,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 ? (() => { const image = browserProjectImages.find((item) => item.path === path)!; return `data:${image.mimeType};base64,${image.base64}` })()
                 : desktopSession
                 ? localFigureImages.urls[normalizeProjectRelativePath(path) ?? ''] ?? 'data:,'
-                : builtInProject === 'complete-example'
+                : builtInProject
                   ? completeExampleAssetUrls[path] ?? path
                   : path === 'figures/generated/fig-canopy.svg' ? '/fixtures/canopy-response.svg' : path}
             />
@@ -6989,7 +7122,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <div className="citation-detail popover structured-citation-detail" ref={structuredCitationDetailRef}>
                 <div className="citation-detail-top">
                   <span className={`source-icon ${activeCitationBadge.className}`}>{activeCitationBadge.label}</span>
-                  <div><strong>Citation cluster · {detailCitationItems.length} source{detailCitationItems.length === 1 ? '' : 's'}</strong><p>{detailCitationLabel}</p></div>
+                  <div><strong>Citation cluster · {detailCitationItems.length} source{detailCitationItems.length === 1 ? '' : 's'}</strong><p><CitationLabel label={detailCitationLabel} /></p></div>
                   <button className="icon-button subtle" onClick={() => setCitationOpen(false)} aria-label="Close citation details"><Icon name="close" size={15} /></button>
                 </div>
                 <div className="citation-cluster-list" aria-label="Works in citation">
@@ -7006,10 +7139,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {activeCitationItem && <CitationRecordInspector record={activeCitationRecord} citekey={activeCitationItem.citekey} attachments={citationAttachments} attachmentState={citationAttachmentState} onOpenLink={(request) => void openCitationRecordLink(request)} />}
                 {activeCitationItem && (
                   <div className="citation-modifiers">
-                    <label><span>Prefix</span><input value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
+                    <label><span>Prefix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
                     <label><span>Locator</span><input value={activeCitationItem.locator ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { locator: event.target.value })} placeholder="e.g. p. 18" readOnly={!canEditManuscript} /></label>
-                    <label className="citation-suffix"><span>Suffix</span><input value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
-                    <label className="citation-suppress"><input type="checkbox" checked={activeCitationItem.suppressAuthor ?? false} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suppressAuthor: event.target.checked })} disabled={!canEditManuscript} /><span>Suppress author</span></label>
+                    <label className="citation-suffix"><span>Suffix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
+                    {citationFormControl}
                   </div>
                 )}
                 <CitationFormattingControls style={citationStyle} locale={citationLocale} onStyleChange={changeCitationStyle} onLocaleChange={changeCitationLocale} compact disabled={!canEditManuscript} />
@@ -7051,7 +7184,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 <div className="citation-detail popover">
                   <div className="citation-detail-top">
                     <span className={`source-icon ${activeCitationBadge.className}`}>{activeCitationBadge.label}</span>
-                    <div><strong>Citation cluster · {draftCitationItems.length} source{draftCitationItems.length === 1 ? '' : 's'}</strong><p>{citationLabel}</p></div>
+                    <div><strong>Citation cluster · {draftCitationItems.length} source{draftCitationItems.length === 1 ? '' : 's'}</strong><p><CitationLabel label={citationLabel} /></p></div>
                     <button className="icon-button subtle" onClick={() => setCitationOpen(false)} aria-label="Close citation details"><Icon name="close" size={15} /></button>
                   </div>
                   <div className="citation-cluster-list" aria-label="Works in citation">
@@ -7068,10 +7201,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   {activeCitationItem && <CitationRecordInspector record={activeCitationRecord} citekey={activeCitationItem.citekey} attachments={citationAttachments} attachmentState={citationAttachmentState} onOpenLink={(request) => void openCitationRecordLink(request)} />}
                   {activeCitationItem && (
                     <div className="citation-modifiers">
-                      <label><span>Prefix</span><input value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
+                      <label><span>Prefix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
                       <label><span>Locator</span><input value={activeCitationItem.locator ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { locator: event.target.value })} placeholder="e.g. p. 18" readOnly={!canEditManuscript} /></label>
-                      <label className="citation-suffix"><span>Suffix</span><input value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
-                      <label className="citation-suppress"><input type="checkbox" checked={activeCitationItem.suppressAuthor ?? false} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suppressAuthor: event.target.checked })} disabled={!canEditManuscript} /><span>Suppress author</span></label>
+                      <label className="citation-suffix"><span>Suffix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
+                      {citationFormControl}
                     </div>
                   )}
                   <CitationFormattingControls style={citationStyle} locale={citationLocale} onStyleChange={changeCitationStyle} onLocaleChange={changeCitationLocale} compact disabled={!canEditManuscript} />
@@ -7344,7 +7477,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           <ReviewMargin editorRef={editorAreaRef} display={markupView} manuscriptActive={manuscriptFileActive}
             visible={!focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
-            <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === activeReviewId ? railNavigation : undefined}>
+            <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === (commentComposerOpen ? 'new-comment' : activeReviewId) ? railNavigation : undefined}>
 
               {demoReviewAvailable && (reviewAuthorFilter === 'all' || reviewAuthorFilter === 'dm-a01' || reviewAuthorFilter === 'dm-a02') && <>
               <div className="conflict-card" data-review-balloon="dm-c01" data-review-balloon-anchor={demoAliceChange?.anchorId}>
@@ -7419,17 +7552,48 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         <div
           className="editor-review-context-menu"
           role="menu"
-          aria-label="Review selection"
+          aria-label={'citation' in reviewContextMenu ? 'Citation form' : 'Review selection'}
           style={{
             left: Math.min(reviewContextMenu.x, Math.max(12, globalThis.innerWidth - 190)),
-            top: Math.min(reviewContextMenu.y, Math.max(12, globalThis.innerHeight - 70)),
+            top: Math.min(reviewContextMenu.y, Math.max(12, globalThis.innerHeight - ('citation' in reviewContextMenu ? 70 : 345))),
           }}
+          onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         >
-          <button type="button" role="menuitem" onClick={addCommentFromContextMenu}>
-            <Icon name="message" size={15} />
-            <span>Add comment</span>
-          </button>
+          {'citation' in reviewContextMenu ? (
+            <button type="button" role="menuitem" autoFocus onClick={() => {
+              const { id, item } = reviewContextMenu.citation
+              const items = [{ ...item, narrative: !item.narrative, suppressAuthor: false }]
+              if (canEditManuscript) structuredEditorRef.current?.replaceCitation(id, items, formatCitationCluster(citations, items))
+              setReviewContextMenu(undefined)
+            }}>
+              Switch to {reviewContextMenu.citation.item.narrative ? 'parenthetical' : 'narrative'}
+            </button>
+          ) : <>
+            {(['undo', 'redo'] as const).map(action => <button key={action} type="button" role="menuitem" disabled={!canEditManuscript}
+              onClick={() => { setReviewContextMenu(undefined); structuredEditorRef.current?.[action]() }}>
+              <Icon name={action} size={15} />{action === 'undo' ? 'Undo' : 'Redo'}
+            </button>)}
+            <hr />
+            {(['cut', 'copy', 'paste'] as const).map(action => <button key={action} type="button" role="menuitem"
+              disabled={(action !== 'copy' && !canEditManuscript) || (action !== 'paste' && !reviewContextMenu.hasSelection)}
+              onClick={async () => {
+                setReviewContextMenu(undefined)
+                if (!await structuredEditorRef.current?.clipboardAction(action)) {
+                  const key = { cut: 'X', copy: 'C', paste: 'V' }[action]
+                  setToast(`Use ${commandUsesMetaKey ? '⌘' : 'Ctrl+'}${key} to ${action} in the manuscript.`)
+                }
+              }}>{action[0].toUpperCase() + action.slice(1)}</button>)}
+            <hr />
+            {(['Bold', 'Italic'] as const).map(label => <button key={label} type="button" role="menuitem" disabled={!canEditManuscript}
+              onClick={() => {
+                setReviewContextMenu(undefined)
+                runStructuredCommand(editor => label === 'Bold' ? editor.toggleBold() : editor.toggleItalic(), label)
+              }}>{label === 'Bold' ? <b>Bold</b> : <i>Italic</i>}</button>)}
+            {canCommentReview && reviewContextMenu.selection && <button type="button" role="menuitem" onClick={addCommentFromContextMenu}>
+              <Icon name="message" size={15} />Add comment
+            </button>}
+          </>}
         </div>
       )}
 
@@ -7470,7 +7634,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           onCreateComputation={desktopSession && canEditManuscript ? () => openInsertBlock('values-cell') : undefined}
           semanticObjects={semanticObjects}
           onImportFigure={async (file) => (await importFigureFiles([file]))[0]}
-          availableFigures={[...new Set([...browserProjectImages.map((image) => image.path), ...sharedResources.images.map((image) => image.path), ...(builtInProject === 'complete-example' ? completeExampleProjectFiles.filter((file) => file.path.startsWith('figures/')).map((file) => file.path) : [])])].map((path) => ({ path }))}
+          availableFigures={[...new Set([...browserProjectImages.map((image) => image.path), ...sharedResources.images.map((image) => image.path), ...(builtInProject ? completeExampleProjectFiles.filter((file) => file.path.startsWith('figures/')).map((file) => file.path) : [])])].map((path) => ({ path }))}
         />
       )}
 
@@ -7710,9 +7874,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <div className="execution-dialog-head">
               <span className="execution-shield"><Icon name="folder" size={19} /></span>
               <div>
-                <span className="eyebrow">{builtInProject === 'complete-example' ? 'Copy the example' : 'Local execution'}</span>
+                <span className="eyebrow">{builtInProject ? 'Copy the example' : 'Local execution'}</span>
                 <h2 id="local-execution-copy-title">Create a local project copy</h2>
-                <p>{builtInProject === 'complete-example'
+                <p>{builtInProject
                   ? 'DraftMatter will copy the complete manuscript, references, data, and retained figures. The built-in template stays unchanged.'
                   : 'The shared manuscript remains online for collaboration. Its code runs only from a local project that you explicitly trust.'}</p>
               </div>
@@ -7867,7 +8031,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       )}
 
       {citationSearchOpen && (
-        <div className="modal-backdrop" onMouseDown={() => { if (citationAcquisitionState === 'idle') setCitationSearchOpen(false) }}>
+        <div className="modal-backdrop citation-backdrop" onMouseDown={() => { if (citationAcquisitionState === 'idle') setCitationSearchOpen(false) }}>
           <div
             className={`citation-picker ${citationDropActive ? 'drop-active' : ''}`}
             onMouseDown={(event) => event.stopPropagation()}
@@ -7902,8 +8066,53 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               placeholder="Search authors, titles, years, or DOI…"
               aria-label="Search citation sources"
               aria-activedescendant={pickerResults[citationActiveIndex] ? `citation-result-${pickerResults[citationActiveIndex].citekey}` : undefined}
-            /><kbd>esc</kbd></div>
+            /><button className="picker-close" aria-label="Close citation search" onClick={() => setCitationSearchOpen(false)}><Icon name="close" size={16} /></button></div>
             <div className="picker-body">
+              {citationResults.length > 0 && <div className="citation-source-group"><span>Local, project & Zotero</span><small>{citationResults.length}</small></div>}
+              {citationResults.map((record) => {
+                const isCited = citationPickerItems.some((item) => item.citekey === record.citekey)
+                const isActive = citationResults[citationActiveIndex]?.citekey === record.citekey
+                const badge = citationSourceBadge(record)
+                return (
+                  <button
+                    id={`citation-result-${record.citekey}`}
+                    className={`source-result ${isCited ? 'selected' : ''} ${isActive ? 'active' : ''}`}
+                    key={record.citekey}
+                    onClick={() => toggleCitationPickerRecord(record)}
+                    onMouseEnter={() => setCitationActiveIndex(citationResults.indexOf(record))}
+                    aria-pressed={isCited}
+                  >
+                    <span className={`source-icon ${badge.className}`}>{badge.label}</span>
+                    <span><strong>{record.title}</strong><small>{pickerAuthorLabel(record) || record.citekey}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi ?? `@${record.citekey}`}{record.availability === 'cached' ? ' · cached copy' : ''}</em></span>
+                    {isCited ? <Icon name="check" /> : <Icon name="plus" />}
+                  </button>
+                )
+              })}
+              {(crossrefState === 'searching' || crossrefRecords.length > 0) && <div className="citation-source-group crossref"><span>Crossref scholarly search</span><small>{crossrefState === 'searching' ? 'Searching…' : crossrefRecords.length}</small></div>}
+              {crossrefRecords.map((record, index) => {
+                const isCited = citationPickerItems.some((item) => item.citekey === record.citekey)
+                const resultIndex = citationResults.length + index
+                const isActive = pickerResults[citationActiveIndex]?.citekey === record.citekey
+                const duplicates = crossrefDuplicateCitekeys(crossrefPickerResults[index].candidate, localPickerRecords)
+                return (
+                  <button
+                    id={`citation-result-${record.citekey}`}
+                    className={`source-result crossref-result ${isCited ? 'selected' : ''} ${isActive ? 'active' : ''}`}
+                    key={`${record.doi}-${record.citekey}`}
+                    onClick={() => toggleCitationPickerRecord(record)}
+                    onMouseEnter={() => setCitationActiveIndex(resultIndex)}
+                    aria-pressed={isCited}
+                  >
+                    <span className="source-icon crossref">X</span>
+                    <span><strong>{record.title}</strong><small>{pickerAuthorLabel(record) || 'Unknown creator'}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi}{duplicates.length ? ` · possible duplicate of ${duplicates.map((key) => `@${key}`).join(', ')}` : ''}</em></span>
+                    {isCited ? <Icon name="check" /> : <Icon name="plus" />}
+                  </button>
+                )
+              })}
+              {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms, open Zotero, search Crossref, or import a bibliography file.</p></div>}
+              {zoteroState === 'unavailable' && <small>Zotero unavailable · cached sources shown</small>}
+              {crossrefState === 'unavailable' && <small>Crossref unavailable</small>}
+              <details className="citation-import-options"><summary>Import a DOI or bibliography file</summary>
               <div className="citation-intake-box">
                 <div className="citation-intake-heading"><span><Icon name="download" size={13} /><strong>Paste or drop a citation</strong></span><button onClick={() => bibliographyInputRef.current?.click()}>Choose file…</button></div>
                 <textarea
@@ -7920,6 +8129,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 />
                 <div className="citation-intake-actions"><span>Preview only · nothing is imported yet</span><button onClick={() => showCitationIntake(citationIntakeText)} disabled={!citationIntakeText.trim()}>Preview</button></div>
               </div>
+              </details>
               {citationIntakePreview && (
                 <div className="citation-intake-preview" aria-label="Citation import preview">
                   <div className="citation-preview-head">
@@ -7945,7 +8155,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 </div>
               )}
               <div className="scholar-handoff">
-                <span><Icon name="link" size={14} /><span><strong>Still looking?</strong><small>Open the current query in Google Scholar. DraftMatter never reads or scrapes Scholar pages.</small></span></span>
                 <button onClick={() => void openScholarHandoff()} disabled={!citationQuery.trim()}>Search Google Scholar <Icon name="arrowRight" size={12} /></button>
               </div>
               {scholarHelpOpen && (
@@ -7955,72 +8164,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   <button className="icon-button" onClick={() => setScholarHelpOpen(false)} aria-label="Dismiss Google Scholar return instructions"><Icon name="close" size={12} /></button>
                 </div>
               )}
-              <div className="picker-filter">
-                <span>
-                  {pickerResults.length} matching source{pickerResults.length === 1 ? '' : 's'}
-                  <small className={`zotero-state ${zoteroState}`}><i />{
-                    zoteroState === 'searching' ? 'Searching Zotero…'
-                      : zoteroState === 'available' ? 'Zotero connected'
-                        : zoteroState === 'unavailable' ? 'Zotero unavailable · cached sources shown'
-                          : zoteroState === 'desktop-only' ? 'Zotero search is available in the desktop app'
-                            : 'Project and cached sources'
-                  }</small>
-                  <small className={`crossref-state ${crossrefState}`}><i />{
-                    crossrefState === 'searching' ? 'Searching Crossref…'
-                      : crossrefState === 'available' ? `${crossrefRecords.length} Crossref result${crossrefRecords.length === 1 ? '' : 's'}`
-                        : crossrefState === 'unavailable' ? 'Crossref unavailable · local sources remain available'
-                          : crossrefState === 'desktop-only' ? 'Crossref search is available in the desktop app'
-                            : 'Crossref waits for a search'
-                  }</small>
-                </span>
-                <button onClick={() => bibliographyInputRef.current?.click()}>Import bibliography <Icon name="plus" size={13} /></button>
-              </div>
-              {citationResults.length > 0 && <div className="citation-source-group"><span>Local, project & Zotero</span><small>{citationResults.length}</small></div>}
-              {citationResults.map((record) => {
-                const isCited = citationPickerItems.some((item) => item.citekey === record.citekey)
-                const isActive = citationResults[citationActiveIndex]?.citekey === record.citekey
-                const badge = citationSourceBadge(record)
-                return (
-                  <button
-                    id={`citation-result-${record.citekey}`}
-                    className={`source-result ${isCited ? 'selected' : ''} ${isActive ? 'active' : ''}`}
-                    key={record.citekey}
-                    onClick={() => toggleCitationPickerRecord(record)}
-                    onMouseEnter={() => setCitationActiveIndex(citationResults.indexOf(record))}
-                    aria-pressed={isCited}
-                  >
-                    <span className={`source-icon ${badge.className}`}>{badge.label}</span>
-                    <span><strong>{record.title}</strong><small>{record.authors.length ? record.authors.slice(0, 2).join(' & ') : record.citekey}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi ?? `@${record.citekey}`}{record.availability === 'cached' ? ' · cached copy' : ''}</em></span>
-                    {isCited ? <Icon name="check" /> : <Icon name="plus" />}
-                  </button>
-                )
-              })}
-              {(crossrefState === 'searching' || crossrefRecords.length > 0) && <div className="citation-source-group crossref"><span>Crossref scholarly search</span><small>{crossrefState === 'searching' ? 'Searching…' : crossrefRecords.length}</small></div>}
-              {crossrefRecords.map((record, index) => {
-                const isCited = citationPickerItems.some((item) => item.citekey === record.citekey)
-                const resultIndex = citationResults.length + index
-                const isActive = pickerResults[citationActiveIndex]?.citekey === record.citekey
-                const duplicates = crossrefDuplicateCitekeys(crossrefPickerResults[index].candidate, localPickerRecords)
-                return (
-                  <button
-                    id={`citation-result-${record.citekey}`}
-                    className={`source-result crossref-result ${isCited ? 'selected' : ''} ${isActive ? 'active' : ''}`}
-                    key={`${record.doi}-${record.citekey}`}
-                    onClick={() => toggleCitationPickerRecord(record)}
-                    onMouseEnter={() => setCitationActiveIndex(resultIndex)}
-                    aria-pressed={isCited}
-                  >
-                    <span className="source-icon crossref">X</span>
-                    <span><strong>{record.title}</strong><small>{record.authors.length ? record.authors.slice(0, 2).join(' & ') : 'Unknown creator'}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi}{duplicates.length ? ` · possible duplicate of ${duplicates.map((key) => `@${key}`).join(', ')}` : ''}</em></span>
-                    {isCited ? <Icon name="check" /> : <Icon name="plus" />}
-                  </button>
-                )
-              })}
-              {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms, open Zotero, search Crossref, or import a bibliography file.</p></div>}
             </div>
+            {citationPickerItems.length > 0 && <div className="citation-picked" aria-label="Selected references"><strong>Selected</strong>
+              {citationPickerItems.map(item => <span key={item.citekey}>{localPickerRecords.find(record => record.citekey === item.citekey)?.title ?? item.citekey}
+                <button aria-label={`Remove ${item.citekey} from selection`} onClick={() => setCitationPickerItems(items => items.filter(other => other.citekey !== item.citekey))}>×</button></span>)}
+            </div>}
             <div className="picker-footer">
-              <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Select</span><span><kbd>⌘</kbd><kbd>↵</kbd> Confirm</span>
-              <button onClick={() => bibliographyInputRef.current?.click()}><Icon name="book" size={12} /> Import</button>
+              <CitationFormSelect narrative={narrativeCitation} onChange={setNarrativeCitation} disabled={!canEditManuscript} />
+
+
               <button className="confirm-citation" onClick={() => void confirmCitationPicker()} disabled={!canEditManuscript || !citationPickerItems.length || citationAcquisitionState === 'saving'}>{citationAcquisitionState === 'saving' ? 'Saving portable citation…' : canEditManuscript ? `Insert selected · ${citationPickerItems.length}` : 'Read-only citation browser'}</button>
             </div>
           </div>

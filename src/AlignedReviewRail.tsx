@@ -104,7 +104,7 @@ export function AlignedReviewRail({
     const target = pendingNavigation.current && balloonById.get(pendingNavigation.current.id)
     if (target && rail.clientHeight) {
       const anchor = anchors.get(target.dataset.reviewBalloonAnchor ?? '')
-      const anchorTop = anchor ? anchor.getBoundingClientRect().top - railRect.top : 8
+      const anchorTop = anchor ? anchor.getBoundingClientRect().top - railRect.top : Number(target.dataset.reviewBalloonTargetTop) + editorToRailOffset - editor.scrollTop
       const top = Math.max(8, Math.min(anchorTop, rail.clientHeight - target.offsetHeight - 8))
       scrollOffset.current = rail.scrollTop + target.getBoundingClientRect().top - railRect.top - top - editor.scrollTop
       pendingNavigation.current = undefined

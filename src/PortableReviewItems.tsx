@@ -3,7 +3,7 @@ import { inlineReviewTargetRange, parseInlineReviewWording } from './structuredM
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import type { StructuredReviewSelection } from './StructuredManuscriptEditor'
-import { parseReviewMarkup } from './reviewMarkup'
+import { parseReviewMarkup, reviseThreadMessage, type ReviewThreadMessage } from './reviewMarkup'
 import {
   appendReviewThreadMessage,
   createReviewChange,
@@ -129,6 +129,7 @@ export function PortableReviewItems({
     const item = navigableQueue.find((candidate) => candidate.id === id)
     if (item) onNavigateToItem?.(item)
   }
+  const [editing, setEditing] = useState<{ threadId: string; position: number; original: ReviewThreadMessage; text: string }>()
   const [reply, setReply] = useState('')
   const [problem, setProblem] = useState('')
   const [compose, setCompose] = useState<'comment' | 'suggestion' | null>(null)
@@ -258,6 +259,16 @@ export function PortableReviewItems({
     } catch (error) {
       fail(error)
     }
+  }
+
+  const reviseMessage = (threadId: string, position: number, original: ReviewThreadMessage, text: string | null) => {
+    if (!canComment) return
+    try {
+      const updated = reviseThreadMessage(document, threadId, position, original, localAuthor.id, text)
+      const next = collaborativeReview?.reviseMessage(threadId, position, localAuthor.id, original, text) ?? updated.source
+      apply(next, text === null ? 'Reply deleted' : 'Comment updated')
+      setEditing(undefined)
+    } catch (error) { fail(error) }
   }
 
   const changeThreadStatus = (threadId: string, status: 'open' | 'resolved' | 'deleted') => {
@@ -470,12 +481,31 @@ export function PortableReviewItems({
               }}><Icon name="chevronDown" size={15} /></button>
             </div>
             {!collapsed && <div className="portable-comment-content" id={contentId}>
-              {thread.messageRecords.map((message, index) => index === 0
-                ? <p className="portable-comment-body" key={`${item.id}-${index}`}>{message.content}</p>
-                : <div className="reply-message portable-comment-reply" key={`${item.id}-${index}`}><span className="avatar avatar-sage avatar-small">{initials(authors.get(message.authorId ?? '') ?? message.authorId ?? 'A')}</span><div><div className="portable-comment-reply-meta"><strong>{authors.get(message.authorId ?? '') ?? message.authorId ?? 'Author'}</strong>{message.timestamp && <small><ReviewTimestamp value={message.timestamp} fallback="" /></small>}</div><p>{message.content}</p></div></div>)}
+              {thread.messageRecords.map((message, index) => {
+                const own = canComment && thread.status === 'open' && (message.authorId ?? (index === 0 ? thread.authorId : undefined)) === localAuthor.id
+                const edit = own && editing?.threadId === item.id && editing.position === index ? editing : undefined
+                const body = edit ? <form onSubmit={event => {
+                  event.preventDefault()
+                  reviseMessage(item.id, index, edit.original, edit.text.trim())
+                }}>
+                  <textarea autoFocus aria-label="Edit message" value={edit.text} onChange={event => setEditing({ ...edit, text: event.target.value })} />
+                  <div className="portable-thread-actions"><button type="submit" disabled={!edit.text.trim()}>Save</button>
+                    <button type="button" onClick={() => setEditing(undefined)}>Cancel</button></div>
+                </form> : <>
+                  <p className={index === 0 ? 'portable-comment-body' : undefined}>{message.content}</p>
+                  {own && <div className="portable-thread-actions">
+                    <button onClick={() => setEditing({ threadId: item.id, position: index, original: message, text: message.content })}>Edit</button>
+                    {index > 0 && <button onClick={() => reviseMessage(item.id, index, message, null)}>Delete reply</button>}
+                  </div>}
+                </>
+                return index === 0 ? <div key="opening">{body}</div>
+                  : <div className="reply-message portable-comment-reply" key={index}><span className="avatar avatar-sage avatar-small">{initials(authors.get(message.authorId ?? '') ?? message.authorId ?? 'A')}</span>
+                    <div><div className="portable-comment-reply-meta"><strong>{authors.get(message.authorId ?? '') ?? message.authorId ?? 'Author'}</strong>{message.timestamp && <small><ReviewTimestamp value={message.timestamp} fallback="" /></small>}</div>{body}</div>
+                  </div>
+              })}
               {item.kind !== 'unplaced-thread' && (canComment && thread.status === 'open' || canDecide) && <div className="portable-thread-actions">
                 {canComment && thread.status === 'open' && replyingThreadId !== item.id && <button className="portable-comment-reply-button" onClick={() => { setActiveId(item.id); setReply(''); setReplyingThreadId(item.id) }}>Reply</button>}
-                {canDecide && <>{!resolved && <button className="resolve-button" aria-label="Resolve comment" onClick={() => changeThreadStatus(item.id, 'resolved')}><Icon name="check" size={14} /> Resolve</button>}<button className="portable-delete-thread" aria-label="Delete comment" onClick={() => changeThreadStatus(item.id, 'deleted')}><Icon name="x" size={13} /> Delete</button></>}
+                {canDecide && <>{!resolved && <button className="resolve-button" aria-label="Resolve comment" onClick={() => changeThreadStatus(item.id, 'resolved')}><Icon name="check" size={14} /> Resolve thread</button>}<button className="portable-delete-thread" aria-label="Delete comment" onClick={() => changeThreadStatus(item.id, 'deleted')}><Icon name="x" size={13} /> Delete thread</button></>}
               </div>}
               {canComment && replyingThreadId === item.id && thread.status === 'open' && item.kind !== 'unplaced-thread' && (
                 <div className="reply-box"><input autoFocus value={reply} onChange={(event) => setReply(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') sendReply(item.id); if (event.key === 'Escape') { setReply(''); setReplyingThreadId(undefined) } }} placeholder="Reply…" aria-label={`Reply to ${item.authorName}`} /><button onClick={() => sendReply(item.id)} disabled={!reply.trim()} aria-label="Send reply"><Icon name="arrowRight" size={15} /></button></div>

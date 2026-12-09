@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "name": "DraftMatter: make science reproducible and inspectable",
+  "mainDocument": "paper.qmd",
+  "citationStyle": "draftmatter-author-date",
+  "citationLocale": "en-US",
+  "citationBibliography": "references.json"
+}

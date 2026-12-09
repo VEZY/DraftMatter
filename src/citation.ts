@@ -12,6 +12,7 @@ function compactItem(item: CitationItem): CitationItem {
     ...(prefix ? { prefix } : {}),
     ...(suffix ? { suffix } : {}),
     ...(locator ? { locator } : {}),
+    ...(item.narrative ? { narrative: true } : {}),
     ...(item.suppressAuthor ? { suppressAuthor: true } : {}),
   }
 }
@@ -27,6 +28,7 @@ export function normalizeCitationItems(value: unknown, fallbackKeys: string[] = 
         prefix: typeof item.prefix === 'string' ? item.prefix : undefined,
         suffix: typeof item.suffix === 'string' ? item.suffix : undefined,
         locator: typeof item.locator === 'string' ? item.locator : undefined,
+        narrative: item.narrative === true,
         suppressAuthor: item.suppressAuthor === true,
       })]
     })
@@ -50,7 +52,8 @@ export function citationKeys(items: CitationItem[]) {
 }
 
 export function parseCitationCluster(source: string): CitationItem[] {
-  const content = source.trim().replace(/^\[/, '').replace(/\]$/, '')
+  const narrative = source.trimEnd().endsWith('{.narrative-citation}')
+  const content = source.trim().replace(/\{\.narrative-citation\}$/, '').replace(/^\[/, '').replace(/\]$/, '')
   return content.split(';').flatMap<CitationItem>((segment) => {
     const match = segment.trim().match(/^(.*?)(-?)@([a-zA-Z0-9_:.+-]+)([\s\S]*)$/)
     if (!match) return []
@@ -59,6 +62,7 @@ export function parseCitationCluster(source: string): CitationItem[] {
     const locator = tailParts[0] && LOCATOR.test(tailParts[0]) ? tailParts.shift() : undefined
     return [compactItem({
       citekey: match[3],
+      narrative,
       prefix: match[1],
       locator,
       suffix: tailParts.join(', '),
@@ -75,7 +79,7 @@ export function serializeCitationCluster(items: CitationItem[]) {
     const tail = [item.locator, item.suffix].filter(Boolean).join(', ')
     return `${prefix}${cite}${tail ? `, ${tail}` : ''}`
   }).join('; ')
-  return `[${body}]`
+  return `[${body}]${normalized[0]?.narrative ? '{.narrative-citation}' : ''}`
 }
 
 export function sameCitationItems(left: CitationItem[], right: CitationItem[]) {
@@ -83,4 +87,22 @@ export function sameCitationItems(left: CitationItem[], right: CitationItem[]) {
   const normalizedRight = normalizeCitationItems(right)
   return normalizedLeft.length === normalizedRight.length
     && normalizedLeft.every((item, index) => JSON.stringify(item) === JSON.stringify(normalizedRight[index]))
+}
+
+export function citationLabelRuns(label: string) {
+  const runs: { text: string; tag?: 'strong' | 'em' }[] = []
+  let end = 0
+  for (const match of label.matchAll(/(\*\*|\*)([^*\n]+?)\1/g)) {
+    if (match.index > end) runs.push({ text: label.slice(end, match.index) })
+    runs.push({ text: match[2], tag: match[1] === '**' ? 'strong' : 'em' })
+    end = match.index + match[0].length
+  }
+  if (end < label.length) runs.push({ text: label.slice(end) })
+  return runs
+}
+
+export function joinNarrativeCitations(labels: string[], locale = 'en-US') {
+  if (labels.length < 2) return labels.join('')
+  const conjunction = locale.startsWith('fr') ? 'et' : 'and'
+  return labels.slice(0, -1).join('; ') + (labels.length > 2 ? '; ' : ' ') + conjunction + ' ' + labels.at(-1)
 }

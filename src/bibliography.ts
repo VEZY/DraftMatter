@@ -1,3 +1,4 @@
+import { joinNarrativeCitations } from './citation'
 import { normalizeCitationItems } from './citation'
 import type { BibliographyResult, CitationItem, CitationRecord, DocumentDiagnostic } from './types'
 
@@ -517,6 +518,17 @@ function familyName(author: string) {
   return author.trim().split(/\s+/).at(-1) ?? author
 }
 
+export function pickerAuthorLabel(record: CitationRecord) {
+  const creators = record.cslData?.author
+  const names = record.authorLabels ?? record.authors.map((name, i) => {
+    const creator = Array.isArray(creators) ? creators[i] : undefined
+    if (typeof creator?.literal === 'string') return creator.literal
+    if (typeof creator?.family === 'string') return [creator['non-dropping-particle'], creator.family].filter(Boolean).join(' ')
+    return name.includes(',') ? name.split(',')[0].trim() : familyName(name)
+  })
+  return names.length > 2 ? names[0] + ' et al.' : names.join(' & ')
+}
+
 export function formatCitationCluster(records: CitationRecord[], citationItems: CitationItem[] | string[]) {
   const items = typeof citationItems[0] === 'string'
     ? normalizeCitationItems(undefined, citationItems as string[])
@@ -534,21 +546,26 @@ export function formatCitationCluster(records: CitationRecord[], citationItems: 
           ? familyName(record.authors[0])
           : record.citekey
     const year = record.year ?? (item.suppressAuthor ? record.citekey : '')
+    if (items[0]?.narrative) {
+      const details = [year, item.locator, item.suffix].filter(Boolean).join(', ')
+      return [[item.prefix, author, details && `(${details})`].filter(Boolean).join(' ')]
+    }
     const core = item.suppressAuthor ? year : `${author}${year ? `, ${year}` : ''}`
     const prefixed = item.prefix ? `${item.prefix} ${core}` : core
     return [[prefixed, item.locator, item.suffix].filter(Boolean).join(', ')]
   })
-  return `(${labels.join('; ')})`
+  return items[0]?.narrative ? joinNarrativeCitations(labels) : `(${labels.join('; ')})`
 }
 
 export function searchCitations(records: CitationRecord[], query: string) {
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const terms = fold(query).trim().split(/\s+/).filter(Boolean)
   if (!terms.length) return records
   return records
     .map((record) => {
-      const title = record.title.toLowerCase()
-      const authors = record.authors.join(' ').toLowerCase()
-      const rest = [record.citekey, record.year, record.container, record.doi].filter(Boolean).join(' ').toLowerCase()
+      const title = fold(record.title)
+      const authors = fold(record.authors.join(' '))
+      const rest = fold([record.citekey, record.year, record.container, record.doi].filter(Boolean).join(' '))
       const termScores = terms.map((term) => (title.includes(term) ? 5 : 0) + (authors.includes(term) ? 3 : 0) + (rest.includes(term) ? 2 : 0))
       return { record, score: termScores.reduce((total, score) => total + score, 0), matchesAll: termScores.every((score) => score > 0) }
     })

@@ -300,6 +300,14 @@ function validNewThread(value: unknown, key: string, userId: string) {
     && Object.keys(thread).every((field) => ['id', 'anchorId', 'authorId', 'status', 'messages', 'context', 'proposalTarget'].includes(field))
 }
 
+function removedOwnEmbeddedReply(before: Record<string, unknown>, after: Record<string, unknown>, userId: string) {
+  const old = before.messages
+  const next = after.messages
+  if (before.status !== 'open' || !Array.isArray(old) || !Array.isArray(next) || old.length !== next.length + 1
+    || !same({ ...before, messages: next }, after)) return false
+  return old.some((message, index) => index > 0 && message?.authorId === userId && same(old.filter((_, i) => i !== index), next))
+}
+
 function validThreadReply(before: unknown, after: unknown, userId: string) {
   if (!before || !after || typeof before !== 'object' || typeof after !== 'object' || Array.isArray(before) || Array.isArray(after)) return false
   const oldThread = before as Record<string, unknown>
@@ -307,6 +315,7 @@ function validThreadReply(before: unknown, after: unknown, userId: string) {
   for (const field of ['id', 'anchorId', 'authorId', 'status', 'context', 'proposalTarget']) {
     if (!same(oldThread[field], newThread[field])) return false
   }
+  if (removedOwnEmbeddedReply(oldThread, newThread, userId)) return true
   const oldMessages = oldThread.messages
   const newMessages = newThread.messages
   if (!Array.isArray(oldMessages) || !Array.isArray(newMessages) || newMessages.length <= oldMessages.length || newMessages.length > 500) return false
@@ -344,6 +353,20 @@ function validStoredMessage(value: unknown, key: string, userId: string) {
     && SAFE_ID.test(message.threadId)
     && validMessage(message, userId)
     && Object.keys(message).every((field) => ['id', 'threadId', 'content', 'authorId', 'timestamp', 'index'].includes(field))
+}
+
+function validOwnMessageRevision(previous: unknown, next: unknown, key: string, userId: string, threads: Map<string, unknown>) {
+  if (!previous || typeof previous !== 'object') return false
+  const original = previous as Record<string, unknown>
+  const thread = threads.get(String(original.threadId)) as Record<string, unknown> | undefined
+  if (thread?.status !== 'open') return false
+  const inherited = original.authorId === undefined && original.index === 0 && thread.authorId === userId
+  const attributed = (record: unknown) => inherited && record && typeof record === 'object'
+    ? { ...record, authorId: userId } : record
+  if (!validStoredMessage(attributed(previous), key, userId)) return false
+  if (next === undefined) return Number(original.index) > 0
+  return validStoredMessage(attributed(next), key, userId)
+    && same({ ...original, content: (next as Record<string, unknown>).content }, next)
 }
 
 function validNewThreadStatus(value: unknown, key: string) {
@@ -420,6 +443,7 @@ function validExistingThread(before: unknown, after: unknown, userId: string) {
   const next = after as Record<string, unknown>
   for (const field of ['id', 'anchorId', 'authorId', 'context', 'proposalTarget']) if (!same(previous[field], next[field])) return false
   if (typeof next.status !== 'string' || !THREAD_STATUSES.has(next.status) || !validContext(next.context)) return false
+  if (removedOwnEmbeddedReply(previous, next, userId)) return true
   if (!Array.isArray(previous.messages) || !Array.isArray(next.messages) || next.messages.length < previous.messages.length || next.messages.length > 500) return false
   const previousMessages = previous.messages
   const nextMessages = next.messages
@@ -559,7 +583,11 @@ function commenterMapsAllowed(before: Y.Doc, after: Y.Doc, userId: string) {
     const previous = beforeMessages.get(key)
     const next = afterMessages.get(key)
     if (same(previous, next)) continue
-    if (previous !== undefined || !validStoredMessage(next, key, userId)) return false
+    if (previous !== undefined) {
+      if (!validOwnMessageRevision(previous, next, key, userId, afterThreads)) return false
+      continue
+    }
+    if (!validStoredMessage(next, key, userId)) return false
     const threadId = String((next as Record<string, unknown>).threadId)
     if (!afterThreads.has(threadId)) return false
     addedMessagesByThread.set(threadId, (addedMessagesByThread.get(threadId) ?? 0) + 1)
@@ -692,7 +720,11 @@ function editorMapsAllowed(before: Y.Doc, after: Y.Doc, userId: string) {
     const previous = beforeMessages.get(key)
     const next = afterMessages.get(key)
     if (same(previous, next)) continue
-    if (previous !== undefined || !validStoredMessage(next, key, userId)) return false
+    if (previous !== undefined) {
+      if (!validOwnMessageRevision(previous, next, key, userId, afterThreads)) return false
+      continue
+    }
+    if (!validStoredMessage(next, key, userId)) return false
     const threadId = String((next as Record<string, unknown>).threadId)
     if (!afterThreads.has(threadId)) return false
     addedMessagesByThread.set(threadId, (addedMessagesByThread.get(threadId) ?? 0) + 1)

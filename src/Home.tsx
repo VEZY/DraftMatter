@@ -1,3 +1,4 @@
+import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AccountMenu } from './AccountSettings'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
@@ -153,6 +154,7 @@ function PendingAlphaHome({ onOpenLegal, onSettings }: Pick<HomeProps, 'onOpenLe
       <header className="home-catalogue-bar">
         <a className="home-brand" href="/" aria-label="DraftMatter home"><img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" /><span>DraftMatter</span></a>
         <AccountMenu onSettings={onSettings} />
+            <DesktopUpdateButton />
       </header>
       <div className="home-catalogue-content">
         <HomeFeedback />
@@ -219,6 +221,7 @@ function AppHome({
           {desktopHost.available && <button className="home-link-button" onClick={onConnectAssistants}><Icon name="spark" size={15} />AI connections</button>}
           <button className="home-link-button" onClick={scrollToSetup}><Icon name="settings" size={15} />Set up DraftMatter</button>
         </nav>}
+            <DesktopUpdateButton />
       </header>
 
       <div className="home-catalogue-content">
@@ -383,6 +386,7 @@ function Catalogue({
         {desktopHost.available && <button className="home-link-button" onClick={onConnectAssistants}>Connect AI</button>}
         <button className="home-link-button" onClick={onOpenLearn}>Help</button>
         <AccountMenu onSettings={onSettings} />
+            <DesktopUpdateButton />
       </header>
 
       <div className="home-catalogue-content">

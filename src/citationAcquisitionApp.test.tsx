@@ -97,12 +97,56 @@ describe('rendered portable citation acquisition', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('.crossref-result')!.click())
   }
 
+  it('keeps Crossref below late Zotero results and displays the full family name', async () => {
+    vi.mocked(desktopHost.zoteroStatus).mockResolvedValue({ available: true })
+    let finish!: (value: Awaited<ReturnType<typeof desktopHost.searchZotero>>) => void
+    vi.mocked(desktopHost.searchZotero).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true })))
+    await enter(container.querySelector<HTMLInputElement>('input[aria-label="Search citation sources"]')!, 'DynACof')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)) })
+    expect(desktopHost.searchCrossref).toHaveBeenCalled()
+    expect(container.querySelector('.crossref-result')).toBeNull()
+    await act(async () => finish({ items: [{ itemKey: 'LOCAL', version: 1, itemType: 'journalArticle', title: 'DynACof methods',
+      creators: [{ creatorType: 'author', firstName: 'Camille', lastName: 'de la Roche' }], date: '2021' }] }))
+    const rows = container.querySelectorAll('.source-result')
+    expect(rows[0].textContent).toContain('de la Roche · 2021')
+    expect(rows[0].textContent).not.toContain('Camille')
+    expect(rows[1].classList.contains('crossref-result')).toBe(true)
+  })
+
+  it('keeps the selected Zotero study when searching for a second author and year', async () => {
+    vi.mocked(desktopHost.zoteroStatus).mockResolvedValue({ available: true })
+    const study = (itemKey: string, title: string, family: string) => ({
+      itemKey, version: 1, itemType: 'conferencePaper', title, creators: [{ creatorType: 'author', lastName: family }], date: '2023',
+    })
+    vi.mocked(desktopHost.searchZotero).mockImplementation(async query => ({
+      items: query === 'sch' ? [study('SCH', 'Earlier study', 'Schymanski')]
+        : [study('PLANT', 'PlantBiophysics.jl', 'Vézy')],
+    }))
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true })))
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Search citation sources"]')!
+    for (const [query, title] of [['sch', 'Earlier study'], ['Vezy 2023 plantbiophysics', 'PlantBiophysics.jl']]) {
+      await enter(search, query)
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)) })
+      const row = buttonContaining(container, title)
+      expect(row.getAttribute('aria-pressed')).toBe('false')
+      await act(async () => row.click())
+    }
+    const selected = container.querySelector('.citation-picked')!
+    expect(selected.textContent).toContain('Earlier study')
+    expect(selected.textContent).toContain('PlantBiophysics.jl')
+    await act(async () => container.querySelector<HTMLButtonElement>('.confirm-citation')!.click())
+    expect(desktopHost.acquireCitations).toHaveBeenCalledWith(expect.objectContaining({
+      bibliographyRecords: expect.arrayContaining([expect.objectContaining({ title: 'Earlier study' }), expect.objectContaining({ title: 'PlantBiophysics.jl' })]),
+    }))
+  })
+
   it('keeps demonstration references out of an opened desktop project', async () => {
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true })))
 
     expect(container.querySelectorAll('.source-result:not(.crossref-result)')).toHaveLength(0)
     expect(container.textContent).not.toContain('Growth coordination under fluctuating water availability')
-    expect(container.textContent).toContain('cached sources')
+    expect(container.querySelector('.citation-empty')?.textContent).toContain('No matching sources')
   })
 
   it('writes the portable files before closing the picker or exposing the citation', async () => {

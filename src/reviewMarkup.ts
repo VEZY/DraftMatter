@@ -277,7 +277,7 @@ function fencedLineIndexes(lines: IndexedLine[]) {
   return fenced
 }
 
-function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[]) {
+function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[], deletedThreadAnchors: Set<string>) {
   const grouped = new Map<string, ReviewAnchor[]>()
   for (const anchor of anchors) grouped.set(anchor.anchorId, [...(grouped.get(anchor.anchorId) ?? []), anchor])
 
@@ -288,7 +288,7 @@ function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[]
     const complete = Boolean(point ? markers.length === 1 : start && end)
     if (!complete) diagnostics.push({
       code: `review-anchor-${anchorId}-incomplete`,
-      level: 'error',
+      level: deletedThreadAnchors.has(anchorId) ? 'warning' : 'error',
       message: `Review anchor ${anchorId} does not have one point marker or a complete start/end pair.`,
     })
     return {
@@ -437,7 +437,13 @@ export function parseReviewMarkup(source: string): ReviewMarkupDocument {
     }
   }
 
-  const ranges = deriveRanges(anchors, diagnostics)
+  // Older files may retain one boundary after a comment was deleted.
+  const deletedThreadAnchors = new Set(threads.filter(thread => thread.status === 'deleted').map(thread => thread.anchorId))
+  for (const change of changes) deletedThreadAnchors.delete(change.anchorId)
+  for (const thread of threads) {
+    if (thread.status !== 'deleted') deletedThreadAnchors.delete(thread.anchorId)
+  }
+  const ranges = deriveRanges(anchors, diagnostics, deletedThreadAnchors)
   const authorIds = new Set(authors.map((author) => author.id))
   const anchorIds = new Set(ranges.filter((range) => range.complete).map((range) => range.anchorId))
   for (const change of changes.filter((candidate) => candidate.status === 'open')) {
@@ -575,6 +581,23 @@ function rewrittenMessageBlock(raw: string, block: ReturnType<typeof literalBloc
   if (longest < marker.length) return null
   const fence = marker[0].repeat(longest + 1)
   return `${fence}${header.slice(marker.length)}${ending}${message}${ending}${fence}${ending}`
+}
+
+export function reviseThreadMessage(document: ReviewMarkupDocument, threadId: string, position: number,
+  expected: ReviewThreadMessage, authorId: string, content: string | null) {
+  const thread = document.threads.find(item => item.id === threadId)
+  const current = thread?.messageRecords[position]
+  if (!thread || thread.status !== 'open' || !current || JSON.stringify(current) !== JSON.stringify(expected)
+    || (current.authorId ?? (position === 0 ? thread.authorId : undefined)) !== authorId) {
+    throw new Error('This message has changed. Reopen it before editing.')
+  }
+  if (content === null && position === 0) throw new Error('The discussion needs its opening comment.')
+  if (content !== null && (!content.trim() || content.length > 20000)) throw new Error('Enter a message of up to 20,000 characters.')
+  const block = literalBlocks(thread.raw).filter(item => item.className === 'dm-message')[position]
+  const ending = thread.raw.slice(block.start, block.contentStart).match(/(\r\n|\n|\r)$/)![0]
+  const replacement = content === null ? '' : rewrittenMessageBlock(thread.raw, block, content)
+    ?? thread.raw.slice(block.start, block.contentStart) + content + ending + thread.raw.slice(block.contentEnd, block.end)
+  return parseReviewMarkup(document.source.slice(0, thread.start + block.start) + replacement + document.source.slice(thread.start + block.end))
 }
 
 export interface ReviewThreadMessageUpdateOptions {

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "cellId": "cell-python-table",
+  "language": "python",
+  "status": "succeeded",
+  "codeHash": "sha256:a5df9dcdd6b0ba186c0dacf87fe81b92f4f0463eb6bd9ac108d8bd6beebb3715",
+  "inputsHash": "sha256:f176e6df97b93ac015ee80fd3c63a299887eecb78c35c7f71c93291239a12afb",
+  "environmentFingerprint": "sha256:7214f70a5c9621f930b43a002ba19c2aab8a495aaa72626c5aae15b4a6daeb38",
+  "environmentIdentity": "Python (IPython)",
+  "environmentVersion": "3.14.0",
+  "resultHash": "sha256:01ff1fd31c2fa1a66a6b7bbf6bfa30c1f5de10d6be979175827977dff674aaa4",
+  "artifacts": [],
+  "sessionGeneration": 1,
+  "executionSequence": 1,
+  "startedAt": "2026-12-05T17:45:30.320Z",
+  "finishedAt": "2026-12-05T17:45:30.724Z",
+  "durationMs": 404,
+  "sequence": 0
+}

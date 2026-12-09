@@ -1,3 +1,4 @@
+import { citationLabelRuns } from './citation'
 import { forwardRef, startTransition, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { defaultKeymap, history as codeHistory, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -18,7 +19,7 @@ import { Decoration, DecorationSet, EditorView, type MarkView, type NodeView } f
 import { baseKeymap, chainCommands } from 'prosemirror-commands'
 import { Mapping, ReplaceStep, Transform } from 'prosemirror-transform'
 import { ySyncPluginKey, yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror'
-import { serializeCitationCluster } from './citation'
+import { normalizeCitationItems, serializeCitationCluster } from './citation'
 import { formatCrossReferenceTarget, isCrossReferenceTarget } from './crossReference'
 import { parseRetainedPublishedValues } from './publishedValues'
 import { inferPublishedValueLanguage } from './publishedValueHints'
@@ -28,7 +29,7 @@ import { manuscriptSchema } from './manuscriptSchema'
 import { adjacentTextUnit, joinedParagraphCaret, paragraphEdgeCaret, paragraphJoinBlocks, paragraphJoinText } from './reviewParagraphJoin'
 import { splitManuscriptListItem, taskCheckboxDecorations } from './manuscriptTaskLists'
 import { markdownImageOnEnter, markdownTextInput } from './manuscriptMarkdownInput'
-import { amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewChange, type ReviewProposalTarget } from './reviewMarkup'
+import { updateReviewRecordStatus, amendReviewProposal, nestedRangesOverlap, nestedReviewRange, parseReviewMarkup, type NestedReviewTarget, type ReviewChange, type ReviewProposalTarget } from './reviewMarkup'
 import { decidePortableSuggestion, type ReviewDecisionUndo } from './sharedEditor/collaborativeReview'
 import { captureSuggestionEdits, SuggestionDependencyError, type SharedSuggestionEdit } from './sharedEditor/suggestionHistory'
 import { ReviewSourceStep, replaceReviewDocument, reviewSourceTransaction, type WordingSelection, type ReviewSelection } from './reviewHistory'
@@ -237,6 +238,7 @@ export function shouldRequestStructuredCommands(state: EditorState, event: Pick<
 
 export interface StructuredManuscriptEditorHandle {
   focus: () => void
+  clipboardAction: (action: 'copy' | 'cut' | 'paste') => Promise<boolean>
   captureTextSelection: () => void
   setSearch: (query: string, settings?: ManuscriptSearchSettings) => ManuscriptSearchState
   replaceSearch: (replacement: string, all?: boolean) => ManuscriptReplacementResult
@@ -271,6 +273,7 @@ export interface StructuredManuscriptEditorHandle {
   insertTable: (rows?: number, columns?: number, caption?: string, label?: string) => boolean
   insertFigure: (source: string, alt: string, caption?: string, label?: string) => boolean
   scrollToNode: (id: string) => boolean
+  reviewAnchorAtCaret: (eligible: Set<string>) => string | undefined
   scrollToReviewAnchor: (anchorId: string) => boolean
   source: () => string
 }
@@ -292,11 +295,12 @@ export interface StructuredManuscriptEditorProps {
   onDiagnostics?: (diagnostics: DocumentDiagnostic[]) => void
   onOutlineChange?: (outline: StructuredOutlineItem[]) => void
   onInspectRaw?: (nodeId: string) => void
+  onCitationContextMenu?: (id: string, item: CitationItem, point: { x: number; y: number }) => void
   onCitationSelect?: (id: string, items: CitationItem[], anchor: HTMLElement) => void
   onComputedValueSelect?: SelectComputedValue
   onReviewSelectionChange?: (selection: StructuredReviewSelection | null) => void
-  onReviewContextMenu?: (selection: StructuredReviewSelection, point: { x: number; y: number }) => void
-  onReviewAnchorSelect?: (anchorId: string, reviewId?: string) => void
+  onReviewContextMenu?: (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean }) => void
+  onReviewAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void
   onCommandRequest?: () => void
   suggestionMode?: boolean
   suggestionAuthor?: { id: string; name: string }
@@ -463,7 +467,7 @@ function selectedReviewText(view: EditorView, source?: string, metadata?: Struct
           if (serialized.indexOf(startMarker, start + startMarker.length) >= 0 || serialized.indexOf(endMarker, end + endMarker.length) >= 0) continue
           const rawQuote = serialized.slice(start + startMarker.length, end)
           const restored = serialized.slice(0, start) + rawQuote + serialized.slice(end + endMarker.length)
-          if (!rawQuote || restored !== source) continue
+          if (!rawQuote || (restored !== source && restored !== source + '\n')) continue
           let occurrence = 0
           let offset = source.indexOf(rawQuote)
           while (offset >= 0 && offset < start) {
@@ -495,6 +499,25 @@ function syncCollapsedCaret(view: EditorView, native: Selection | null) {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position)))
   }
   return true
+}
+
+// A click on the trailing half of the last glyph lands at the end of the
+// inline node in the browser. At a paragraph boundary it belongs to the prose.
+function placeAfterFinalWording(view: EditorView, event: MouseEvent) {
+  if (event.detail !== 1 || event.shiftKey || !view.dom.ownerDocument.getSelection()?.isCollapsed) return false
+  const coordinates = view.posAtCoords({ left: event.clientX, top: event.clientY })
+  if (!coordinates) return false
+  const hit = view.state.doc.resolve(coordinates.pos)
+  for (let depth = 1; depth <= hit.depth; depth++) {
+    if (hit.node(depth).type !== manuscriptSchema.nodes.review_wording) continue
+    const end = hit.end(depth)
+    if (hit.pos !== end || hit.after(depth) !== hit.end(depth - 1)
+      || hit.node(depth).lastChild?.type === manuscriptSchema.nodes.hard_break) continue
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, hit.after(depth))))
+    view.focus()
+    return true
+  }
+  return false
 }
 
 function restoreTrailingWordingCaret(view: EditorView, deletingBackward = false) {
@@ -564,6 +587,28 @@ interface ReviewDecorationIndex {
   pendingNested: Map<string, ReviewDecorationRecord[]>
 }
 
+function crossCommentBoundary(view: EditorView, index: ReviewDecorationIndex | null, forward: boolean, deleting: boolean) {
+  const { doc, selection } = view.state
+  if (!(selection instanceof TextSelection) || !selection.empty) return false
+  const direction = forward ? 1 : -1
+  let cursor = selection.$head
+  let adjacent = forward ? cursor.nodeAfter : cursor.nodeBefore
+  while (adjacent?.type === manuscriptSchema.nodes.review_anchor) {
+    const records = index?.records.get(adjacent.attrs.anchorId)
+    if (!records?.length || !records.every(record => record.kind === 'thread')) break
+    cursor = doc.resolve(cursor.pos + direction * adjacent.nodeSize)
+    adjacent = forward ? cursor.nodeAfter : cursor.nodeBefore
+  }
+  if (cursor.pos === selection.head || !adjacent?.isText) return false
+  const target = cursor.pos + direction * adjacentTextUnit(cursor, forward)
+  const tr = view.state.tr
+  const start = Math.min(cursor.pos, target)
+  if (deleting) tr.delete(start, Math.max(cursor.pos, target))
+  tr.setSelection(TextSelection.create(tr.doc, deleting ? start : target))
+  view.dispatch(tr.scrollIntoView())
+  return true
+}
+
 type SharedReviewHistoryEntry = { depth: number } & (
   { kind: 'decision'; entry: ReviewDecisionUndo } |
   { kind: 'typing'; edits: SharedSuggestionEdit[]; time: number }
@@ -617,6 +662,41 @@ function reviewDecorationIndex(source: string, document?: ProseMirrorNode): Revi
     return true
   })
   return index
+}
+
+// A DOM deletion can include the invisible closing marker when it ends at
+// the paragraph boundary. Map that edge with the edit while its old position is known.
+function mapDeletedCommentRanges(tr: Transaction, index: ReviewDecorationIndex) {
+  const step = tr.steps[0]?.toJSON()
+  if (tr.steps.length !== 1 || step.stepType !== 'replace' || step.slice || step.from >= step.to) return []
+  const deleted: string[] = []
+  const repairs: { pos: number; marker: ProseMirrorNode; remove: boolean }[] = []
+  const touched = new Set<string>()
+  tr.before.nodesBetween(Math.max(0, step.from - 1), Math.min(tr.before.content.size, step.to + 1), node => {
+    if (node.type === manuscriptSchema.nodes.review_anchor) touched.add(node.attrs.anchorId)
+  })
+  if (!touched.size) return deleted
+  const starts = new Map<string, { pos: number; node: ProseMirrorNode }>()
+  tr.before.descendants((node, pos) => {
+    if (node.type !== manuscriptSchema.nodes.review_anchor || !touched.has(node.attrs.anchorId)) return
+    const id = String(node.attrs.anchorId)
+    const records = index.records.get(id)
+    if (!records?.length || !records.every(r => r.kind === 'thread' && !r.proposalTarget) || records.every(r => r.status === 'deleted')) return
+    if (node.attrs.edge === 'start') starts.set(id, { pos, node })
+    const start = starts.get(id)
+    if (node.attrs.edge !== 'end' || !start) return
+    const entire = start.pos + 1 < pos && step.from <= start.pos + 1 && step.to >= pos
+    if (entire) deleted.push(...records.filter(r => r.status !== 'deleted').map(r => r.id))
+    for (const edge of [start, { pos, node }]) {
+      const lost = step.from <= edge.pos && edge.pos < step.to
+      if (lost !== entire) repairs.push({ pos: tr.mapping.map(edge.pos), marker: edge.node, remove: entire })
+    }
+  })
+  for (const repair of repairs.sort((a,b) => b.pos - a.pos)) {
+    if (repair.remove) tr.delete(repair.pos, repair.pos + 1)
+    else tr.insert(repair.pos, repair.marker)
+  }
+  return deleted
 }
 
 function sharedTrackDiff(view: EditorView, transaction: Transaction, metadata: StructuredManuscriptMetadata, accepted: string, intent: ReviewSuggestionIntent) {
@@ -886,7 +966,7 @@ function reviewDecorations(
   authorId?: string,
   activeReviewId?: string,
   activeAnchorId?: string,
-  onAnchorSelect?: (anchorId: string, reviewId?: string) => void,
+  onAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void,
 
 ) {
   if (!index.records.size) return []
@@ -995,16 +1075,16 @@ function reviewDecorations(
         marker.className = `dm-review-margin-marker dm-review-${open ? 'open' : visibleThreads[0].status}${active ? ' dm-review-active' : ''}`
         marker.dataset.reviewAnchor = anchorId
         marker.dataset.commentCount = String(visibleThreads.length)
-        marker.setAttribute('aria-label', visibleThreads.length === 1 ? 'Open comment at this text' : `Open ${visibleThreads.length} comments at this text`)
+        marker.setAttribute('aria-label', active ? 'Hide comments at this text' : visibleThreads.length === 1 ? 'Open comment at this text' : `Open ${visibleThreads.length} comments at this text`)
         marker.setAttribute('aria-pressed', String(active))
-        marker.title = visibleThreads.length === 1 ? 'Open comment' : `Open ${visibleThreads.length} comments`
+        marker.title = active ? 'Hide comments' : visibleThreads.length === 1 ? 'Open comment' : `Open ${visibleThreads.length} comments`
         marker.addEventListener('click', (event) => {
           event.preventDefault()
           event.stopPropagation()
           const selectedThread = visibleThreads.find((thread) => thread.id === activeReviewId)
             ?? visibleThreads.find((thread) => thread.status === 'open')
             ?? visibleThreads[0]
-          onAnchorSelect?.(anchorId, selectedThread.id)
+          onAnchorSelect?.(anchorId, selectedThread.id, true)
         })
         const glyph = globalThis.document.createElement('span')
         glyph.className = 'dm-review-margin-marker-glyph'
@@ -1029,7 +1109,7 @@ function reviewDecorations(
     const commentClass = spansActiveThread ? ' dm-review-thread dm-review-active dm-review-proposal-comment' : ''
     const paragraphClass = isInsertion && record.proposal && proposalParagraphPrefix(record.proposal) ? ' dm-review-paragraph' : ''
     if (wordings.has(record.id)) {
-      shown.set(record.id, commentClass)
+      shown.set(record.id, commentClass + (active ? ' dm-review-active' : ''))
       nestedEdits.set(record.id, patches)
       for (const patch of patches) {
         const add = (item: NestedWordingPatch) => {
@@ -1732,7 +1812,7 @@ function rawNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () 
   }
 }
 
-function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () => number | undefined, onSelect: (id: string, items: CitationItem[], anchor: HTMLElement) => void): NodeView {
+function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos: () => number | undefined, labelFor: (items: CitationItem[]) => string | undefined, onSelect: (id: string, items: CitationItem[], anchor: HTMLElement) => void): NodeView {
   let node = initialNode
   const dom = document.createElement('button')
   dom.type = 'button'
@@ -1740,7 +1820,13 @@ function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
   dom.contentEditable = 'false'
   const updateDom = () => {
     const keys = Array.isArray(node.attrs.keys) ? node.attrs.keys : []
-    dom.textContent = String(node.attrs.rendered || `(${keys.join('; ')})`)
+    const label = labelFor(node.attrs.items ?? []) || String(node.attrs.rendered || `(${keys.join('; ')})`)
+    dom.replaceChildren(...citationLabelRuns(label).map(run => {
+      if (!run.tag) return document.createTextNode(run.text)
+      const element = document.createElement(run.tag)
+      element.textContent = run.text
+      return element
+    }))
     dom.title = keys.map((key: string) => `@${key}`).join('; ')
     dom.setAttribute('aria-label', `Edit citation ${keys.map((key: string) => `@${key}`).join(', ')}`)
     dom.dataset.dmId = String(node.attrs.id)
@@ -1754,7 +1840,7 @@ function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
   })
   return {
     dom,
-    stopEvent: (event) => event.target === dom,
+    stopEvent: (event) => event.target instanceof Node && dom.contains(event.target),
     update(next) {
       if (next.type !== node.type) return false
       node = next
@@ -4170,6 +4256,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   onDiagnostics,
   onOutlineChange,
   onInspectRaw,
+  onCitationContextMenu,
   onCitationSelect,
   onComputedValueSelect,
   onReviewSelectionChange,
@@ -4223,6 +4310,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const onDiagnosticsRef = useRef(onDiagnostics)
   const onOutlineRef = useRef(onOutlineChange)
   const onInspectRawRef = useRef(onInspectRaw)
+  const citationContextRef = useRef(onCitationContextMenu)
+  citationContextRef.current = onCitationContextMenu
+  const citationLabelsRef = useRef(citationLabels)
+  citationLabelsRef.current = citationLabels
   const onCitationSelectRef = useRef(onCitationSelect)
   const onComputedValueSelectRef = useRef(onComputedValueSelect)
   const onReviewSelectionRef = useRef(onReviewSelectionChange)
@@ -4858,6 +4949,26 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => viewRef.current?.focus(),
+    clipboardAction: async (action) => {
+      const view = viewRef.current
+      if (!view || (action !== 'copy' && readOnlyRef.current)) return false
+      view.focus()
+      if (action !== 'paste') return !view.state.selection.empty && view.dom.ownerDocument.execCommand(action)
+      const { selection, doc } = view.state
+      const clipboard = navigator.clipboard
+      if (!clipboard) return false
+      try {
+        const items = clipboard.read ? await clipboard.read() : []
+        const item = items.find(item => item.types.includes('text/html') || item.types.includes('text/plain'))
+        const html = item?.types.includes('text/html')
+        const text = item ? await (await item.getType(html ? 'text/html' : 'text/plain')).text() : await clipboard.readText()
+        if (!text || view.isDestroyed || readOnlyRef.current || doc !== view.state.doc || !selection.eq(view.state.selection)) return false
+        view.dispatch(closeHistory(view.state.tr))
+        return html ? view.pasteHTML(text) : view.pasteText(text)
+      } catch {
+        return false
+      }
+    },
     captureTextSelection: () => {
       const view = viewRef.current
       if (!view?.hasFocus() || view.composing || !(view.state.selection instanceof TextSelection)) return
@@ -5220,6 +5331,31 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       if (!element) return false
       element.scrollIntoView({ behavior: 'auto', block: 'center' })
       return true
+    },
+    reviewAnchorAtCaret: (eligible) => {
+      const view = viewRef.current
+      if (!view) return undefined
+      const caret = view.state.selection.head
+      const ranges = new Map<string, { from: number; to: number }>()
+      view.state.doc.descendants((node, pos) => {
+        if (node.type !== manuscriptSchema.nodes.review_anchor && node.type !== manuscriptSchema.nodes.review_wording) return
+        const id = String(node.attrs.anchorId)
+        if (!eligible.has(id)) return
+        const range = ranges.get(id)
+        if (range) range.to = Math.max(range.to, pos + node.nodeSize)
+        else ranges.set(id, { from: pos, to: pos + node.nodeSize })
+      })
+      let nearest: string | undefined
+      let distance = Infinity
+      for (const [id, range] of ranges) {
+        if (range.to <= caret) continue
+        const delta = Math.max(0, range.from - caret)
+        if (delta < distance) {
+          nearest = id
+          distance = delta
+        }
+      }
+      return nearest
     },
     scrollToReviewAnchor: (anchorId) => {
       const element = [...(hostRef.current?.querySelectorAll<HTMLElement>('[data-review-anchor]') ?? [])]
@@ -5586,6 +5722,13 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       ? sharedReviewProjection(yXmlFragmentToProseMirrorRootNode(fragment, manuscriptSchema), parsed.document, reviewDecorationRef.current!)
       : withReviewWording(parsed.document, reviewDecorationRef.current!)
     const view = new EditorView(host, {
+      createSelectionBetween: (editor, anchor, head) => {
+        const start = anchor.pos < head.pos ? anchor : head
+        if (Math.abs(anchor.pos - head.pos) === 1 && start.nodeAfter?.type === manuscriptSchema.nodes.citation) {
+          return NodeSelection.create(editor.state.doc, start.pos)
+        }
+        return null
+      },
       state: editorState(projectedDocument, sharedPlugin, searchOptions()),
       editable: () => !readOnlyRef.current,
       attributes: {
@@ -5625,7 +5768,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             authorFilter,
             activeReview,
             activeAnchor,
-            (anchorId, reviewId) => onReviewAnchorSelectRef.current?.(anchorId, reviewId),
+            (anchorId, reviewId, toggle) => onReviewAnchorSelectRef.current?.(anchorId, reviewId, toggle),
           ),
           ...blockHandleDecorations(state.doc, readOnly, (sourceId, direction) => {
             moveBlockByKeyboard(viewRef.current ?? view, sourceId, direction)
@@ -5649,6 +5792,21 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       handleDOMEvents: {
         beforeinput: (editorView, event) => {
+          if (event.cancelable && !event.isComposing && !readOnlyRef.current
+            && (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward')
+            && crossCommentBoundary(editorView, reviewDecorationRef.current, event.inputType === 'deleteContentForward', true)) {
+            event.preventDefault()
+            return true
+          }
+          const caret = editorView.state.selection
+          if (event.inputType === 'insertText' && event.data && event.cancelable && !event.isComposing
+            && !readOnlyRef.current && caret.empty && caret.$from.nodeBefore?.type === manuscriptSchema.nodes.review_wording
+            && caret.$from.parentOffset === caret.$from.parent.content.size
+            && caret.$from.nodeBefore.lastChild?.type !== manuscriptSchema.nodes.hard_break) {
+            event.preventDefault()
+            editorView.dispatch(editorView.state.tr.insertText(event.data))
+            return true
+          }
           if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
             // Leave embedded inputs to the browser or their own code editor.
             if (event.target instanceof Element && event.target.closest('input,textarea,.cm-editor')) return true
@@ -5722,6 +5880,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         },
         click: (editorView, event) => {
           if (navigation.place(editorView, event)) { event.preventDefault(); return true }
+          if (!readOnlyRef.current && placeAfterFinalWording(editorView, event)) return true
           if (wordingSelection(editorView)) return false
           if (event.target instanceof Element && event.target.closest('.structured-link-edit')) return true
           if (suggestionModeRef.current && !readOnlyRef.current && restoreTrailingWordingCaret(editorView)) return false
@@ -5802,6 +5961,9 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             return true
           }
         }
+        if (slice.content.childCount && slice.content.content.every(node => node.isInline)
+          && slice.content.content.some(node => node.type === manuscriptSchema.nodes.citation)
+          && replaceAcrossWording(editor, slice.content)) return true
         if (plain && !/[\r\n]/.test(plain) && replaceAcrossWording(editor, plain)) return true
         if (readOnlyRef.current || suggestionModeRef.current || editor.state.selection.$from.parent.type.spec.code) return false
         const clipboard = event.clipboardData
@@ -5814,6 +5976,21 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       handleTextInput: (editor, from, to, text) => (from !== to && replaceAcrossWording(editor, text)) || typeMarkdown(editor, from, to, text),
       handleKeyDown: (editorView, event) => {
+        const { selection, doc } = editorView.state
+        if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+          && !readOnlyRef.current && ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(event.key)
+          && crossCommentBoundary(editorView, reviewDecorationRef.current, event.key === 'Delete' || event.key === 'ArrowRight',
+            event.key === 'Backspace' || event.key === 'Delete')) return true
+        if (selection.empty && event.shiftKey && !event.metaKey && !event.isComposing
+          && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+          const backward = event.key === 'ArrowLeft'
+          const adjacent = backward ? selection.$head.nodeBefore : selection.$head.nodeAfter
+          if (adjacent?.type === manuscriptSchema.nodes.citation) {
+            const position = backward ? selection.head - adjacent.nodeSize : selection.head
+            editorView.dispatch(editorView.state.tr.setSelection(NodeSelection.create(doc, position)))
+            return true
+          }
+        }
         const enter = event.key === 'Enter' && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey
         if (enter && !event.shiftKey && navigation.placeAtSelection(editorView)) return true
         const tracking = suggestionModeRef.current && !readOnlyRef.current
@@ -5952,7 +6129,6 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             return syncCollapsedCaret(editorView, native)
           }
         }
-        const selection = editorView.state.selection
         if (event.key === 'Enter' && !event.isComposing && selection instanceof NodeSelection
           && selection.node.type === manuscriptSchema.nodes.published_value && onComputedValueSelectRef.current) {
           const anchor = editorView.nodeDOM(selection.from)
@@ -5992,7 +6168,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             (cellId) => Boolean(renderOutputSourceRef.current) && cellsShownInOutputs(editorView.state.doc).has(cellId),
           ),
         raw_block: (node, editorView, getPos) => rawNodeView(node, editorView, getPos, () => !readOnlyRef.current, (nodeId) => onInspectRawRef.current?.(nodeId)),
-        citation: (node, editorView, getPos) => citationNodeView(node, editorView, getPos, (id, items, anchor) => onCitationSelectRef.current?.(id, items, anchor)),
+        citation: (node, editorView, getPos) => citationNodeView(node, editorView, getPos, items => citationLabelsRef.current?.[serializeCitationCluster(items)], (id, items, anchor) => onCitationSelectRef.current?.(id, items, anchor)),
         published_value: (node) => computedValueNodeView(node, () => codeCellStatusesRef.current, () => onComputedValueSelectRef.current, setComputedMenu),
         cross_reference: (node, editorView, getPos) => crossReferenceNodeView(node, editorView, getPos, () => !readOnlyRef.current),
         equation_inline: (node, editorView, getPos) => equationNodeView(node, editorView, getPos, false, () => !readOnlyRef.current,
@@ -6030,12 +6206,30 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     })
     const openReviewContextMenu = (event: MouseEvent) => {
       if (onComputedValueSelectRef.current && event.target instanceof Element && event.target.closest('[data-dm-node="published-value"]')) return
+      const button = event.target instanceof Element && event.target.closest('.structured-citation')
+      if (button && citationContextRef.current && !readOnlyRef.current) {
+        const node = view.state.doc.nodeAt(view.posAtDOM(button, 0))
+        const items = node && normalizeCitationItems(node.attrs.items, node.attrs.keys)
+        if (node?.type === manuscriptSchema.nodes.citation && items?.length === 1) {
+          event.preventDefault()
+          event.stopPropagation()
+          citationContextRef.current(String(node.attrs.id), items[0], { x: event.clientX, y: event.clientY })
+          return
+        }
+      }
+      if (!onReviewContextMenuRef.current || !(event.target instanceof Element)
+        || !view.dom.contains(event.target) || event.target.closest('input, textarea, button, a, .cm-editor')) return
+      const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+      const { from, to } = view.state.selection
+      if (hit && (from === to || hit.pos < from || hit.pos > to) && view.state.doc.resolve(hit.pos).parent.inlineContent) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, hit.pos)))
+      }
       const target = wordingSelection(view) ?? semanticReviewTarget(view, event, sourceRef.current, metadataRef.current)
-      if (!target || !onReviewContextMenuRef.current) return
+      if (!target && !event.target.closest('p,h1,h2,h3,h4,h5,h6')) return
       event.preventDefault()
       event.stopPropagation()
       onReviewSelectionRef.current?.(target)
-      onReviewContextMenuRef.current(target, { x: event.clientX, y: event.clientY })
+      onReviewContextMenuRef.current(target, { x: event.clientX, y: event.clientY, hasSelection: !view.state.selection.empty })
     }
     host.addEventListener('contextmenu', openReviewContextMenu, true)
     const readProposalSelection = () => {
@@ -6065,6 +6259,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
               ? 'format'
               : 'structural')
           : undefined
+        if (!suggestionIntent && !reviewStep && !collaborationRef.current && !isHistoryTransaction(transaction)
+          && !transaction.getMeta('dm-presentation-only') && transaction.docChanged && reviewDecorationRef.current && metadataRef.current) {
+          const removed = mapDeletedCommentRanges(transaction, reviewDecorationRef.current)
+          if (removed.length) {
+            let updated = parseReviewMarkup(serializeEditorDocument(transaction.doc, metadataRef.current))
+            for (const id of removed) updated = updateReviewRecordStatus(updated, id, 'deleted')
+            const caret = projectedReviewCaret(view.state.apply(transaction), reviewDecorationRef.current)
+            publishReviewEdit(view, sourceRef.current, updated.source, caret)
+            return
+          }
+        }
         if (collaborationRef.current && suggestionIntent && metadataRef.current && !reviewWordingAt(view.state)) {
           // Applying even briefly would send proposed prose through ySync as an accepted edit.
           // The editor updates the wording widget and the shared document synchronously.

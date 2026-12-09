@@ -28,16 +28,18 @@ describe('signed-out Home product showcase', () => {
     expect(container.querySelector('.home-workspace-demo')?.getAttribute('data-active-feature')).toBe('writing')
     expect(container.querySelector('[role="tabpanel"]')?.textContent).toContain(homeShowcaseFeatures[0].description)
     const paper = container.querySelector<HTMLElement>('.home-demo-paper')!
-    expect(paper.textContent).toContain('Canopy recovery after seasonal drought')
+    expect(paper.textContent).toContain('DraftMatter: make science reproducible and inspectable')
     expect(container.querySelector('.home-demo-document-location')).toBeNull()
     expect(paper.textContent).toContain('Rémi Vezy')
     expect(paper.textContent).toContain('0000-0002-0808-1461')
     expect(paper.textContent).toContain('CIRAD, UMR AMAP, Montpellier F-34398, France')
     expect(paper.textContent).toContain('AMAP, Univ Montpellier, CIRAD, CNRS, INRAE, IRD, Montpellier, France')
     expect(paper.querySelector('.home-demo-abstract')?.textContent).toContain('Abstract')
+    expect(paper.querySelector('.home-demo-abstract p')?.textContent).toMatch(/^Reproducing a published result/)
     expect(paper.querySelector('.home-demo-introduction')?.textContent).toContain('Introduction')
-    expect(paper.textContent).toContain('Our objective was to quantify the timing and magnitude of canopy recovery.')
-    expect(paper.textContent).not.toContain('(Meyer and Okafor, 2025)')
+    expect(paper.querySelector('.home-demo-introduction p')?.textContent).toMatch(/^A scientific article can remain accessible/)
+    expect(paper.textContent).toContain('We ask how much the reported rate changes when author assistance counts toward success.')
+    expect(paper.textContent).not.toContain('(Hardwicke et al., 2018)')
     expect(paper.textContent).not.toContain('Figure 1.')
     expect(paper.textContent).not.toContain('References')
     expect(container.textContent).toContain('Could we connect this result to Figure 1?')
@@ -117,12 +119,14 @@ describe('signed-out Home product showcase', () => {
     const workspaceBody = container.querySelector<HTMLElement>('.home-demo-body')!
     expect(codePanel.closest('.home-demo-paper')).toBeNull()
     expect(workspaceBody.compareDocumentPosition(codePanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(container.textContent).toContain('Canopy cover increased steadily after rainfall returned.')
-    expect(container.textContent).toContain('Treatment estimates and confidence intervals are summarized')
+    expect(container.textContent).toContain('Eleven of the 35 articles met the independent criterion.')
+    expect(container.textContent).toContain('The three mutually exclusive outcomes are listed')
     const figureReference = container.querySelector<HTMLElement>('[aria-label="Automatic reference to Figure 1"]')!
     const tableReference = container.querySelector<HTMLElement>('[aria-label="Automatic reference to Table 1"]')!
     const figure = container.querySelector<HTMLElement>('#home-demo-figure-1')!
     const table = container.querySelector<HTMLElement>('#home-demo-table-1')!
+    expect(figure.querySelector('img')?.alt).toContain('11 of 35 articles (31.4%). Including assistance, 22 of 35 (62.9%)')
+    expect([...table.querySelectorAll('tbody tr')].map(row => row.lastElementChild?.textContent)).toEqual(['11', '11', '13'])
     expect(figureReference.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(figure.compareDocumentPosition(tableReference) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(tableReference.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -130,14 +134,14 @@ describe('signed-out Home product showcase', () => {
     expect(figureToggle.getAttribute('aria-expanded')).toBe('false')
 
     await act(async () => figureToggle.click())
-    expect(container.querySelector('[aria-label="Python source for Figure 1"]')?.textContent).toContain('ax.plot')
+    expect(container.querySelector('[aria-label="R source for Figure 1"]')?.textContent).toContain('rect(0, y - 0.15, rates')
     expect(container.querySelector<HTMLButtonElement>('[aria-label="Close source for Figure 1"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('#home-demo-table-source')).toBeNull()
 
     const tableToggle = container.querySelector<HTMLButtonElement>('[aria-label="View source for Table 1"]')!
     await act(async () => tableToggle.click())
     expect(container.querySelector('#home-demo-figure-source')).toBeNull()
-    expect(container.querySelector('[aria-label="Python source for Table 1"]')?.textContent).toContain('recovery_table')
+    expect(container.querySelector('[aria-label="Python source for Table 1"]')?.textContent).toContain('DictReader')
     expect(container.querySelector<HTMLButtonElement>('[aria-label="Close source for Table 1"]')?.getAttribute('aria-expanded')).toBe('true')
 
     await act(async () => container.querySelector<HTMLButtonElement>('#home-showcase-tab-citations')!.click())
@@ -146,27 +150,27 @@ describe('signed-out Home product showcase', () => {
   })
 
   it('reveals complete reference details on citation hover and keyboard focus', async () => {
-    expect(container.querySelector('[aria-label="Reference details for Meyer and Okafor, 2025"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Reference details for Hardwicke et al., 2018"]')).toBeNull()
     expect(container.querySelector('[role="tooltip"]')).toBeNull()
 
     await act(async () => container.querySelector<HTMLButtonElement>('#home-showcase-tab-citations')!.click())
-    const citation = container.querySelector<HTMLButtonElement>('[aria-label="Reference details for Meyer and Okafor, 2025"]')!
+    const citation = container.querySelector<HTMLButtonElement>('[aria-label="Reference details for Hardwicke et al., 2018"]')!
     expect(container.textContent).toContain('The References section updates automatically.')
     expect(citation.tabIndex).toBe(0)
     const references = container.querySelector<HTMLElement>('.home-demo-references')!
     expect(references.classList.contains('is-preview-active')).toBe(true)
-    expect(references.textContent).toContain('Meyer, L., & Okafor, C. (2025).')
-    expect(references.textContent).toContain('Journal of Canopy Ecology, 18')
+    expect(references.textContent).toContain('Hardwicke, T. E., et al. (2018).')
+    expect(references.textContent).toContain('Royal Society Open Science, 5')
     expect(container.querySelector('.home-demo-document-jump')?.textContent).toBe('•••')
     expect(container.querySelector('.home-demo-outline li.is-current')?.textContent).toContain('References')
 
     await act(async () => citation.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
     const hoverDetails = container.querySelector<HTMLElement>('[role="tooltip"]')!
     expect(citation.getAttribute('aria-expanded')).toBe('true')
-    expect(hoverDetails.textContent).toContain('Canopy resilience following seasonal drought')
-    expect(hoverDetails.textContent).toContain('Lena Meyer · Chidi Okafor')
-    expect(hoverDetails.textContent).toContain('2025 · Journal of Canopy Ecology')
-    expect(hoverDetails.textContent).toContain('@meyer2025')
+    expect(hoverDetails.textContent).toContain('Data availability, reusability, and analytic reproducibility')
+    expect(hoverDetails.textContent).toContain('Tom E. Hardwicke and colleagues')
+    expect(hoverDetails.textContent).toContain('2018 · Royal Society Open Science')
+    expect(hoverDetails.textContent).toContain('@hardwicke2018')
 
     await act(async () => citation.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })))
     expect(container.querySelector('[role="tooltip"]')).toBeNull()
@@ -177,7 +181,7 @@ describe('signed-out Home product showcase', () => {
     expect(container.querySelector('[role="tooltip"]')).toBeNull()
 
     await act(async () => container.querySelector<HTMLButtonElement>('#home-showcase-tab-review')!.click())
-    expect(container.querySelector('[aria-label="Reference details for Meyer and Okafor, 2025"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Reference details for Hardwicke et al., 2018"]')).toBeNull()
     expect(container.querySelector('[role="tooltip"]')).toBeNull()
   })
 
@@ -188,9 +192,9 @@ describe('signed-out Home product showcase', () => {
     expect(paper.querySelector('.home-demo-review-context')).toBeNull()
     expect(paper.querySelectorAll('del')).toHaveLength(4)
     expect(paper.querySelectorAll('ins')).toHaveLength(5)
-    expect(paper.textContent).toContain('largest during weeks two and three')
-    expect(paper.textContent).toContain('is consistent with')
-    expect(paper.textContent).toContain('longer monitoring is needed')
-    expect(paper.querySelector('mark')?.textContent).toBe('the difference narrowing after week four')
+    expect(paper.textContent).toContain('22 of the 35 assessed articles')
+    expect(paper.textContent).toContain('changes the numerator')
+    expect(paper.textContent).toContain('Other samples may give different estimates')
+    expect(paper.querySelector('mark')?.textContent).toBe('the role of author assistance')
   })
 })

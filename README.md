@@ -155,18 +155,11 @@ Set the repository Actions variable `DRAFTMATTER_ALPHA_SIGNUP_URL` to point **Re
 
 ## Explore the complete research project
 
-Choose **Explore complete example** on the home page, or **Open complete example** from the project menu, to open an editable browser copy of [`src/fixtures/projects/alpha-article`](src/fixtures/projects/alpha-article/README.md).
+Choose **Try it** on the home page or **Open complete example** from the project menu to open [the inspectable manuscript](examples/draftmatter-software-paper/README.md).
 
-The synthetic article exercises:
+The article examines two definitions of success in a published reproducibility audit. Read the percentages in the abstract, inspect their Julia source and compare them with the three counts in the CSV. The manuscript includes a figure generated in R, a Python table, a numbered equation, cross-references, a bibliography and a computational appendix. An attributed suggestion and a comment thread show how co-authors can review the interpretation of a result.
 
-- complete IMRAD manuscript structure and publication metadata;
-- citations, bibliography, an equation, footnotes, and semantic cross-references;
-- Python, R, and Julia figures, tables, and in-text values;
-- retained outputs with freshness and provenance;
-- one tracked suggestion and one comment thread;
-- clean HTML, PDF, DOCX, and Markdown projection.
-
-Opening the example never executes its code. The fixture is already prepared for a connected assistant; running cells and searching online sources still require separate approval.
+The browser displays the saved computations. To run the cells yourself, open a trusted working copy in DraftMatter Desktop.
 
 ## Clean export CLI
 

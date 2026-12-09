@@ -3,7 +3,7 @@ import numericStyle from './csl/styles/draftmatter-numeric.csl?raw'
 import frenchLocale from './csl/locales/locales-fr-FR.xml?raw'
 import initBrowserCiteproc, * as browserCiteprocModule from '@citeproc-rs/wasm/_web/citeproc_rs_wasm.js'
 import browserCiteprocWasmUrl from '@citeproc-rs/wasm/_web/citeproc_rs_wasm_bg.wasm?url'
-import { normalizeCitationItems } from './citation'
+import { joinNarrativeCitations, normalizeCitationItems } from './citation'
 import type { CitationItem, CitationRecord, DocumentDiagnostic } from './types'
 
 export type CitationStyleId = 'draftmatter-author-date' | 'draftmatter-numeric'
@@ -218,7 +218,10 @@ export function citationRecordToCsl(record: CitationRecord): Record<string, unkn
       ? record.cslData
       : {},
   )
-  const authors = (Array.isArray(record.authors) ? record.authors : []).map(authorToCsl).filter(Boolean)
+  const literalNames = new Set((Array.isArray(base.author) ? base.author : []).map(name => name.literal).filter(Boolean))
+  const authors = (Array.isArray(record.authors) ? record.authors : []).map(author =>
+    literalNames.has(author) ? { literal: author } : authorToCsl(author),
+  ).filter(Boolean)
   const citekey = cslString(record.citekey) ?? 'unidentified-reference'
   const type = cslString(record.type) ?? 'article'
   const title = cslString(record.title) ?? 'Untitled reference'
@@ -277,18 +280,32 @@ async function fetchLocale(language: string) {
 export async function renderCslDocument(options: CslRenderOptions): Promise<CslRenderResult> {
   const diagnostics: DocumentDiagnostic[] = []
   const recordsByKey = new Map(options.records.map((record) => [record.citekey, record]))
-  const clusters = options.clusters.map((cluster) => ({
-    id: cluster.id,
-    cites: normalizeCitationItems(cluster.items).flatMap((item) => {
-      if (recordsByKey.has(item.citekey)) return [citationItemToCsl(item)]
+  const narrativeParts = new Map<string, { id: string; prefix?: string }[]>()
+  const occupiedIds = new Set(options.clusters.map(cluster => cluster.id))
+  let serial = 0
+  const clusters = options.clusters.flatMap(cluster => {
+    const narrative = Boolean(cluster.items[0]?.narrative)
+    const items = normalizeCitationItems(cluster.items).filter(item => {
+      if (recordsByKey.has(item.citekey)) return true
       diagnostics.push({
         code: `csl-reference-missing-${item.citekey}`,
         level: 'warning',
         message: `Citation @${item.citekey} could not be rendered because its metadata is unavailable.`,
       })
-      return []
-    }),
-  }))
+      return false
+    })
+    if (!narrative) return [{ id: cluster.id, cites: items.map(citationItemToCsl) }]
+    const parts = items.map(item => {
+      let id: string
+      do { id = `dm-narrative-${++serial}` } while (occupiedIds.has(id))
+      return { id, prefix: item.prefix }
+    })
+    narrativeParts.set(cluster.id, parts)
+    return items.map((item, index) => ({
+      id: parts[index].id, mode: 'Composite' as const,
+      cites: [citationItemToCsl({ ...item, prefix: undefined })],
+    }))
+  })
   if (!clusters.some((cluster) => cluster.cites.length)) return { clusters: {}, bibliography: [], diagnostics }
 
   const module = await loadCiteproc()
@@ -309,6 +326,14 @@ export async function renderCslDocument(options: CslRenderOptions): Promise<CslR
     const renderedClusters = rendered.allClusters instanceof Map
       ? Object.fromEntries(rendered.allClusters)
       : rendered.allClusters as unknown as Record<string, string>
+    for (const [id, parts] of narrativeParts) {
+      const labels = parts.map(part => {
+        const label = renderedClusters[part.id]
+        delete renderedClusters[part.id]
+        return [part.prefix, label].filter(Boolean).join(' ')
+      })
+      renderedClusters[id] = joinNarrativeCitations(labels, options.locale)
+    }
     return {
       clusters: renderedClusters,
       bibliography: rendered.bibEntries,

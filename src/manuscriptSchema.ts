@@ -4,6 +4,8 @@ import { tableNodes } from 'prosemirror-tables'
 import { publishedValueUnavailableHint } from './publishedValueHints'
 import { isSafePortableLinkDestination } from './portableLink'
 
+import { normalizeCitationItems } from './citation'
+
 const identified = { id: { default: null } }
 
 export function publishedValueDomAttributes(node: ProseMirrorNode, status: string = node.attrs.status): Record<string, string> {
@@ -256,8 +258,20 @@ const nodes: Record<string, NodeSpec> = {
     group: 'inline',
     atom: true,
     selectable: true,
-    parseDOM: [{ tag: 'span[data-dm-node="citation"]' }],
-    toDOM: atomDOM('citation', (node) => node.attrs.rendered || `(${node.attrs.keys.join('; ')})`),
+    parseDOM: [{
+      tag: 'span[data-dm-node="citation"]',
+      getAttrs(dom) {
+        try {
+          const items = normalizeCitationItems(JSON.parse(dom.getAttribute('data-citation-items') ?? 'null'))
+          if (!items.length) return false
+          return { id: crypto.randomUUID(), items, keys: items.map(item => item.citekey), rendered: dom.textContent }
+        } catch { return false }
+      },
+    }],
+    toDOM: (node) => ['span', {
+      'data-dm-node': 'citation',
+      'data-citation-items': JSON.stringify(normalizeCitationItems(node.attrs.items, node.attrs.keys)),
+    }, node.attrs.rendered || `(${node.attrs.keys.join('; ')})`],
     leafText: (node) => node.attrs.rendered,
   },
   cross_reference: {

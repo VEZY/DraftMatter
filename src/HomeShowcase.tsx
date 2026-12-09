@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Icon } from './Icon'
+import { parsePublicationMetadata } from './publicationMetadata'
+import exampleManuscript from '../examples/draftmatter-software-paper/paper.qmd?raw'
+import outcomeFigure from '../examples/draftmatter-software-paper/figures/reproduction.svg'
+import references from '../examples/draftmatter-software-paper/references.json'
+
+const auditReference = references.find(reference => reference.id === 'hardwicke2018')!
+const exampleTitle = parsePublicationMetadata(exampleManuscript).title
 
 export type HomeShowcaseFeatureId = 'writing' | 'results' | 'ai' | 'citations' | 'review' | 'checks'
 type HomeDemoSource = 'figure' | 'table'
@@ -45,23 +52,18 @@ function featureState(active: HomeShowcaseFeatureId, features: HomeShowcaseFeatu
   return active === features ? 'is-preview-active' : 'is-preview-muted'
 }
 
-const figureSource = [
-  'summary = observations.groupby(["week", "treatment"], as_index=False).agg(',
-  '    canopy_cover=("canopy_cover", "mean"),',
-  ')',
-  'figure, ax = plt.subplots()',
-  'for treatment, values in summary.groupby("treatment"):',
-  '    ax.plot(values["week"], values["canopy_cover"], marker="o", label=treatment)',
-  'ax.set(xlabel="Weeks after rainfall", ylabel="Canopy cover (%)")',
-]
+// Show the same computation that generated the retained figure and table.
+function exampleCellLines(cellId: string) {
+  const opening = '{#' + cellId + ' '
+  const lines = exampleManuscript.split('\n')
+  const start = lines.findIndex(line => line.startsWith('```') && line.includes(opening))
+  const end = lines.indexOf('```', start + 1)
+  if (start < 0 || end <= start) throw Error('Missing example source: ' + cellId)
+  return lines.slice(start + 1, end)
+}
 
-const tableSource = [
-  'recovery_table = observations.groupby("treatment").agg(',
-  '    change=("change", "mean"),',
-  '    lower_ci=("lower_ci", "mean"),',
-  '    upper_ci=("upper_ci", "mean"),',
-  ').reset_index()',
-]
+const figureSource = exampleCellLines('cell-r-figure')
+const tableSource = exampleCellLines('cell-python-table')
 
 const homeDemoOutlineSections: Record<
   HomeShowcaseFeatureId,
@@ -77,23 +79,25 @@ const homeDemoOutlineSections: Record<
 
 function DemoSourcePanel({
   id,
+  language,
   label,
   lines,
 }: {
   id: string
+  language: 'Python' | 'R'
   label: string
   lines: string[]
 }) {
   return (
     <div id={id} className="home-demo-source-panel">
       <div className="home-demo-source-heading">
-        <span>PY</span>
+        <span>{language === 'Python' ? 'PY' : 'R'}</span>
         <div>
-          <strong>Python source</strong>
+          <strong>{language} source</strong>
           <small>Source saved with the manuscript · {lines.length} lines</small>
         </div>
       </div>
-      <ol aria-label={label}>
+      <ol aria-label={`${language} source for ${label}`}>
         {lines.map((line, index) => <li key={`${index}:${line}`}><code>{line || ' '}</code></li>)}
       </ol>
     </div>
@@ -121,9 +125,9 @@ function DemoCodePanel() {
             <small>Reproducible session</small>
           </div>
           <div className="home-demo-terminal-output">
-            <code><span>julia&gt;</span> using DataFrames, CairoMakie</code>
-            <code><span>julia&gt;</span> @publish canopy_gain unit=&quot;%&quot; digits=1</code>
-            <strong><span>{'{{canopy_gain}}'}</span>18.4%</strong>
+            <code><span>julia&gt;</span> total = sum(values(counts))</code>
+            <code><span>julia&gt;</span> publish(&quot;unaided_rate&quot;, unaided_rate; unit=&quot;%&quot;, digits=1)</code>
+            <strong><span>{'{{unaided_rate}}'}</span>31.4%</strong>
           </div>
           <div className="home-demo-terminal-prompt"><span>julia&gt;</span><span>Shared with document cells</span><button>Run</button></div>
         </div>
@@ -131,7 +135,7 @@ function DemoCodePanel() {
           <span>Project environment</span>
           <strong>Julia environment</strong>
           <small><Icon name="check" size={10} />Project.toml &amp; Manifest.toml</small>
-          <ul><li><span>DataFrames</span><small>1.7.0</small></li><li><span>CairoMakie</span><small>0.15.6</small></li></ul>
+          <ul><li><span>Input</span><small>outcomes.csv</small></li><li><span>Dependencies</span><small>Base Julia</small></li></ul>
           <button><Icon name="plus" size={10} />Add package</button>
         </aside>
       </div>
@@ -149,7 +153,7 @@ function DemoTopbar({
     <div className="home-demo-topbar">
       <div className="home-demo-project">
         <img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" />
-        <span><strong>Canopy recovery study</strong><small>All changes saved</small></span>
+        <span><strong>Inspectable manuscript</strong><small>All changes saved</small></span>
       </div>
       <div className={`home-demo-presence ${featureState(activeFeature, 'review')}`} data-preview-feature="review">
         <span aria-label="Amira is viewing">AM</span>
@@ -208,8 +212,8 @@ function DemoArticleOpening({ showCaret = true }: { showCaret?: boolean }) {
   return (
     <>
       <header className="is-preview-active" data-preview-feature="writing">
-        <span>RESEARCH ARTICLE</span>
-        <h3>Canopy recovery after seasonal drought</h3>
+        <span>METHODS ARTICLE</span>
+        <h3>{exampleTitle}</h3>
         <div className="home-demo-author-line">
           <strong>Rémi Vezy<sup>1,2</sup></strong>
           <span className="home-demo-orcid" aria-label="ORCID 0000-0002-0808-1461">
@@ -227,22 +231,22 @@ function DemoArticleOpening({ showCaret = true }: { showCaret?: boolean }) {
           <small>01</small><h4>Abstract</h4>
         </div>
         <p>
-          Seasonal drought can rapidly alter canopy structure, yet the pace of recovery after rainfall remains difficult to compare across treatments. We followed irrigated and control plots for six weeks and linked every reported estimate to a reproducible analysis.
+          Reproducing a published result can be difficult even for its authors. In an editable DraftMatter manuscript, we trace two percentages to an audit of 35 articles. Analysts reproduced all target results in 31.4% of the articles independently and in 62.9% when author assistance counted.
         </p>
-        <p className="home-demo-keywords"><strong>Keywords</strong> canopy recovery · drought · reproducibility · tropical ecology</p>
+        <p className="home-demo-keywords"><strong>Keywords</strong> computational reproducibility · open data · peer review</p>
       </section>
       <section className="home-demo-introduction is-preview-active" data-preview-feature="writing">
         <div className="home-demo-section-heading">
           <small>02</small><h4>Introduction</h4>
         </div>
         <p>
-          Seasonal drought increasingly shapes the recovery of tropical canopies. Understanding how quickly leaf cover returns can help distinguish short-term stress from lasting structural change.
+          A scientific article can remain accessible long after its authors have lost the data behind it. When Vines and colleagues requested data from 516 studies, authors of older papers more often reported lost data or inaccessible storage media (Vines et al., 2014).
         </p>
         <p>
-          Here, we compare irrigated and control plots during the six weeks after rainfall resumed. We combine field observations with reproducible analyses to keep each reported result connected to its evidence.
+          Even when data survive, a reviewer may need to recover the decision behind a figure or an estimate. We revisit published counts from an audit of articles in Cognition and link each percentage to its inputs and code.
         </p>
         <p className={showCaret ? 'home-demo-writing-line' : undefined}>
-          Our objective was to quantify the timing and magnitude of canopy recovery.{showCaret && <span aria-hidden="true" />}
+          We ask how much the reported rate changes when author assistance counts toward success.{showCaret && <span aria-hidden="true" />}
         </p>
       </section>
     </>
@@ -256,18 +260,18 @@ function DemoMethodsSection() {
         <small>03</small><h4>Materials and methods</h4>
       </div>
       <p>
-        We monitored twelve irrigated and twelve control plots after rainfall resumed. Canopy cover was estimated weekly from calibrated hemispherical photographs, following the sampling logic of{' '}
-        <span className="home-demo-inline-citation">(Meyer and Okafor, 2025)</span>.
+        We transcribed three mutually exclusive article counts from the published audit{' '}
+        <span className="home-demo-inline-citation">(Hardwicke et al., 2018)</span>.
       </p>
       <p>
-        Recovery for plot <em>i</em> was expressed relative to its dry-season baseline:
+        Of <em>N</em> articles, <em>U</em> met the independent criterion and <em>A</em> more met it with help. Set <em>h</em> to 1 to count assisted cases, or 0 to exclude them.
       </p>
-      <div className="home-demo-equation" role="img" aria-label="Recovery equals canopy cover at week six minus baseline canopy cover, divided by baseline canopy cover">
-        <span>R<sub>i</sub> = (C<sub>i,6</sub> − C<sub>i,0</sub>) / C<sub>i,0</sub></span>
+      <div className="home-demo-equation" role="img" aria-label="Percentage equals one hundred times U plus h times A, divided by N">
+        <span>p(h) = 100 (U + hA) / N</span>
         <small>(1)</small>
       </div>
       <p>
-        Treatment means and confidence intervals were computed from the retained analysis environment used to generate the figure and table below.
+        The table gives the three source counts. The figure uses the same denominator for both definitions.
       </p>
     </section>
   )
@@ -280,18 +284,13 @@ function DemoDiscussionSection() {
         <small>05</small><h4>Discussion</h4>
       </div>
       <p className="home-demo-revision">
-        Irrigated plots recovered more quickly after rainfall resumed, while control plots showed a delayed but sustained response. The early separation between treatments was{' '}
-        <del>maintained throughout the study</del> <ins>largest during weeks two and three</ins>, before the trajectories began to converge.
+        After assistance, all targeted outcomes were reproduced for <del>most studies</del> <ins>22 of the 35 assessed articles</ins>. This count includes the eleven articles reproduced independently.
       </p>
       <p className="home-demo-revision">
-        Recovery in control plots was <del>slower</del> <ins>more gradual</ins>, with{' '}
-        <mark>the difference narrowing after week four</mark><sup>1</sup>. This pattern{' '}
-        <del>demonstrates</del> <ins>is consistent with</ins> a transient limitation on canopy development rather than a permanent loss of foliage.
+        Calling the assisted result <del>the reproducibility rate</del> <ins>the rate including author assistance</ins> makes <mark>the role of author assistance</mark><sup>1</sup> explicit. The distinction <del>changes the denominator</del> <ins>changes the numerator</ins>.
       </p>
       <p className="home-demo-revision">
-        These results <del>prove that irrigation restored canopy function</del>{' '}
-        <ins>suggest that supplemental water accelerated early canopy closure</ins>. Because measurements ended at week six,{' '}
-        <ins>longer monitoring is needed to determine whether treatment differences persisted into the next dry period</ins>.
+        These results describe <del>psychology papers generally</del> <ins>the selected articles in this audit</ins>. <ins>Other samples may give different estimates</ins>.
       </p>
     </section>
   )
@@ -308,12 +307,12 @@ function DemoAiPaper() {
         <small>Nothing applied without review</small>
       </div>
       <p className="home-demo-revision">
-        Irrigated plots <del>performed better</del>{' '}
-        <ins>recovered canopy cover more rapidly during the first three weeks</ins> after rainfall resumed.
+        Analysts reproduced all target results in <del>many articles</del>{' '}
+        <ins>11 of the 35 articles without author assistance</ins>.
       </p>
       <p>
-        Across <span className="home-demo-computed">24 plots<small>computed</small></span>, the retained analysis estimated an 18.4% increase above the dry-season baseline. The proposed interpretation is linked to the supporting result and to{' '}
-        <span className="home-demo-inline-citation">(Meyer and Okafor, 2025)</span>.
+        The figure uses all <span className="home-demo-computed">35 articles<small>computed</small></span> as its denominator. The proposed wording identifies which articles count as successes in the audit{' '}
+        <span className="home-demo-inline-citation">(Hardwicke et al., 2018)</span>.
       </p>
       <div className="home-demo-ai-objects" aria-label="Assistant-proposed manuscript objects">
         <span><Icon name="message" size={14} /><strong>Tracked edit</strong><small>Attributed and reversible</small></span>
@@ -365,8 +364,8 @@ function DemoReferencesSection() {
       </div>
       <ol>
         <li>
-          Meyer, L., &amp; Okafor, C. (2025). Canopy resilience following seasonal drought.{' '}
-          <em>Journal of Canopy Ecology, 18</em>(2), 114–129.
+          Hardwicke, T. E., et al. (2018). {auditReference.title}.{' '}
+          <em>Royal Society Open Science, 5</em>(8), 180448.
         </li>
       </ol>
     </section>
@@ -411,7 +410,7 @@ function DemoResultsPaper({
         <small>04</small><h4>Results</h4>
       </div>
       <p>
-        Canopy cover increased steadily after rainfall returned. Irrigated plots separated from controls during the first three weeks and maintained the larger gain through week six (
+        Eleven of the 35 articles met the independent criterion. A further eleven met it after assistance, bringing the total to 22 (
         <span className="home-demo-cross-reference" aria-label={interactive ? 'Automatic reference to Figure 1' : undefined}>Figure 1</span>).
       </p>
 
@@ -420,49 +419,35 @@ function DemoResultsPaper({
           <span>Reproducible figure</span>
           {resultTools('figure', 'Figure 1', 'home-demo-figure-source')}
         </div>
-        {interactive && openSource === 'figure' && <DemoSourcePanel id="home-demo-figure-source" label="Python source for Figure 1" lines={figureSource} />}
-        <svg
-          viewBox="0 0 440 160"
-          role="img"
-          aria-label="Canopy recovery over six weeks for control and irrigated plots"
-        >
-          <title>Canopy recovery over six weeks for control and irrigated plots</title>
-          <g className="home-demo-chart-grid">
-            <path d="M38 20V132H420M38 104H420M38 76H420M38 48H420" />
-          </g>
-          <path className="home-demo-chart-control" d="M40 120 C100 116 120 103 170 96 S260 81 300 72 S370 61 416 57" />
-          <path className="home-demo-chart-treatment" d="M40 118 C80 106 120 83 170 68 S240 42 300 35 S370 26 416 24" />
-          <g className="home-demo-chart-points">
-            <circle cx="40" cy="118" r="3" /><circle cx="170" cy="68" r="3" /><circle cx="300" cy="35" r="3" /><circle cx="416" cy="24" r="3" />
-          </g>
-          <text x="38" y="150">0</text><text x="166" y="150">2</text><text x="296" y="150">4</text><text x="410" y="150">6 weeks</text>
-        </svg>
-        <figcaption><strong>Figure 1.</strong> Canopy recovery after rainfall resumed. Irrigated plots are shown in sage.</figcaption>
+        {interactive && openSource === 'figure' && <DemoSourcePanel id="home-demo-figure-source" label="Figure 1" language="R" lines={figureSource} />}
+        <img src={outcomeFigure} alt="Without author assistance, 11 of 35 articles (31.4%). Including assistance, 22 of 35 (62.9%)." />
+        <figcaption><strong>Figure 1.</strong> Share of assessed articles for which all target outcomes could be reproduced under each definition.</figcaption>
       </figure>
 
       {!figureOnly && (
         <>
           <p>
-            At the end of the observation period, irrigated plots reached{' '}
+            Including author assistance, the percentage rises from 31.4% to{' '}
             <span className="home-demo-computed">
-              18.4%<small>computed</small>
+              62.9%<small>computed</small>
             </span>
-            {' '}above the dry-season baseline, compared with 8.7% in control plots. Treatment estimates and confidence intervals are summarized in{' '}
+            . The three mutually exclusive outcomes are listed in{' '}
             <span className="home-demo-cross-reference" aria-label={interactive ? 'Automatic reference to Table 1' : undefined}>Table 1</span>.
           </p>
 
           <div id={interactive ? 'home-demo-table-1' : undefined} className="home-demo-table-wrap is-preview-active">
-            <div className="home-demo-table-title"><strong>Table 1.</strong> Recovery estimates by treatment</div>
+            <div className="home-demo-table-title"><strong>Table 1.</strong> Outcomes for the 35 assessed articles</div>
             <div className="home-demo-result-bar">
               <span>Reproducible table</span>
               {resultTools('table', 'Table 1', 'home-demo-table-source')}
             </div>
-            {interactive && openSource === 'table' && <DemoSourcePanel id="home-demo-table-source" label="Python source for Table 1" lines={tableSource} />}
+            {interactive && openSource === 'table' && <DemoSourcePanel id="home-demo-table-source" label="Table 1" language="Python" lines={tableSource} />}
             <table>
-              <thead><tr><th>Treatment</th><th>Change</th><th>95% CI</th></tr></thead>
+              <thead><tr><th>Outcome</th><th>Articles</th></tr></thead>
               <tbody>
-                <tr><td>Control</td><td>8.7%</td><td>6.1 to 11.2</td></tr>
-                <tr><td>Irrigated</td><td>18.4%</td><td>15.8 to 21.0</td></tr>
+                <tr><td>Fully reproduced without author assistance</td><td>11</td></tr>
+                <tr><td>Fully reproduced only after author assistance</td><td>11</td></tr>
+                <tr><td>At least one target outcome still unresolved</td><td>13</td></tr>
               </tbody>
             </table>
           </div>
@@ -692,7 +677,7 @@ export function HomeShowcase() {
           <div className="home-demo-body">
             <DemoOutline current={outlineSection} />
 
-            <article className="home-demo-paper" aria-label="Fictional manuscript preview">
+            <article className="home-demo-paper" aria-label="Example manuscript preview">
               <div key={activeFeature} className="home-demo-paper-view" data-document-view={activeFeature}>
                 {activeFeature === 'writing' && <DemoArticleOpening />}
 
@@ -713,7 +698,7 @@ export function HomeShowcase() {
                         <small>04</small><h4>Results</h4>
                       </div>
                       <p>
-                        Recovery remained strongest in irrigated plots, consistent with earlier observations{' '}
+                        The 35 assessed articles had data judged reusable in principle{' '}
                         <span
                           className="home-demo-citation-wrap"
                           onMouseEnter={() => setCitationDetailsOpen(true)}
@@ -722,7 +707,7 @@ export function HomeShowcase() {
                           <button
                             type="button"
                             className="home-demo-citation is-preview-active"
-                            aria-label="Reference details for Meyer and Okafor, 2025"
+                            aria-label="Reference details for Hardwicke et al., 2018"
                             aria-expanded={citationDetailsOpen}
                             aria-controls="home-demo-citation-details"
                             onFocus={() => setCitationDetailsOpen(true)}
@@ -732,19 +717,19 @@ export function HomeShowcase() {
                               if (event.key === 'Escape') setCitationDetailsOpen(false)
                             }}
                           >
-                            (Meyer and Okafor, 2025)
+                            (Hardwicke et al., 2018)
                           </button>
                           {citationDetailsOpen && (
                             <span id="home-demo-citation-details" className="home-demo-citation-card" role="tooltip">
                               <span className="home-demo-citation-card-head">
                                 <span>B</span>
-                                <span><small>Project bibliography</small><strong>Meyer and Okafor, 2025</strong></span>
+                                <span><small>Project bibliography</small><strong>Hardwicke et al., 2018</strong></span>
                               </span>
-                              <strong>Canopy resilience following seasonal drought</strong>
-                              <span className="home-demo-citation-authors">Lena Meyer · Chidi Okafor</span>
+                              <strong>{auditReference.title}</strong>
+                              <span className="home-demo-citation-authors">Tom E. Hardwicke and colleagues</span>
                               <span className="home-demo-citation-metadata">
-                                <span><span>Published</span><span>2025 · Journal of Canopy Ecology</span></span>
-                                <span><span>Citekey</span><span><code>@meyer2025</code></span></span>
+                                <span><span>Published</span><span>2018 · Royal Society Open Science</span></span>
+                                <span><span>Citekey</span><span><code>@hardwicke2018</code></span></span>
                               </span>
                             </span>
                           )}
@@ -770,9 +755,9 @@ export function HomeShowcase() {
                     <h3>Ready to export, with one item to review</h3>
                     <p>DraftMatter checks the manuscript, bibliography, computed outputs, and export settings together before a file is created.</p>
                     <div className="home-demo-preflight-summary">
-                      <div><strong>6</strong><small>sections</small></div>
-                      <div><strong>1</strong><small>citation</small></div>
-                      <div><strong>2</strong><small>computed outputs</small></div>
+                      <div><strong>3</strong><small>code cells</small></div>
+                      <div><strong>{references.length}</strong><small>references</small></div>
+                      <div><strong>2</strong><small>in-text values</small></div>
                     </div>
                     <ul>
                       <li><Icon name="check" size={13} /><span><strong>Citations</strong><small>Formatted and included in References</small></span><em>Ready</em></li>

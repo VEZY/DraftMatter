@@ -52,23 +52,25 @@ describe('built-in complete example project', () => {
 
     const manuscript = container.querySelector<HTMLElement>('.structured-manuscript-editor')!
     expect(container.querySelector('.project-switcher-name')?.textContent).toBe('Complete example paper')
-    expect(manuscript.querySelector('h1')?.textContent).toBe('A reproducible cross-language analysis of synthetic canopy drought responses')
-    expect(container.querySelector('[aria-label="Manage manuscript authors, 3 listed"]')).not.toBeNull()
-    expect(manuscript.querySelectorAll('.structured-cross-reference[data-reference-status="valid"]')).toHaveLength(7)
-    expect(manuscript.querySelectorAll('.structured-output-image')).toHaveLength(3)
-    expect(manuscript.querySelectorAll('.structured-output-table')).toHaveLength(3)
-    expect(manuscript.querySelectorAll('.structured-code-cell[data-language="python"]')).toHaveLength(2)
-    expect(manuscript.querySelectorAll('.structured-code-cell[data-language="r"]')).toHaveLength(2)
-    expect(manuscript.querySelectorAll('.structured-code-cell[data-language="julia"]')).toHaveLength(2)
+    expect(manuscript.querySelector('h1')?.textContent).toBe('DraftMatter: make science reproducible and inspectable')
+    expect(container.querySelector('[aria-label="Manage manuscript authors, 1 listed"]')).not.toBeNull()
+    expect(manuscript.querySelectorAll('.structured-cross-reference[data-reference-status="valid"]')).toHaveLength(6)
+    expect(manuscript.querySelectorAll('.structured-output-image')).toHaveLength(1)
+    expect(manuscript.querySelectorAll('.structured-output-table')).toHaveLength(1)
+    expect(manuscript.querySelectorAll('.structured-code-cell[data-language="python"]')).toHaveLength(1)
+    expect(manuscript.querySelectorAll('.structured-code-cell[data-language="r"]')).toHaveLength(1)
+    expect(manuscript.querySelectorAll('[aria-label^="Inspect computed value unaided_rate:"]')).toHaveLength(2)
+    expect(manuscript.querySelectorAll('[aria-label^="Inspect computed value assisted_rate:"]')).toHaveLength(2)
     expect([...manuscript.querySelectorAll<HTMLImageElement>('.structured-output-image img')]
       .every((image) => image.src.startsWith('data:image/svg+xml'))).toBe(true)
-    expect(manuscript.textContent).toContain('Vezy and Martin, 2024')
-    expect(manuscript.textContent).toContain('Chen and Silva, 2025')
-    expect(localStorage.getItem('draftmatter.built-in-project.v1')).toBe('complete-example')
+    expect(manuscript.textContent).toContain('Fox et al., 2017')
+    expect(manuscript.textContent).toContain('Vines et al., 2014')
+    expect(manuscript.textContent).toContain('Hardwicke et al., 2018')
+    expect(localStorage.getItem('draftmatter.built-in-project.v1')).toBe('inspectable-paper')
     // Rendering precedes the debounced browser save; reload must use that save.
     await act(async () => {
       await vi.waitFor(() => {
-        expect(localStorage.getItem('draftmatter.structured-source.v1')).toContain('cell-julia-table')
+        expect(localStorage.getItem('draftmatter.structured-source.v1')).toContain('cell-julia-values')
         expect(localStorage.getItem('draftmatter.structured-source.v1')).toContain('.draftmatter-reviews')
       })
     })
@@ -90,10 +92,10 @@ describe('built-in complete example project', () => {
 
     const reopenedManuscript = container.querySelector<HTMLElement>('.structured-manuscript-editor')!
     expect(container.querySelector('.project-switcher-name')?.textContent).toBe('Complete example paper')
-    expect(reopenedManuscript.querySelectorAll('.structured-output-image img')).toHaveLength(3)
+    expect(reopenedManuscript.querySelectorAll('.structured-output-image img')).toHaveLength(1)
     expect([...reopenedManuscript.querySelectorAll<HTMLImageElement>('.structured-output-image img')]
       .every((image) => image.src.startsWith('data:image/svg+xml'))).toBe(true)
-    expect(JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]')).toHaveLength(2)
+    expect(JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]')).toHaveLength(6)
 
     await act(async () => root.unmount())
     container.remove()
@@ -132,10 +134,13 @@ describe('built-in complete example project', () => {
       lockHash: 'lock-hash',
       cacheHash: 'cache-hash',
       bibliographyPath: 'references.json',
-      acquired: 2,
+      acquired: 5,
       unchanged: 0,
     })
     const seedFiles = vi.spyOn(desktopHost, 'seedProjectFiles').mockResolvedValue([])
+    const savedRuns = vi.spyOn(desktopHost, 'saveExecutionManifest').mockImplementation(async ({ cellId, content }) => ({
+      path: `.draftmatter/outputs/${cellId}/manifest.json`, content, hash: 'test-hash', modifiedMs: 1,
+    }))
     vi.spyOn(desktopHost, 'openProject').mockRejectedValue(new Error('Stop after verifying the project copy'))
 
     await act(async () => root.render(<App initialExperience="complete-example" />))
@@ -149,15 +154,16 @@ describe('built-in complete example project', () => {
       root: project.root,
       documentPath: 'paper.qmd',
       bibliographyPath: 'references.json',
-      bibliographyRecords: expect.arrayContaining([expect.objectContaining({ id: 'vezy2024' })]),
+      bibliographyRecords: expect.arrayContaining([expect.objectContaining({ id: 'hardwicke2018' })]),
     }))
     expect(seedFiles).toHaveBeenCalledWith(project.root, expect.arrayContaining([
-      expect.objectContaining({ path: 'data/canopy.csv' }),
-      expect.objectContaining({ path: 'data/allocation.csv' }),
-      expect.objectContaining({ path: 'data/model-predictions.csv' }),
-      expect.objectContaining({ path: 'figures/python-canopy.svg' }),
-      expect.objectContaining({ path: 'figures/r-allocation.svg' }),
-      expect.objectContaining({ path: 'figures/julia-model.svg' }),
+      expect.objectContaining({ path: 'data/outcomes.csv' }),
+      expect.objectContaining({ path: 'data/README.md' }),
+      expect.objectContaining({ path: 'figures/reproduction.svg' }),
+      expect.objectContaining({ path: 'README.md' }),
     ]))
+    expect(savedRuns.mock.calls.map(([request]) => request.cellId).sort()).toEqual([
+      'cell-julia-values', 'cell-python-table', 'cell-r-figure',
+    ])
   })
 })

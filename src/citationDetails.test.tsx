@@ -74,7 +74,7 @@ describe('rendered citation metadata inspector', () => {
     expect(inspector.textContent).toContain('Item PXW99EKT · version 17')
     expect(inspector.textContent).toContain('Open the Zotero item to inspect its local attachments.')
 
-    for (const label of ['Open DOI', 'Source page', 'Show in Zotero']) {
+    for (const label of ['Open DOI', 'Read article online', 'Show in Zotero']) {
       const link = [...inspector.querySelectorAll('button')].find((button) => button.textContent?.includes(label))
       expect(link, `${label} action`).toBeDefined()
       await click(link!)
@@ -83,6 +83,42 @@ describe('rendered citation metadata inspector', () => {
     expect(window.open).toHaveBeenNthCalledWith(1, 'https://doi.org/10.1093%2Finsilicoplants%2Fdiae012', '_blank', 'noopener,noreferrer')
     expect(window.open).toHaveBeenNthCalledWith(2, 'https://publisher.example/plant-modelling', '_blank', 'noopener,noreferrer')
     expect(window.open).toHaveBeenNthCalledWith(3, 'zotero://select/library/items/PXW99EKT', '_blank', 'noopener,noreferrer')
+  })
+
+  it('toggles prefix italics and suffix bold from the keyboard', async () => {
+    await act(async () => root.render(<App />))
+    await click(container.querySelector('.structured-citation')!)
+    for (const [placeholder, text, key, tag] of [
+      ['e.g. see', 'e.g.', 'i', 'em'], ['e.g. emphasis added', 'emphasis added', 'b', 'strong'],
+    ]) {
+      const field = container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const toggle = async () => {
+        await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', {
+          key, metaKey: key === 'i', ctrlKey: key === 'b', bubbles: true, cancelable: true,
+        })))
+      }
+      field.setSelectionRange(0, text.length)
+      await toggle()
+      expect(container.querySelector(`.structured-citation ${tag}`)?.textContent).toBe(text)
+      await toggle()
+      expect(field.value).toBe(text)
+      expect(container.querySelector(`.structured-citation ${tag}`)).toBeNull()
+    }
+  })
+
+  it('switches the form of an existing citation in its details', async () => {
+    await act(async () => root.render(<App />))
+    await click(container.querySelector('.structured-citation')!)
+    for (const form of ['narrative', 'parenthetical']) {
+      const control = container.querySelector<HTMLSelectElement>('.citation-detail .citation-form-choice select')!
+      control.value = form
+      await act(async () => control.dispatchEvent(new Event('change', { bubbles: true })))
+      expect(container.querySelector('.structured-citation')?.textContent?.startsWith('(')).toBe(form === 'parenthetical')
+    }
   })
 
   it('loads child attachments only while the Zotero citation is open', async () => {

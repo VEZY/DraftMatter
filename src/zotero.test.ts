@@ -24,6 +24,7 @@ describe('Zotero local integration', () => {
       type: 'journalArticle',
       title: item.title,
       authors: ['Alice Martin', 'Remi Vezy'],
+      authorLabels: ['Martin', 'Remi Vezy'],
       year: '2025',
       container: 'Plant Methods',
       doi: '10.1000/canopy',

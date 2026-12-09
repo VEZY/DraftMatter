@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "cellId": "cell-r-figure",
+  "language": "r",
+  "status": "succeeded",
+  "codeHash": "sha256:d2bf8ef4216d94c84dab960bf365b84a99df4739d1a2cd3bb0467d260a577a41",
+  "inputsHash": "sha256:f176e6df97b93ac015ee80fd3c63a299887eecb78c35c7f71c93291239a12afb",
+  "environmentFingerprint": "sha256:332e19d8619bf795581297d34434daf22ebc3fbd006da89b8993a41ab855656c",
+  "environmentIdentity": "R",
+  "environmentVersion": "4.4.2",
+  "resultHash": "sha256:183eb337d14f70484383dec87888497cb1903ed2e4e71fcc1eb9e9714ede7702",
+  "artifacts": [
+    {
+      "path": "figures/reproduction.svg",
+      "bytes": 3742,
+      "mediaType": "image/svg+xml",
+      "hash": "sha256:f928d4ea9908da18cf857fe4c352e9b945b316a227a5f5190448fbc471fae281"
+    }
+  ],
+  "sessionGeneration": 1,
+  "executionSequence": 1,
+  "startedAt": "2026-12-05T17:45:30.735Z",
+  "finishedAt": "2026-12-05T17:45:31.104Z",
+  "durationMs": 369,
+  "sequence": 1
+}

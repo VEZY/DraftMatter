@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { setTrackChanges } from './writing-tools'
+import { decideFromToolbar, setTrackChanges } from './writing-tools'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createDecoder, readVarString, readVarUint, readVarUint8Array } from 'lib0/decoding'
 import { startSharedManuscript } from './shared-manuscript'
@@ -94,7 +94,7 @@ test('two collaborators see one amended replacement and stay at the passage unde
     const toolbar = reader.locator('.topbar')
     const insertionId = await interpretation(author).locator('.dm-review-wording').getAttribute('data-proposal-id')
     expect(insertionId).toBeTruthy()
-    await toolbar.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(toolbar.getByRole('button', { name: 'Accept and go to next change' }))
     await expect(reader.locator(`[data-review-balloon="${proposalId}"]`)).toHaveCount(0)
     await expect.poll(() => manuscriptText(readerPassage)).toBe('The canopy retained slightly less water under shade.')
     await expect(interpretation(reader)).toBeInViewport()
@@ -105,7 +105,7 @@ test('two collaborators see one amended replacement and stay at the passage unde
     await expect(interpretation(author).locator('.dm-review-wording')).toHaveText('transpiration and ')
     await viewOptions.getByRole('button', { name: 'In text', exact: true }).click()
     await viewOptions.getByRole('button', { name: 'Close review options' }).click()
-    await toolbar.getByRole('button', { name: 'Reject and go to next change' }).click()
+    await decideFromToolbar(toolbar.getByRole('button', { name: 'Reject and go to next change' }))
     for (const page of [author, reader, observer]) {
       await expect(page.locator(`[data-review-balloon="${proposalId}"]`)).toHaveCount(0)
       await expect(page.locator(`[data-review-balloon="${insertionId}"]`)).toHaveCount(0)
@@ -293,6 +293,8 @@ test('accepting immediately after typing includes the latest shared wording', as
       document.addEventListener('input', () => queueMicrotask(() => (button as HTMLButtonElement).click()), { once: true })
     })
     await owner.keyboard.press('r')
+    await expect(accept).toHaveAttribute('data-tooltip', 'Accept and go to next change')
+    await accept.click()
     await expect.poll(() => manuscriptText(passage(owner))).toBe('We recorded one marker.')
     await expect.poll(() => manuscriptText(passage(peer))).toBe('We recorded one marker.')
     await expect(owner.locator('[data-review-balloon]')).toHaveCount(0)
@@ -377,7 +379,7 @@ test('editing another author’s suggestion tracks only the nested words through
     await expect(childCard(owner).getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0)
 
     await owner.bringToFront()
-    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(owner.getByRole('button', { name: 'Accept and go to next change' }))
     await expect(editor.locator(`[data-review-balloon="${parentId}"]`)).toHaveCount(0)
     await expect(childCard(editor).locator('.status-pill')).toHaveText('Open')
     await expect(passage(editor).locator('.dm-review-kind-replace')).toHaveText('language')
@@ -392,7 +394,7 @@ test('editing another author’s suggestion tracks only the nested words through
     const late = await shared.open('viewer')
     await expect(passage(late).locator('.dm-review-proposal')).toHaveText('of these languages')
     await owner.bringToFront()
-    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(owner.getByRole('button', { name: 'Accept and go to next change' }))
     await expect.poll(() => manuscriptText(passage(late))).toBe('We reported that each of these languages addresses a different task.')
     await expect(passage(late).locator('.dm-review-proposal')).toHaveCount(0)
     await expect(childCard(editor)).toHaveCount(0)
@@ -431,7 +433,7 @@ test('a delayed nested edit reaches the room after another author accepts its pa
     await editor.keyboard.press('Backspace')
     await expect(passage(editor).locator('.dm-review-nested-deletion')).toHaveText('lish')
     await owner.bringToFront()
-    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(owner.getByRole('button', { name: 'Accept and go to next change' }))
     const viewer = await shared.open('viewer')
     await expect.poll(() => manuscriptText(passage(viewer))).toBe('We publish here.')
     await expect(viewer.locator('[data-review-balloon]')).toHaveCount(0)
@@ -439,7 +441,7 @@ test('a delayed nested edit reaches the room after another author accepts its pa
     for (const deliver of [...outgoing, ...incoming]) deliver()
     const child = owner.locator('[data-review-balloon]').filter({ hasText: 'Bea Stone' })
     await expect(child.locator('del')).toHaveText('lish')
-    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(owner.getByRole('button', { name: 'Accept and go to next change' }))
     for (const page of [owner, editor, viewer]) {
       await expect.poll(() => manuscriptText(passage(page))).toBe('We pub here.')
       await expect(page.locator('[data-review-balloon]')).toHaveCount(0)
@@ -468,7 +470,7 @@ test('shares a comment on the exact wording of another author’s pending sugges
     const balloon = owner.locator('[data-review-balloon]').filter({ hasText: 'Please check the middle letters.' })
     await balloon.getByText('Please check the middle letters.').click()
     await expect(owner.locator('.dm-review-wording .dm-review-proposal-comment.dm-review-active')).toHaveText('at')
-    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(owner.getByRole('button', { name: 'Accept and go to next change' }))
     await editor.bringToFront()
     await expect(editor.locator('.dm-review-wording')).toHaveCount(0)
     await editor.locator('[data-review-balloon]').getByText('Please check the middle letters.').click()
@@ -560,7 +562,7 @@ test('deleting from original prose into proposed wording leaves both revisions i
     await expect(revisions).toHaveCount(1)
     await owner.keyboard.press('ControlOrMeta+Shift+z')
     await expect(revisions).toHaveCount(0)
-    await owner.getByRole('button', { name: 'Accept and go to next change' }).click()
+    await decideFromToolbar(owner.getByRole('button', { name: 'Accept and go to next change' }))
     await expect.poll(() => manuscriptText(paragraph(editor))).toBe('We found water cycle today.')
   } finally { await shared.close() }
 })

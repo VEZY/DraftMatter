@@ -34,3 +34,8 @@ export async function advanceCaretBeforeDialog(page: Page, paragraph: Locator) {
   })
   await page.keyboard.press('ArrowRight')
 }
+
+export async function decideFromToolbar(button: Locator) {
+  if (await button.getAttribute('data-tooltip') === 'Show next suggestion from cursor') await button.click()
+  await button.click()
+}

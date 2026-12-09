@@ -39,6 +39,7 @@ test.describe('built-in complete example', () => {
   })
 
   test('keeps long-outline click and keyboard navigation inside their panels', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 600 })
     await page.goto('/draft')
     await page.evaluate(() => localStorage.clear())
     await page.reload()
@@ -81,10 +82,10 @@ test.describe('built-in complete example', () => {
 
     const manuscript = page.getByRole('article', { name: 'Editable manuscript' })
     await expect(page.locator('.project-switcher-name')).toHaveText('Complete example paper')
-    await expect(manuscript.getByRole('heading', { level: 1 })).toHaveText('A reproducible cross-language analysis of synthetic canopy drought responses')
-    await expect(page.getByRole('button', { name: 'Manage manuscript authors, 3 listed' })).toBeVisible()
-    await expect(manuscript.getByText(/Chen and Silva, 2025; Vezy and Martin, 2024/)).toBeVisible()
-    await expect(manuscript.locator('.structured-cross-reference[data-reference-status="valid"]')).toHaveCount(7)
+    await expect(manuscript.getByRole('heading', { level: 1 })).toHaveText('DraftMatter: make science reproducible and inspectable')
+    await expect(page.getByRole('button', { name: 'Manage manuscript authors, 1 listed' })).toBeVisible()
+    await expect(manuscript.getByText(/Hardwicke et al., 2018/).first()).toBeVisible()
+    await expect(manuscript.locator('.structured-cross-reference[data-reference-status="valid"]')).toHaveCount(6)
     const inlineReferenceWidths = await manuscript.locator('.structured-cross-reference[data-reference-status="valid"]').evaluateAll((references) =>
       references.map((reference) => ({
         reference: reference.getBoundingClientRect().width,
@@ -95,22 +96,23 @@ test.describe('built-in complete example', () => {
     expect(inlineReferenceWidths.every(({ reference, link, editPosition }) =>
       editPosition === 'absolute' && Math.abs(reference - link) <= 1,
     )).toBe(true)
-    await expect(manuscript.locator('.structured-output-image')).toHaveCount(3)
-    await expect(manuscript.locator('.structured-output-table')).toHaveCount(3)
-    await expect(manuscript.locator('.structured-code-cell[data-language="python"]')).toHaveCount(2)
-    await expect(manuscript.locator('.structured-code-cell[data-language="r"]')).toHaveCount(2)
-    await expect(manuscript.locator('.structured-code-cell[data-language="julia"]')).toHaveCount(2)
+    await expect(manuscript.locator('.structured-output-image')).toHaveCount(1)
+    await expect(manuscript.locator('.structured-output-table')).toHaveCount(1)
+    await expect(manuscript.locator('.structured-code-cell[data-language="python"]')).toHaveCount(1)
+    await expect(manuscript.locator('.structured-code-cell[data-language="r"]')).toHaveCount(1)
+    await expect(manuscript.getByRole('button', { name: /^Inspect computed value unaided_rate:/ })).toHaveCount(2)
+    await expect(manuscript.getByRole('button', { name: /^Inspect computed value assisted_rate:/ })).toHaveCount(2)
     await expect(manuscript.locator('.structured-output-image img').first()).toHaveAttribute('src', /^data:image\/svg\+xml/)
 
     const review = page.getByRole('complementary', { name: 'Manuscript comments' })
-    await expect(review.getByText('drought treatment reduced canopy expansion by 18.4%', { exact: true })).toBeVisible()
-    await expect(review.getByText('Please confirm that the ±3.0 cm² diagnostic threshold was fixed before the model check.', { exact: true })).toBeVisible()
+    await expect(review.locator('.portable-review-card').filter({ hasText: 'majority' }).first()).toBeVisible()
+    await expect(review.getByText(/denominator/i).first()).toBeVisible()
 
     await page.reload()
     await expect(page.locator('.project-switcher-name')).toHaveText('Complete example paper')
-    await expect(manuscript.locator('.structured-output-image img')).toHaveCount(3)
+    await expect(manuscript.locator('.structured-output-image img')).toHaveCount(1)
     await expect(manuscript.locator('.structured-output-image img').first()).toHaveAttribute('src', /^data:image\/svg\+xml/)
-    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]').length)).toBe(2)
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]').length)).toBe(6)
 
     await page.locator('.project-switcher').click()
     await expect(page.locator('.project-menu-current')).toContainText('Built-in example · copy before execution')

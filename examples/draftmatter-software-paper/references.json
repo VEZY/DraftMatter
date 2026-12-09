@@ -1,0 +1,306 @@
+[
+  {
+    "id": "nasem2019",
+    "type": "book",
+    "title": "Reproducibility and Replicability in Science",
+    "author": [
+      {
+        "literal": "National Academies of Sciences, Engineering, and Medicine"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2019,
+          9,
+          20
+        ]
+      ]
+    },
+    "DOI": "10.17226/25303",
+    "URL": "https://doi.org/10.17226/25303",
+    "publisher": "National Academies Press"
+  },
+  {
+    "id": "hardwicke2018",
+    "type": "article-journal",
+    "title": "Data availability, reusability, and analytic reproducibility: evaluating the impact of a mandatory open data policy at the journal Cognition",
+    "author": [
+      {
+        "family": "Hardwicke",
+        "given": "Tom E."
+      },
+      {
+        "family": "Mathur",
+        "given": "Maya B."
+      },
+      {
+        "family": "MacDonald",
+        "given": "Kyle"
+      },
+      {
+        "family": "Nilsonne",
+        "given": "Gustav"
+      },
+      {
+        "family": "Banks",
+        "given": "George C."
+      },
+      {
+        "family": "Kidwell",
+        "given": "Mallory C."
+      },
+      {
+        "family": "Hofelich Mohr",
+        "given": "Alicia"
+      },
+      {
+        "family": "Clayton",
+        "given": "Elizabeth"
+      },
+      {
+        "family": "Yoon",
+        "given": "Erica J."
+      },
+      {
+        "family": "Henry Tessler",
+        "given": "Michael"
+      },
+      {
+        "family": "Lenne",
+        "given": "Richie L."
+      },
+      {
+        "family": "Altman",
+        "given": "Sara"
+      },
+      {
+        "family": "Long",
+        "given": "Bria"
+      },
+      {
+        "family": "Frank",
+        "given": "Michael C."
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2018,
+          8
+        ]
+      ]
+    },
+    "DOI": "10.1098/rsos.180448",
+    "URL": "https://doi.org/10.1098/rsos.180448",
+    "container-title": "Royal Society Open Science",
+    "volume": "5",
+    "issue": "8",
+    "page": "180448",
+    "publisher": "The Royal Society"
+  },
+  {
+    "id": "fox2017",
+    "type": "article-journal",
+    "title": "Recruitment of reviewers is becoming harder at some journals: a test of the influence of reviewer fatigue at six journals in ecology and evolution",
+    "author": [
+      {
+        "family": "Fox",
+        "given": "Charles W."
+      },
+      {
+        "family": "Albert",
+        "given": "Arianne Y. K."
+      },
+      {
+        "family": "Vines",
+        "given": "Timothy H."
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2017,
+          3,
+          8
+        ]
+      ]
+    },
+    "DOI": "10.1186/s41073-017-0027-x",
+    "URL": "https://doi.org/10.1186/s41073-017-0027-x",
+    "container-title": "Research Integrity and Peer Review",
+    "volume": "2",
+    "issue": "1",
+    "publisher": "Springer Science and Business Media LLC"
+  },
+  {
+    "id": "liang2025",
+    "type": "article-journal",
+    "title": "Quantifying large language model usage in scientific papers",
+    "author": [
+      {
+        "family": "Liang",
+        "given": "Weixin"
+      },
+      {
+        "family": "Zhang",
+        "given": "Yaohui"
+      },
+      {
+        "family": "Wu",
+        "given": "Zhengxuan"
+      },
+      {
+        "family": "Lepp",
+        "given": "Haley"
+      },
+      {
+        "family": "Ji",
+        "given": "Wenlong"
+      },
+      {
+        "family": "Zhao",
+        "given": "Xuandong"
+      },
+      {
+        "family": "Cao",
+        "given": "Hancheng"
+      },
+      {
+        "family": "Liu",
+        "given": "Sheng"
+      },
+      {
+        "family": "He",
+        "given": "Siyu"
+      },
+      {
+        "family": "Huang",
+        "given": "Zhi"
+      },
+      {
+        "family": "Yang",
+        "given": "Diyi"
+      },
+      {
+        "family": "Potts",
+        "given": "Christopher"
+      },
+      {
+        "family": "Manning",
+        "given": "Christopher D."
+      },
+      {
+        "family": "Zou",
+        "given": "James"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2025,
+          8,
+          4
+        ]
+      ]
+    },
+    "DOI": "10.1038/s41562-025-02273-8",
+    "URL": "https://doi.org/10.1038/s41562-025-02273-8",
+    "container-title": "Nature Human Behaviour",
+    "volume": "9",
+    "issue": "12",
+    "page": "2599-2609",
+    "publisher": "Springer Science and Business Media LLC"
+  },
+  {
+    "id": "gentleman2007",
+    "type": "article-journal",
+    "title": "Statistical Analyses and Reproducible Research",
+    "author": [
+      {
+        "family": "Gentleman",
+        "given": "Robert"
+      },
+      {
+        "family": "Temple Lang",
+        "given": "Duncan"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2007,
+          3
+        ]
+      ]
+    },
+    "DOI": "10.1198/106186007x178663",
+    "URL": "https://doi.org/10.1198/106186007x178663",
+    "container-title": "Journal of Computational and Graphical Statistics",
+    "volume": "16",
+    "issue": "1",
+    "page": "1-23",
+    "publisher": "Informa UK Limited"
+  },
+  {
+    "id": "vines2014",
+    "type": "article-journal",
+    "title": "The Availability of Research Data Declines Rapidly with Article Age",
+    "author": [
+      {
+        "family": "Vines",
+        "given": "Timothy H."
+      },
+      {
+        "family": "Albert",
+        "given": "Arianne Y.K."
+      },
+      {
+        "family": "Andrew",
+        "given": "Rose L."
+      },
+      {
+        "family": "Débarre",
+        "given": "Florence"
+      },
+      {
+        "family": "Bock",
+        "given": "Dan G."
+      },
+      {
+        "family": "Franklin",
+        "given": "Michelle T."
+      },
+      {
+        "family": "Gilbert",
+        "given": "Kimberly J."
+      },
+      {
+        "family": "Moore",
+        "given": "Jean-Sébastien"
+      },
+      {
+        "family": "Renaut",
+        "given": "Sébastien"
+      },
+      {
+        "family": "Rennison",
+        "given": "Diana J."
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2014,
+          1
+        ]
+      ]
+    },
+    "DOI": "10.1016/j.cub.2013.11.014",
+    "URL": "https://doi.org/10.1016/j.cub.2013.11.014",
+    "container-title": "Current Biology",
+    "volume": "24",
+    "issue": "1",
+    "page": "94-97"
+  }
+]

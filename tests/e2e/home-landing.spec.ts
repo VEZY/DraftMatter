@@ -138,7 +138,7 @@ test.describe('signed-out Home landing experience', () => {
     await swipe(source, -140, 8)
     await expect(demo).toHaveAttribute('data-active-feature', 'results')
     await source.click()
-    await expect(demo.getByRole('list', { name: 'Python source for Figure 1' })).toBeVisible()
+    await expect(demo.getByRole('list', { name: 'R source for Figure 1' })).toBeVisible()
     await swipe(demo, 140, 8)
     await expect(demo).toHaveAttribute('data-active-feature', 'writing')
     await page.locator('#website-principles').scrollIntoViewIfNeeded()
@@ -196,9 +196,9 @@ test.describe('signed-out Home landing experience', () => {
     const hero = page.locator('.home-hero-layout')
     const heroPreview = hero.locator('.home-hero-product-preview')
     await expect(heroPreview).toBeVisible()
-    await expect(heroPreview.getByRole('heading', { name: 'Canopy recovery after seasonal drought' })).toBeVisible()
+    await expect(heroPreview.getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' })).toBeVisible()
     await expect(heroPreview.getByText('Rémi Vezy', { exact: false })).toBeVisible()
-    await expect(heroPreview.getByRole('heading', { name: 'Abstract' })).toBeVisible()
+    await expect(heroPreview.getByRole('heading', { name: 'Abstract', exact: true })).toBeVisible()
     await expect(heroPreview.getByText('Focus mode', { exact: true })).toHaveCount(0)
     await expect(heroPreview.getByText('2 comments', { exact: true })).toHaveCount(0)
     await expect(heroPreview.locator('.home-demo-outline, .home-demo-comment, .home-demo-presence')).toHaveCount(0)
@@ -248,11 +248,11 @@ test.describe('signed-out Home landing experience', () => {
 
     const demo = page.locator('.home-workspace-demo')
     await expect(demo).toHaveAttribute('data-active-feature', 'writing')
-    await expect(demo.getByText('Canopy recovery after seasonal drought')).toBeVisible()
+    await expect(demo.getByText('DraftMatter: make science reproducible and inspectable')).toBeVisible()
     await expect(demo.getByText('Rémi Vezy', { exact: false })).toBeVisible()
     await expect(demo.getByLabel('ORCID 0000-0002-0808-1461')).toBeVisible()
     await expect(demo.getByRole('list', { name: 'Author affiliations' })).toContainText('CIRAD, UMR AMAP')
-    await expect(demo.getByRole('heading', { name: 'Abstract' })).toBeVisible()
+    await expect(demo.getByRole('heading', { name: 'Abstract', exact: true })).toBeVisible()
     await expect(demo.getByRole('heading', { name: 'Introduction' })).toBeVisible()
     await expect(demo.getByText('Figure 1.')).toHaveCount(0)
     await expect(demo.getByRole('heading', { name: 'References' })).toHaveCount(0)
@@ -295,7 +295,7 @@ test.describe('signed-out Home landing experience', () => {
     await page.goto('/')
 
     const paper = page.getByRole('region', { name: 'Scrollable rendered example paper' })
-    const title = paper.getByRole('heading', { name: 'Canopy recovery after seasonal drought' })
+    const title = paper.getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' })
     await expect(title).toBeInViewport()
     const scrollRange = await paper.evaluate((element) => ({
       clientHeight: element.clientHeight,
@@ -322,7 +322,7 @@ test.describe('signed-out Home landing experience', () => {
     const references = paper.locator('.home-demo-references')
     await expect(references).toBeInViewport()
     await expect(references).toContainText('Automatically generated')
-    await expect(references).toContainText('Meyer, L., & Okafor, C. (2025).')
+    await expect(references).toContainText('Hardwicke, T. E., et al. (2018).')
   })
 
   test('keeps one workspace while every feature reveals its concrete description and emphasis', async ({ page }) => {
@@ -367,17 +367,17 @@ test.describe('signed-out Home landing experience', () => {
     await page.goto('/')
     const paper = page.locator('.home-workspace-demo .home-demo-paper')
 
-    await expect(paper.getByText('Canopy recovery after seasonal drought')).toBeVisible()
+    await expect(paper.getByText('DraftMatter: make science reproducible and inspectable')).toBeVisible()
     await expect(paper.getByText('Figure 1.')).toHaveCount(0)
     await expect(paper.getByRole('heading', { name: 'References' })).toHaveCount(0)
 
     await page.getByRole('tab', { name: /Results from code/ }).click()
-    await expect(paper.getByText('Canopy recovery after seasonal drought')).toHaveCount(0)
+    await expect(paper.getByText('DraftMatter: make science reproducible and inspectable')).toHaveCount(0)
     await expect(paper.getByText('Figure 1.')).toBeVisible()
     await expect(paper.getByRole('heading', { name: 'References' })).toHaveCount(0)
 
     await page.getByRole('tab', { name: /Citations/ }).click()
-    await expect(paper.getByText('Canopy recovery after seasonal drought')).toHaveCount(0)
+    await expect(paper.getByText('DraftMatter: make science reproducible and inspectable')).toHaveCount(0)
     await expect(paper.getByText('Figure 1.')).toHaveCount(0)
     await expect(paper.locator('.home-demo-document-jump')).toHaveText('•••')
     await expect(paper.getByRole('heading', { name: 'References' })).toBeVisible()
@@ -386,7 +386,7 @@ test.describe('signed-out Home landing experience', () => {
     await expect(paper.locator('.home-demo-review-context')).toHaveCount(0)
     await expect(paper.locator('del')).toHaveCount(4)
     await expect(paper.locator('ins')).toHaveCount(5)
-    await expect(paper.getByText(/longer monitoring is needed/)).toBeVisible()
+    await expect(paper.getByText(/Other samples may give different estimates/)).toBeVisible()
   })
 
   test('supports arrow-key feature navigation and visible focus', async ({ page }) => {
@@ -418,17 +418,17 @@ test.describe('signed-out Home landing experience', () => {
     await expect(demo.getByLabel('Programming languages and manuscript output workflow')).toContainText('parsed automatically into manuscript figures, tables, and in-text values')
     await expect(demo.getByLabel('Automatic reference to Figure 1')).toBeVisible()
     await expect(demo.getByLabel('Automatic reference to Table 1')).toBeVisible()
-    await expect(demo.getByText(/Canopy cover increased steadily after rainfall returned/)).toBeVisible()
-    await expect(demo.getByText(/Treatment estimates and confidence intervals are summarized/)).toBeVisible()
+    await expect(demo.getByText(/Eleven of the 35 articles met the independent criterion/)).toBeVisible()
+    await expect(demo.getByText(/The three mutually exclusive outcomes are listed/)).toBeVisible()
     await expect(figureSource).toHaveCount(1)
     await figureSource.click()
 
-    await expect(demo.getByRole('list', { name: 'Python source for Figure 1' })).toContainText('ax.plot')
+    await expect(demo.getByRole('list', { name: 'R source for Figure 1' })).toContainText('rect(0, y - 0.15, rates')
     await expect(demo.getByRole('button', { name: 'Close source for Figure 1' })).toHaveAttribute('aria-expanded', 'true')
 
     await demo.getByRole('button', { name: 'View source for Table 1' }).click()
-    await expect(demo.getByRole('list', { name: 'Python source for Figure 1' })).toHaveCount(0)
-    await expect(demo.getByRole('list', { name: 'Python source for Table 1' })).toContainText('recovery_table')
+    await expect(demo.getByRole('list', { name: 'R source for Figure 1' })).toHaveCount(0)
+    await expect(demo.getByRole('list', { name: 'Python source for Table 1' })).toContainText('DictReader')
 
     const readability = await page.evaluate(() => {
       const size = (selector: string) => Number.parseFloat(getComputedStyle(document.querySelector<HTMLElement>(selector)!).fontSize)
@@ -457,17 +457,17 @@ test.describe('signed-out Home landing experience', () => {
     await expect(references).toHaveClass(/is-preview-active/)
     await expect(references.getByRole('heading', { name: 'References' })).toBeVisible()
     await expect(references).toContainText('Automatically generated')
-    await expect(references).toContainText('Meyer, L., & Okafor, C. (2025).')
-    await expect(references).toContainText('Journal of Canopy Ecology, 18')
+    await expect(references).toContainText('Hardwicke, T. E., et al. (2018).')
+    await expect(references).toContainText('Royal Society Open Science, 5')
 
-    const citation = page.getByRole('button', { name: 'Reference details for Meyer and Okafor, 2025' })
+    const citation = page.getByRole('button', { name: 'Reference details for Hardwicke et al., 2018' })
     await citation.hover()
     const details = page.getByRole('tooltip')
     await expect(details).toBeVisible()
-    await expect(details).toContainText('Canopy resilience following seasonal drought')
-    await expect(details).toContainText('Lena Meyer · Chidi Okafor')
-    await expect(details).toContainText('2025 · Journal of Canopy Ecology')
-    await expect(details).toContainText('@meyer2025')
+    await expect(details).toContainText('Data availability, reusability, and analytic reproducibility')
+    await expect(details).toContainText('Tom E. Hardwicke and colleagues')
+    await expect(details).toContainText('2018 · Royal Society Open Science')
+    await expect(details).toContainText('@hardwicke2018')
     const headerLayout = await details.locator('.home-demo-citation-card-head').evaluate((header) => {
       const badge = header.firstElementChild!.getBoundingClientRect()
       const bibliography = header.lastElementChild!.getBoundingClientRect()
@@ -504,11 +504,11 @@ test.describe('signed-out Home landing experience', () => {
     expect(mobileHeroLayout.copyBeforePreview).toBe(true)
     expect(mobileHeroLayout.previewAfterActions).toBe(true)
     expect(mobileHeroLayout.previewWidth).toBeLessThanOrEqual(mobileHeroLayout.viewportWidth - 30)
-    await expect(page.locator('.home-hero-product-preview').getByRole('heading', { name: 'Canopy recovery after seasonal drought' })).toBeVisible()
+    await expect(page.locator('.home-hero-product-preview').getByRole('heading', { name: 'DraftMatter: make science reproducible and inspectable' })).toBeVisible()
 
     await page.getByRole('tab', { name: /Results from code/ }).click()
     await page.getByRole('button', { name: 'View source for Figure 1' }).click()
-    await expect(page.getByRole('list', { name: 'Python source for Figure 1' })).toBeVisible()
+    await expect(page.getByRole('list', { name: 'R source for Figure 1' })).toBeVisible()
 
     const measurements = await page.evaluate(() => {
       const surface = document.querySelector<HTMLElement>('.home-welcome')!
@@ -528,7 +528,7 @@ test.describe('signed-out Home landing experience', () => {
     await expect(page.locator('.home-workspace-demo')).toBeVisible()
 
     await page.getByRole('tab', { name: /Citations/ }).click()
-    await page.getByRole('button', { name: 'Reference details for Meyer and Okafor, 2025' }).click()
+    await page.getByRole('button', { name: 'Reference details for Hardwicke et al., 2018' }).click()
     await expect(page.getByRole('tooltip')).toBeVisible()
     const citationOverflow = await page.evaluate(() => {
       const surface = document.querySelector<HTMLElement>('.home-welcome')!

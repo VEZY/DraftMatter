@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "cellId": "cell-julia-values",
+  "language": "julia",
+  "status": "succeeded",
+  "codeHash": "sha256:13dca45c38d3ecf1448569fe1f2474acd2f1e91b316132b8b607a2e9bd081ac5",
+  "inputsHash": "sha256:f176e6df97b93ac015ee80fd3c63a299887eecb78c35c7f71c93291239a12afb",
+  "environmentFingerprint": "sha256:f1d86bbcf488b5fba4f4adf063b82b1dd569ee8fd1adb4c21b26ef91e191bcb5",
+  "environmentIdentity": "Julia (Kaimon)",
+  "environmentVersion": "1.13.1",
+  "resultHash": "sha256:2c7ef4f94113b1ef0738f6dbd8ecab7258f510de889e0918e323713e548ce509",
+  "artifacts": [],
+  "sessionGeneration": 1,
+  "executionSequence": 1,
+  "startedAt": "2026-12-05T17:38:43.445Z",
+  "finishedAt": "2026-12-05T17:38:43.646Z",
+  "durationMs": 201,
+  "sequence": 2
+}

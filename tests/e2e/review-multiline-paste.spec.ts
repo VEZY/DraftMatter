@@ -9,11 +9,11 @@ for (const insideSuggestion of [false, true]) {
     await page.goto('/draft')
     await page.locator('.project-switcher').click()
     await page.getByRole('button', { name: /Open complete example/ }).click()
-    const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'Drought phenotyping is a useful demonstration' })
-    const quote = 'publication object'
+    const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'Recovering an analytical decision' })
+    const quote = 'correspondence'
     const replacement = 'field notes.\n\nWe checked them twice'
     const saved = () => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1') ?? '')
-    await expect.poll(saved).toContain('Drought phenotyping is a useful demonstration')
+    await expect.poll(saved).toContain('Recovering an analytical decision')
     const baseline = projectPortableReviewSource(await saved(), { view: 'original' }).source!
     const originalChanges = parseReviewMarkup(await saved()).changes.map(change => change.id)
     await setTrackChanges(page)
@@ -40,6 +40,6 @@ for (const insideSuggestion of [false, true]) {
     await expect.poll(async () => projectPortableReviewSource(await saved(), { view: 'original' }).source === expected).toBe(true)
     await page.reload()
     await expect(paragraph).toContainText('field notes.')
-    await expect(page.locator('.structured-editor-content > p').filter({ hasText: 'We checked them twice' })).toContainText('We checked them twice. It also makes')
+    await expect(page.locator('.structured-editor-content > p').filter({ hasText: 'We checked them twice' })).toContainText('We checked them twice before submitting')
   })
 }

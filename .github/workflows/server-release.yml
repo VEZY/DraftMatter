@@ -104,6 +104,15 @@ jobs:
       - name: Check desktop version, source revision and downloaded bytes before publication
         if: inputs.include_desktop
         run: node scripts/prepare-server-release.mjs verify-desktop-assets "$RUNNER_TEMP/desktop-release"
+      - name: Install locked updater signing CLI
+        if: inputs.include_desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Sign verified desktop packages and check the embedded public key
+        if: inputs.include_desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/sign-desktop-updates.mjs "$RUNNER_TEMP/desktop-release" "$RUNNER_TEMP/desktop-update.json"
       - name: Authenticate publication with the scoped workflow token
         run: |
           registry_config="$RUNNER_TEMP/draftmatter-registry-auth"
@@ -127,7 +136,7 @@ jobs:
             "$RUNNER_TEMP/server-release/draftmatter-server-$RELEASE_VERSION.tar.gz" \
             "$RUNNER_TEMP/server-release/SHA256SUMS")
           if [[ "$INCLUDE_DESKTOP" == true ]]; then
-            assets+=("$RUNNER_TEMP/desktop-release/"*)
+            assets+=("$RUNNER_TEMP/desktop-release/"* "$RUNNER_TEMP/desktop-update.json")
             title="DraftMatter $RELEASE_VERSION"
             # Reserve this number while the draft awaits review. Automatic
             # version selection and VPS releases use the server-v tag series.

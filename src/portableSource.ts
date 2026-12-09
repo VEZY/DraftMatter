@@ -137,7 +137,7 @@ function semanticNodes(source: string, nodes: PortableSourceNode[], executableCe
     }
   }
 
-  const citationPattern = /\[([^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*)\]/g
+  const citationPattern = /\[([^\]\r\n]*@[a-zA-Z0-9_:.+-]+[^\]\r\n]*)\](?:\{\.narrative-citation\})?/g
   for (const match of source.matchAll(citationPattern)) {
     const start = match.index ?? 0
     if (isLiteralRange(start, start + match[0].length)) continue

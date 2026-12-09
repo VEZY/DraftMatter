@@ -15,6 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
+mod desktop_update;
 mod code_formatting;
 mod collaboration_checkpoint;
 mod agent_host;
@@ -1129,7 +1130,8 @@ fn seed_project_files_impl(
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if !matches!(
+        let is_readme = safe.file_name() == Some(OsStr::new("README.md"));
+        let supported_asset = matches!(
             extension.as_str(),
             "csv"
                 | "tsv"
@@ -1144,9 +1146,10 @@ fn seed_project_files_impl(
                 | "pdf"
                 | "eps"
                 | "webp"
-        ) {
+        );
+        if !is_readme && !supported_asset {
             return Err(HostError::UnsupportedFile(format!(
-                "Project copy files must use a supported data, bibliography, or figure format: {}",
+                "Project copies accept README.md files and supported data, bibliography, or figure formats: {}",
                 file.path
             )));
         }
@@ -3510,13 +3513,15 @@ fn set_collaboration_link(
 }
 
 #[tauri::command]
-fn zotero_status() -> ZoteroStatus {
-    zotero_status_impl()
+async fn zotero_status() -> Result<ZoteroStatus, HostError> {
+    tauri::async_runtime::spawn_blocking(zotero_status_impl).await
+        .map_err(|error| HostError::Integration(error.to_string()))
 }
 
 #[tauri::command]
-fn zotero_search(query: String, limit: Option<u8>) -> Result<ZoteroSearchResult, HostError> {
-    zotero_search_impl(&query, limit.unwrap_or(25))
+async fn zotero_search(query: String, limit: Option<u8>) -> Result<ZoteroSearchResult, HostError> {
+    tauri::async_runtime::spawn_blocking(move || zotero_search_impl(&query, limit.unwrap_or(25))).await
+        .map_err(|error| HostError::Integration(error.to_string()))?
 }
 
 #[tauri::command]
@@ -3525,10 +3530,11 @@ fn zotero_item_attachments(item_key: String) -> Result<Vec<ZoteroAttachment>, Ho
 }
 
 #[tauri::command]
-fn crossref_search(
+async fn crossref_search(
     request: CrossrefSearchRequest,
 ) -> Result<CrossrefSearchResponse, CrossrefCommandError> {
-    crossref_search_impl(request)
+    tauri::async_runtime::spawn_blocking(move || crossref_search_impl(request)).await
+        .map_err(|error| crossref_error("request", error.to_string()))?
 }
 
 #[tauri::command]
@@ -3984,6 +3990,8 @@ pub fn run() {
         .manage(KernelProcessRegistry::default())
         .manage(project_file_download::DownloadRegistry::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(desktop_update::PendingUpdate::default())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             oidc_desktop::open_identity_authorization,
@@ -4023,6 +4031,8 @@ pub fn run() {
             project_file_download::save_project_file_download,
             project_file_download::cancel_project_file_download,
             print_publication,
+            desktop_update::prepare_desktop_update,
+            desktop_update::install_desktop_update,
             acquire_citations,
             document_status,
             set_main_document,
@@ -5146,13 +5156,20 @@ mod tests {
                     bytes: b"week,value\n1,2\n".to_vec(),
                 },
                 ProjectSeedFile {
+                    path: "data/README.md".into(),
+                    bytes: b"# Source notes".to_vec(),
+                },
+                ProjectSeedFile {
                     path: "figures/canopy.svg".into(),
                     bytes: b"<svg/>".to_vec(),
                 },
             ],
         )
         .unwrap();
-        assert_eq!(written, vec!["data/canopy.csv", "figures/canopy.svg"]);
+        assert_eq!(
+            written,
+            vec!["data/canopy.csv", "data/README.md", "figures/canopy.svg"]
+        );
         assert_eq!(
             fs::read(root.join("data/canopy.csv")).unwrap(),
             b"week,value\n1,2\n"

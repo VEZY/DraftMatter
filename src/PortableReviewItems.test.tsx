@@ -472,9 +472,16 @@ describe('portable review panel items', () => {
     expect(container.querySelector('.comment-card.resolved, .comment-card.collapsed')).toBeNull()
     expect(text(container.querySelector('.portable-comment-body'))).toBe('Check this result.')
     expect(container.querySelector('.portable-comment-reply-button')).not.toBeNull()
+    const response = container.querySelector('.portable-comment-reply')!
+    await click(button(response, 'Edit'))
+    await input(response.querySelector('textarea')!, 'Corrected response')
+    await act(async () => response.querySelector('form')!.requestSubmit())
+    expect(parseReviewMarkup(latestSource).threads[0].messages).toEqual(['Check this result.', 'Corrected response'])
+    await click(button(response, 'Delete reply'))
+    expect(parseReviewMarkup(latestSource).threads[0].messages).toEqual(['Check this result.'])
     await click(container.querySelector('[aria-label="Delete comment"]')!)
     expect(container.querySelector('.comment-card')).toBeNull()
-    expect(parseReviewMarkup(latestSource).threads[0]).toMatchObject({ status: 'deleted', messages: ['Check this result.', 'The uncertainty is included.'] })
+    expect(parseReviewMarkup(latestSource).threads[0]).toMatchObject({ status: 'deleted', messages: ['Check this result.'] })
   })
 
   it('gives commenters comment and reply controls without manuscript or decision actions', async () => {

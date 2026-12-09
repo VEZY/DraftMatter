@@ -18,10 +18,10 @@ for (const [object, selector, target] of [
     expect(total).toBeGreaterThan(0)
     const headingText = await editor.locator('h1,h2,h3').allTextContents()
     const manuscriptBody = () => page.evaluate(() => (localStorage.getItem('draftmatter.structured-source.v1') ?? '').split('::::: {.draftmatter-reviews')[0])
-    await expect.poll(manuscriptBody).toContain('cell-python-figure')
+    await expect.poll(manuscriptBody).toContain('cell-r-figure')
     const original = await manuscriptBody()
-    const blockSource = object === 'equation' ? /\n\$\$\n[^]*?\$\$ \{#eq-canopy-response\}\n:[^\n]+\n/
-      : new RegExp('\\n<!-- dm-output:start cell="cell-python-' + object + '"[^]*?<!-- dm-output:end -->\\n')
+    const blockSource = object === 'equation' ? /\n\$\$\n[^]*?\$\$ \{#eq-reproduction\}(?:\n:[^\n]+)?\n/
+      : new RegExp('\\n<!-- dm-output:start cell="cell-' + (object === 'figure' ? 'r' : 'python') + '-' + object + '"[^]*?<!-- dm-output:end -->\\n')
     expect(original).toMatch(blockSource)
     const cards = page.locator('.portable-review-card')
     const existing = await cards.evaluateAll(elements => elements.map(element => element.id))

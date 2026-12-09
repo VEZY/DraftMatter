@@ -37,15 +37,15 @@ function publicationYear(date?: string) {
 }
 
 export function zoteroItemToCitation(item: ZoteroItem, libraryVersion?: string): CitationRecord {
-  const authors = item.creators
+  const creators = item.creators
     .filter((creator) => creator.creatorType === 'author' || creator.creatorType === 'editor')
-    .map(creatorName)
-    .filter(Boolean)
+    .filter(creator => creatorName(creator))
   return {
     citekey: citationKey(item),
     type: item.itemType || 'document',
     title: item.title.trim() || 'Untitled Zotero item',
-    authors,
+    authors: creators.map(creatorName),
+    authorLabels: creators.map(creator => creator.name?.trim() || creator.lastName?.trim() || creatorName(creator)),
     year: publicationYear(item.date),
     container: item.publicationTitle?.trim() || undefined,
     doi: item.doi?.trim() || undefined,

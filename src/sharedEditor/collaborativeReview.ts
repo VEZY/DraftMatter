@@ -1,5 +1,5 @@
 import { buildReviewConflictGraph } from '../reviewConflicts'
-import { parseReviewMarkup, type ReviewMarkupDocument } from '../reviewMarkup'
+import { parseReviewMarkup, type ReviewMarkupDocument, type ReviewThreadMessage } from '../reviewMarkup'
 import { reviewAnchorContext } from '../reviewReanchor'
 import { decideReviewChange, decideReviewChanges, ensureReviewAuthor, materializeResolvedSuggestions } from '../reviewOperations'
 import type { LocalAuthorIdentity } from '../userSettings'
@@ -134,6 +134,10 @@ export class CollaborativeReviewBinding {
     private readonly onLocalSource?: (source: string) => void,
     private readonly flushPendingUpdates?: () => void,
   ) {}
+
+  reviseMessage(threadId: string, position: number, authorId: string, previous: ReviewThreadMessage, content: string | null) {
+    return this.transactDecision(() => this.document.reviseThreadMessage(threadId, position, authorId, previous, content))
+  }
 
   visibleWording(changeId: string) {
     const view = this.document.reviewText()

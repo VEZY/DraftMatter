@@ -68,10 +68,12 @@ export interface CitationItem {
   prefix?: string
   suffix?: string
   locator?: string
+  narrative?: boolean
   suppressAuthor?: boolean
 }
 
 export interface CitationRecord {
+  authorLabels?: string[]
   citekey: string
   type: string
   title: string

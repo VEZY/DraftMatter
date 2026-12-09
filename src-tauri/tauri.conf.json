@@ -28,6 +28,9 @@
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEMTFGNDZENEVBRkQxNDgKUldSSTBhOU9iZlFSN1RtdkUxODdpcjkvRTZzUWc0R0l5ZHJFRFpscUVCYXQvYXVxUllISXV2ckoK"
+    },
     "deep-link": {
       "desktop": {
         "schemes": ["draftmatter"]
