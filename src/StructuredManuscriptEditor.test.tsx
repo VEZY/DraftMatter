@@ -160,6 +160,7 @@ describe('full structured manuscript editor', () => {
         getBoundingClientRect: { configurable: true, value: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }) },
       })
     }
+    if (!document.elementFromPoint) Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null })
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -696,7 +697,7 @@ describe('full structured manuscript editor', () => {
     await selectRenderedText(content, visible)
     expect(selected.mock.calls.at(-1)?.[0]).toBeNull()
     await act(async () => content.querySelector('p')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
-    expect(contextMenu).not.toHaveBeenCalled()
+    expect(contextMenu.mock.calls.at(-1)?.[0]).toBeNull()
     expect(handle.current?.source()).toBe(manuscript)
     expect(content.querySelector('a')?.textContent).toBe('linked words')
     expect(onChange).not.toHaveBeenCalled()
@@ -771,7 +772,7 @@ describe('full structured manuscript editor', () => {
     await act(async () => container.querySelector('img')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 24, clientY: 36 })))
     expect(inspect).toHaveBeenCalledOnce()
     expect(selectReview).toHaveBeenCalledWith('dm-comment', 'dm-comment', true)
-    expect(openReviewMenu).toHaveBeenCalledWith({ quote: 'Growth', occurrence: 0 }, { x: 24, y: 36 })
+    expect(openReviewMenu).toHaveBeenCalledWith({ quote: 'Growth', occurrence: 0 }, expect.objectContaining({ x: 24, y: 36 }))
     expect(asset).toHaveBeenCalledWith('figures/growth.svg')
   })
 

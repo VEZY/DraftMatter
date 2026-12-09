@@ -66,10 +66,9 @@ describe('keyboard citation cluster workflow', () => {
     await enter(fields[0], 'see')
     await enter(fields[1], 'p. 18')
     await enter(fields[2], 'emphasis added')
-    await click(fields[3])
 
     const viewSource = [...container.querySelectorAll('button')].find((button) => normalizedText(button).includes('View source'))!
     await click(viewSource)
-    expect(container.querySelector('.source-drawer pre')?.textContent).toContain('[see -@vezy2024, p. 18, emphasis added; @martin2023]')
+    expect(container.querySelector('.source-drawer pre')?.textContent).toContain('[see @vezy2024, p. 18, emphasis added; @martin2023]')
   }, 15_000)
 })

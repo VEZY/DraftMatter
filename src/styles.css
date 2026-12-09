@@ -9046,6 +9046,13 @@ textarea:focus,
   gap: 0;
 }
 
+.review-margin .portable-comment-content textarea[aria-label="Edit message"] {
+  field-sizing: content;
+  max-height: min(45vh, 24rem);
+  overflow-y: auto;
+}
+
+.review-margin .portable-comment-content textarea[aria-label="Edit message"],
 .review-margin .portable-comment-composer textarea {
   background: #fff;
   border: 1px solid #e1e4e9;
@@ -9065,6 +9072,7 @@ textarea:focus,
   box-shadow: 0 0 0 2px rgba(40, 48, 60, .055);
 }
 
+.review-margin .portable-comment-content textarea[aria-label="Edit message"]:focus,
 .review-margin .portable-comment-composer textarea:focus,
 .review-margin .portable-comment-composer textarea:focus-visible {
   border-color: transparent;

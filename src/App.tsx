@@ -4629,6 +4629,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setStructuredReviewSelection(selection)
     setReviewContextMenu(undefined)
     setCommentComposerOpen(true)
+    setRailNavigation({ id: 'new-comment' })
     showReviewPanel()
     if (markupView === 'original' || markupView === 'final') setMarkupView('all')
     setOpenCommentRequest((request) => request + 1)
@@ -7474,7 +7475,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           <ReviewMargin editorRef={editorAreaRef} display={markupView} manuscriptActive={manuscriptFileActive}
             visible={!focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
-            <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === activeReviewId ? railNavigation : undefined}>
+            <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === (commentComposerOpen ? 'new-comment' : activeReviewId) ? railNavigation : undefined}>
 
               {demoReviewAvailable && (reviewAuthorFilter === 'all' || reviewAuthorFilter === 'dm-a01' || reviewAuthorFilter === 'dm-a02') && <>
               <div className="conflict-card" data-review-balloon="dm-c01" data-review-balloon-anchor={demoAliceChange?.anchorId}>

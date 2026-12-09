@@ -63,7 +63,7 @@ describe('rendered Crossref citation search', () => {
     expect(localStorage.getItem('draftmatter.citations.v1')).not.toContain('104609')
 
     await act(async () => result.click())
-    expect(result.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('.source-result[aria-pressed="true"]')?.textContent).toContain('DynACof')
     await act(async () => container.querySelector<HTMLButtonElement>('.confirm-citation')!.click())
 
     expect(localStorage.getItem('draftmatter.citations.v1')).toContain('10.1016/j.envsoft.2019.104609')
