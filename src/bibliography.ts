@@ -1,3 +1,4 @@
+import { joinNarrativeCitations } from './citation'
 import { normalizeCitationItems } from './citation'
 import type { BibliographyResult, CitationItem, CitationRecord, DocumentDiagnostic } from './types'
 
@@ -517,6 +518,17 @@ function familyName(author: string) {
   return author.trim().split(/\s+/).at(-1) ?? author
 }
 
+export function pickerAuthorLabel(record: CitationRecord) {
+  const creators = record.cslData?.author
+  const names = record.authorLabels ?? record.authors.map((name, i) => {
+    const creator = Array.isArray(creators) ? creators[i] : undefined
+    if (typeof creator?.literal === 'string') return creator.literal
+    if (typeof creator?.family === 'string') return [creator['non-dropping-particle'], creator.family].filter(Boolean).join(' ')
+    return name.includes(',') ? name.split(',')[0].trim() : familyName(name)
+  })
+  return names.length > 2 ? names[0] + ' et al.' : names.join(' & ')
+}
+
 export function formatCitationCluster(records: CitationRecord[], citationItems: CitationItem[] | string[]) {
   const items = typeof citationItems[0] === 'string'
     ? normalizeCitationItems(undefined, citationItems as string[])
@@ -542,7 +554,7 @@ export function formatCitationCluster(records: CitationRecord[], citationItems: 
     const prefixed = item.prefix ? `${item.prefix} ${core}` : core
     return [[prefixed, item.locator, item.suffix].filter(Boolean).join(', ')]
   })
-  return items[0]?.narrative ? labels.join('; ') : `(${labels.join('; ')})`
+  return items[0]?.narrative ? joinNarrativeCitations(labels) : `(${labels.join('; ')})`
 }
 
 export function searchCitations(records: CitationRecord[], query: string) {

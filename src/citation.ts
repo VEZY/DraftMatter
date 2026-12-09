@@ -88,3 +88,21 @@ export function sameCitationItems(left: CitationItem[], right: CitationItem[]) {
   return normalizedLeft.length === normalizedRight.length
     && normalizedLeft.every((item, index) => JSON.stringify(item) === JSON.stringify(normalizedRight[index]))
 }
+
+export function citationLabelRuns(label: string) {
+  const runs: { text: string; tag?: 'strong' | 'em' }[] = []
+  let end = 0
+  for (const match of label.matchAll(/(\*\*|\*)([^*\n]+?)\1/g)) {
+    if (match.index > end) runs.push({ text: label.slice(end, match.index) })
+    runs.push({ text: match[2], tag: match[1] === '**' ? 'strong' : 'em' })
+    end = match.index + match[0].length
+  }
+  if (end < label.length) runs.push({ text: label.slice(end) })
+  return runs
+}
+
+export function joinNarrativeCitations(labels: string[], locale = 'en-US') {
+  if (labels.length < 2) return labels.join('')
+  const conjunction = locale.startsWith('fr') ? 'et' : 'and'
+  return labels.slice(0, -1).join('; ') + (labels.length > 2 ? '; ' : ' ') + conjunction + ' ' + labels.at(-1)
+}

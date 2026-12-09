@@ -225,6 +225,17 @@ describe('portable suggestion operations', () => {
     expect(insertion.document.authors).toHaveLength(1)
   })
 
+  it('accepts a suggestion when an unrelated deleted thread has a leftover start marker', () => {
+    const thread = createRangeThread(identicalSource.replace('Results', 'Results increased modestly'))
+    const end = thread.document.anchors.find(marker => marker.markerId === 'dm-marker-estimate-end')!
+    const damaged = thread.document.source.replace(end.raw, '')
+    const decide = (source: string) => decideReviewChange(parseReviewMarkup(source), {
+      changeId: 'dm-i01', action: 'accepted', authorId: 'dm-a01',
+    })
+    expect(() => decide(damaged)).toThrow()
+    expect(decide(damaged.replace(/(dm-thread-estimate[^}]*data-status=")open/, '$1deleted')).change.status).toBe('accepted')
+  })
+
   it('accepts one alternative exactly once and marks conflicting siblings needs-rebase', () => {
     const document = parseReviewMarkup(identicalSource)
     const accepted = decideReviewChange(document, {

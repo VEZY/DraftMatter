@@ -1,3 +1,4 @@
+import { citationLabelRuns } from './citation'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AuthorDirectorySearch } from './AuthorDirectory'
 import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
@@ -15,7 +16,7 @@ import { base64ToBytes, sharedImage, publishProjectResources, readProjectResourc
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, searchCitations } from './bibliography'
+import { formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, pickerAuthorLabel, searchCitations } from './bibliography'
 import { desktopHost, projectAssetHash, normaliseHostFailure, resolveMainDocument, type AgentIntegrationStatus, type CodeFormatterStatus, type DocumentRecoverySnapshot, type JuliaEnvironment, type ProjectExecutionPreferences, type ProjectSnapshot, type RecoveryVersionOptions, type SavedDocumentVersionMetadata, type ZoteroAttachment } from './desktopHost'
 import type { AssistantConnectionsStatus } from './desktopHost'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
@@ -466,10 +467,33 @@ function Avatar({ initials, tone = 'sage', small = false, label }: { initials: s
   return <span className={`avatar avatar-${tone} ${small ? 'avatar-small' : ''}`} role={label ? 'img' : undefined} aria-label={label} title={label}>{initials}</span>
 }
 
+function CitationLabel({ label }: { label: string }) {
+  return <>{citationLabelRuns(label).map(({ tag: Tag, text }, index) => Tag ? <Tag key={index}>{text}</Tag> : text)}</>
+}
+
+function formatCitationInput(event: React.KeyboardEvent<HTMLInputElement>) {
+  const input = event.currentTarget
+  const key = event.key.toLowerCase()
+  if (input.readOnly || !(event.metaKey || event.ctrlKey) || event.altKey || !['i', 'b'].includes(key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const marker = key === 'i' ? '*' : '**'
+  const start = input.selectionStart ?? 0
+  const end = input.selectionEnd ?? start
+  const unwrap = input.value.slice(0, start).endsWith(marker) && input.value.slice(end).startsWith(marker)
+  const left = unwrap ? start - marker.length : start
+  const right = unwrap ? end + marker.length : end
+  const selected = input.value.slice(start, end)
+  input.setRangeText(unwrap ? selected : marker + selected + marker, left, right, 'end')
+  const caret = unwrap ? left : left + marker.length
+  input.setSelectionRange(caret, caret + selected.length)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 function CitationChip({ onClick, label }: { onClick: () => void; label: string }) {
   return (
     <button className="citation-chip" onClick={onClick} aria-label="Open citation details">
-      {label}
+      <CitationLabel label={label} />
     </button>
   )
 }
@@ -851,6 +875,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [citationLockHostDiagnostics, setCitationLockHostDiagnostics] = useState<DocumentDiagnostic[]>([])
   const [citationCacheDiagnostics, setCitationCacheDiagnostics] = useState<DocumentDiagnostic[]>([])
   const [zoteroDiagnostics, setZoteroDiagnostics] = useState<DocumentDiagnostic[]>([])
+  const [zoteroResultQuery, setZoteroResultQuery] = useState<string | null>(null)
+  const [crossrefResultQuery, setCrossrefResultQuery] = useState<string | null>(null)
   const [zoteroState, setZoteroState] = useState<'idle' | 'searching' | 'available' | 'unavailable' | 'desktop-only'>('idle')
   const [zoteroRefreshRevision, setZoteroRefreshRevision] = useState(0)
   const [zoteroRecords, setZoteroRecords] = useState<CitationRecord[]>([])
@@ -1257,8 +1283,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     ? 'reduced leaf area by 18%'
     : 'lowered leaf expansion during the treatment period'
   const collisionSafeZoteroRecords = useMemo(
-    () => assignCollisionSafeCitekeys(zoteroRecords, mergeCitationRecords(citations, stagedCitationRecords)).records,
-    [citations, stagedCitationRecords, zoteroRecords],
+    () => assignCollisionSafeCitekeys(zoteroResultQuery === citationQuery ? zoteroRecords : [], mergeCitationRecords(citations, stagedCitationRecords)).records,
+    [citations, stagedCitationRecords, zoteroRecords, zoteroResultQuery, citationQuery],
   )
   const localPickerRecords = useMemo(
     () => mergeCitationRecords(citations, [...stagedCitationRecords, ...collisionSafeZoteroRecords]),
@@ -1274,6 +1300,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return [...project, ...other].slice(0, 8)
   }, [localPickerRecords, citationQuery, projectKeys])
   const rankedCrossrefRecords = useMemo(() => {
+    if (crossrefResultQuery !== citationQuery || zoteroResultQuery !== citationQuery) return []
     const occupied = [...localPickerRecords]
     return crossrefCandidates.slice(0, 8).map((candidate) => {
       const generated = crossrefCandidateToCitationRecord(candidate, occupied)
@@ -1281,7 +1308,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       occupied.push(record)
       return { candidate, record }
     })
-  }, [localPickerRecords, crossrefCandidates])
+  }, [localPickerRecords, crossrefCandidates, citationQuery, crossrefResultQuery, zoteroResultQuery])
   const crossrefPickerResults = useMemo(
     () => rankedCrossrefRecords.filter(({ record }) => !localDois.has(record.doi?.trim().toLowerCase()) && !citationResults.some((local) => local.citekey.toLowerCase() === record.citekey.toLowerCase())),
     [citationResults, rankedCrossrefRecords, localDois],
@@ -2029,6 +2056,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }, citationQuery, zoteroVersionRef.current)
       if (disposed) return
 
+      setZoteroResultQuery(citationQuery)
       setZoteroState(result.available ? 'available' : 'unavailable')
       setZoteroDiagnostics(result.diagnostics)
       if (!result.available) {
@@ -2059,6 +2087,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const session = crossrefSessionRef.current!
     if (!citationSearchOpen) {
       session.cancel()
+      setCrossrefResultQuery(null)
+      setZoteroResultQuery(null)
       setCrossrefCandidates([])
       setStagedCitationRecords([])
       setCrossrefState('idle')
@@ -2082,6 +2112,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setCrossrefState('searching')
       const result = await session.search(citationQuery)
       if (disposed || result.stale) return
+      setCrossrefResultQuery(citationQuery)
       setCrossrefCandidates(result.candidates)
       setCrossrefDiagnostics(result.diagnostics)
       setCrossrefState(result.diagnostics.some((diagnostic) => diagnostic.code !== 'crossref-empty') ? 'unavailable' : 'available')
@@ -7088,7 +7119,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <div className="citation-detail popover structured-citation-detail" ref={structuredCitationDetailRef}>
                 <div className="citation-detail-top">
                   <span className={`source-icon ${activeCitationBadge.className}`}>{activeCitationBadge.label}</span>
-                  <div><strong>Citation cluster · {detailCitationItems.length} source{detailCitationItems.length === 1 ? '' : 's'}</strong><p>{detailCitationLabel}</p></div>
+                  <div><strong>Citation cluster · {detailCitationItems.length} source{detailCitationItems.length === 1 ? '' : 's'}</strong><p><CitationLabel label={detailCitationLabel} /></p></div>
                   <button className="icon-button subtle" onClick={() => setCitationOpen(false)} aria-label="Close citation details"><Icon name="close" size={15} /></button>
                 </div>
                 <div className="citation-cluster-list" aria-label="Works in citation">
@@ -7105,9 +7136,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {activeCitationItem && <CitationRecordInspector record={activeCitationRecord} citekey={activeCitationItem.citekey} attachments={citationAttachments} attachmentState={citationAttachmentState} onOpenLink={(request) => void openCitationRecordLink(request)} />}
                 {activeCitationItem && (
                   <div className="citation-modifiers">
-                    <label><span>Prefix</span><input value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
+                    <label><span>Prefix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
                     <label><span>Locator</span><input value={activeCitationItem.locator ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { locator: event.target.value })} placeholder="e.g. p. 18" readOnly={!canEditManuscript} /></label>
-                    <label className="citation-suffix"><span>Suffix</span><input value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
+                    <label className="citation-suffix"><span>Suffix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
                     {citationFormControl}
                   </div>
                 )}
@@ -7150,7 +7181,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 <div className="citation-detail popover">
                   <div className="citation-detail-top">
                     <span className={`source-icon ${activeCitationBadge.className}`}>{activeCitationBadge.label}</span>
-                    <div><strong>Citation cluster · {draftCitationItems.length} source{draftCitationItems.length === 1 ? '' : 's'}</strong><p>{citationLabel}</p></div>
+                    <div><strong>Citation cluster · {draftCitationItems.length} source{draftCitationItems.length === 1 ? '' : 's'}</strong><p><CitationLabel label={citationLabel} /></p></div>
                     <button className="icon-button subtle" onClick={() => setCitationOpen(false)} aria-label="Close citation details"><Icon name="close" size={15} /></button>
                   </div>
                   <div className="citation-cluster-list" aria-label="Works in citation">
@@ -7167,9 +7198,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   {activeCitationItem && <CitationRecordInspector record={activeCitationRecord} citekey={activeCitationItem.citekey} attachments={citationAttachments} attachmentState={citationAttachmentState} onOpenLink={(request) => void openCitationRecordLink(request)} />}
                   {activeCitationItem && (
                     <div className="citation-modifiers">
-                      <label><span>Prefix</span><input value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
+                      <label><span>Prefix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.prefix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { prefix: event.target.value })} placeholder="e.g. see" readOnly={!canEditManuscript} /></label>
                       <label><span>Locator</span><input value={activeCitationItem.locator ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { locator: event.target.value })} placeholder="e.g. p. 18" readOnly={!canEditManuscript} /></label>
-                      <label className="citation-suffix"><span>Suffix</span><input value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
+                      <label className="citation-suffix"><span>Suffix</span><input onKeyDown={formatCitationInput} aria-keyshortcuts="Control+i Meta+i Control+b Meta+b" value={activeCitationItem.suffix ?? ''} onChange={(event) => updateCitationItem(activeCitationItem.citekey, { suffix: event.target.value })} placeholder="e.g. emphasis added" readOnly={!canEditManuscript} /></label>
                       {citationFormControl}
                     </div>
                   )}
@@ -8032,7 +8063,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               placeholder="Search authors, titles, years, or DOI…"
               aria-label="Search citation sources"
               aria-activedescendant={pickerResults[citationActiveIndex] ? `citation-result-${pickerResults[citationActiveIndex].citekey}` : undefined}
-            /><kbd>esc</kbd></div>
+            /><button className="picker-close" aria-label="Close citation search" onClick={() => setCitationSearchOpen(false)}><Icon name="close" size={16} /></button></div>
             <div className="picker-body">
               {citationResults.length > 0 && <div className="citation-source-group"><span>Local, project & Zotero</span><small>{citationResults.length}</small></div>}
               {citationResults.map((record) => {
@@ -8049,7 +8080,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                     aria-pressed={isCited}
                   >
                     <span className={`source-icon ${badge.className}`}>{badge.label}</span>
-                    <span><strong>{record.title}</strong><small>{record.authors.length ? record.authors.slice(0, 2).join(' & ') : record.citekey}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi ?? `@${record.citekey}`}{record.availability === 'cached' ? ' · cached copy' : ''}</em></span>
+                    <span><strong>{record.title}</strong><small>{pickerAuthorLabel(record) || record.citekey}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi ?? `@${record.citekey}`}{record.availability === 'cached' ? ' · cached copy' : ''}</em></span>
                     {isCited ? <Icon name="check" /> : <Icon name="plus" />}
                   </button>
                 )
@@ -8070,7 +8101,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                     aria-pressed={isCited}
                   >
                     <span className="source-icon crossref">X</span>
-                    <span><strong>{record.title}</strong><small>{record.authors.length ? record.authors.slice(0, 2).join(' & ') : 'Unknown creator'}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi}{duplicates.length ? ` · possible duplicate of ${duplicates.map((key) => `@${key}`).join(', ')}` : ''}</em></span>
+                    <span><strong>{record.title}</strong><small>{pickerAuthorLabel(record) || 'Unknown creator'}{record.year ? ` · ${record.year}` : ''}{record.container ? ` · ${record.container}` : ''}</small><em>{record.doi}{duplicates.length ? ` · possible duplicate of ${duplicates.map((key) => `@${key}`).join(', ')}` : ''}</em></span>
                     {isCited ? <Icon name="check" /> : <Icon name="plus" />}
                   </button>
                 )
@@ -8135,9 +8166,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               {citationPickerItems.map(item => <span key={item.citekey}>{localPickerRecords.find(record => record.citekey === item.citekey)?.title ?? item.citekey}
                 <button aria-label={`Remove ${item.citekey} from selection`} onClick={() => setCitationPickerItems(items => items.filter(other => other.citekey !== item.citekey))}>×</button></span>)}
             </div>}
-            <CitationFormSelect narrative={narrativeCitation} onChange={setNarrativeCitation} disabled={!canEditManuscript} />
             <div className="picker-footer">
-              <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Select</span><span><kbd>⌘</kbd><kbd>↵</kbd> Confirm</span>
+              <CitationFormSelect narrative={narrativeCitation} onChange={setNarrativeCitation} disabled={!canEditManuscript} />
+
 
               <button className="confirm-citation" onClick={() => void confirmCitationPicker()} disabled={!canEditManuscript || !citationPickerItems.length || citationAcquisitionState === 'saving'}>{citationAcquisitionState === 'saving' ? 'Saving portable citation…' : canEditManuscript ? `Insert selected · ${citationPickerItems.length}` : 'Read-only citation browser'}</button>
             </div>

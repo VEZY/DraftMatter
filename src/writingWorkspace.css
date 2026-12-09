@@ -232,3 +232,11 @@
 .citation-picker .picker-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
 .citation-picker .citation-picked { max-height: 14dvh; overflow-y: auto; }
 .citation-picker .scholar-handoff { justify-content: flex-start; background: transparent; border: 0; padding: 4px 8px; }
+/* Keep the search field and the first result stationary as libraries respond. */
+.citation-backdrop .citation-picker { height: min(640px, calc(100dvh - 24px)); }
+.citation-picker .picker-search { padding: 12px 16px; gap: 12px; }
+.citation-picker .picker-close { display: grid; place-items: center; padding: 6px; border: 0; background: transparent; color: var(--ink-muted); box-shadow: none; }
+.citation-picker .picker-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; }
+.citation-picker .citation-form-choice { display: grid; gap: 3px; font-size: 11px; color: #53625a; }
+.citation-picker .citation-form-choice select { max-width: 100%; padding: 4px; font: inherit; font-size: 13px; color: var(--ink); }
+.citation-picker .scholar-handoff button { background: transparent; border: 0; box-shadow: none; color: var(--green-pen); }

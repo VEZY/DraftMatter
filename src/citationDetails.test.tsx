@@ -85,6 +85,31 @@ describe('rendered citation metadata inspector', () => {
     expect(window.open).toHaveBeenNthCalledWith(3, 'zotero://select/library/items/PXW99EKT', '_blank', 'noopener,noreferrer')
   })
 
+  it('toggles prefix italics and suffix bold from the keyboard', async () => {
+    await act(async () => root.render(<App />))
+    await click(container.querySelector('.structured-citation')!)
+    for (const [placeholder, text, key, tag] of [
+      ['e.g. see', 'e.g.', 'i', 'em'], ['e.g. emphasis added', 'emphasis added', 'b', 'strong'],
+    ]) {
+      const field = container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const toggle = async () => {
+        await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', {
+          key, metaKey: key === 'i', ctrlKey: key === 'b', bubbles: true, cancelable: true,
+        })))
+      }
+      field.setSelectionRange(0, text.length)
+      await toggle()
+      expect(container.querySelector(`.structured-citation ${tag}`)?.textContent).toBe(text)
+      await toggle()
+      expect(field.value).toBe(text)
+      expect(container.querySelector(`.structured-citation ${tag}`)).toBeNull()
+    }
+  })
+
   it('switches the form of an existing citation in its details', async () => {
     await act(async () => root.render(<App />))
     await click(container.querySelector('.structured-citation')!)

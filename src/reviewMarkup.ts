@@ -277,7 +277,7 @@ function fencedLineIndexes(lines: IndexedLine[]) {
   return fenced
 }
 
-function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[]) {
+function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[], deletedThreadAnchors: Set<string>) {
   const grouped = new Map<string, ReviewAnchor[]>()
   for (const anchor of anchors) grouped.set(anchor.anchorId, [...(grouped.get(anchor.anchorId) ?? []), anchor])
 
@@ -288,7 +288,7 @@ function deriveRanges(anchors: ReviewAnchor[], diagnostics: DocumentDiagnostic[]
     const complete = Boolean(point ? markers.length === 1 : start && end)
     if (!complete) diagnostics.push({
       code: `review-anchor-${anchorId}-incomplete`,
-      level: 'error',
+      level: deletedThreadAnchors.has(anchorId) ? 'warning' : 'error',
       message: `Review anchor ${anchorId} does not have one point marker or a complete start/end pair.`,
     })
     return {
@@ -437,7 +437,13 @@ export function parseReviewMarkup(source: string): ReviewMarkupDocument {
     }
   }
 
-  const ranges = deriveRanges(anchors, diagnostics)
+  // Older files may retain one boundary after a comment was deleted.
+  const deletedThreadAnchors = new Set(threads.filter(thread => thread.status === 'deleted').map(thread => thread.anchorId))
+  for (const change of changes) deletedThreadAnchors.delete(change.anchorId)
+  for (const thread of threads) {
+    if (thread.status !== 'deleted') deletedThreadAnchors.delete(thread.anchorId)
+  }
+  const ranges = deriveRanges(anchors, diagnostics, deletedThreadAnchors)
   const authorIds = new Set(authors.map((author) => author.id))
   const anchorIds = new Set(ranges.filter((range) => range.complete).map((range) => range.anchorId))
   for (const change of changes.filter((candidate) => candidate.status === 'open')) {

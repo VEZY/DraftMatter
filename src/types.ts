@@ -73,6 +73,7 @@ export interface CitationItem {
 }
 
 export interface CitationRecord {
+  authorLabels?: string[]
   citekey: string
   type: string
   title: string

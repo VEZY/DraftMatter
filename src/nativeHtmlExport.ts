@@ -1,3 +1,4 @@
+import { citationLabelRuns } from './citation'
 import { numberPublicationLines } from './publicationPrintLines'
 import { validateCleanProjection } from './document'
 import { formatCrossReferenceTarget } from './crossReference'
@@ -127,7 +128,7 @@ function renderInline(value: string, options: NativeHtmlExportOptions, footnotes
     } else {
       const citekeys = [...raw.matchAll(/@([a-zA-Z0-9_:.+-]+)/g)].map((item) => item[1])
       const label = options.citationLabels?.[raw] ?? `(${citekeys.join('; ')})`
-      html += `<cite class="citation" data-citekeys="${escapeHtml(citekeys.join(' '))}">${escapeHtml(label)}</cite>`
+      html += `<cite class="citation" data-citekeys="${escapeHtml(citekeys.join(' '))}">${citationLabelRuns(label).map(({ tag, text }) => tag ? `<${tag}>${escapeHtml(text)}</${tag}>` : escapeHtml(text)).join('')}</cite>`
     }
     cursor = start + raw.length
   }

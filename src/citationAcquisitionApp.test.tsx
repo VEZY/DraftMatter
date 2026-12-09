@@ -97,6 +97,23 @@ describe('rendered portable citation acquisition', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('.crossref-result')!.click())
   }
 
+  it('keeps Crossref below late Zotero results and displays the full family name', async () => {
+    vi.mocked(desktopHost.zoteroStatus).mockResolvedValue({ available: true })
+    let finish!: (value: Awaited<ReturnType<typeof desktopHost.searchZotero>>) => void
+    vi.mocked(desktopHost.searchZotero).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true })))
+    await enter(container.querySelector<HTMLInputElement>('input[aria-label="Search citation sources"]')!, 'DynACof')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)) })
+    expect(desktopHost.searchCrossref).toHaveBeenCalled()
+    expect(container.querySelector('.crossref-result')).toBeNull()
+    await act(async () => finish({ items: [{ itemKey: 'LOCAL', version: 1, itemType: 'journalArticle', title: 'DynACof methods',
+      creators: [{ creatorType: 'author', firstName: 'Camille', lastName: 'de la Roche' }], date: '2021' }] }))
+    const rows = container.querySelectorAll('.source-result')
+    expect(rows[0].textContent).toContain('de la Roche · 2021')
+    expect(rows[0].textContent).not.toContain('Camille')
+    expect(rows[1].classList.contains('crossref-result')).toBe(true)
+  })
+
   it('keeps the selected Zotero study when searching for a second author and year', async () => {
     vi.mocked(desktopHost.zoteroStatus).mockResolvedValue({ available: true })
     const study = (itemKey: string, title: string, family: string) => ({

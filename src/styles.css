@@ -9488,3 +9488,12 @@ textarea:focus,
 .citation-import-options summary { cursor: pointer; color: var(--sage); padding: 8px; }
 .citation-picked { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .5rem .8rem; max-height: 7rem; overflow: auto; font-size: .8rem; }
 .citation-picked > span { display: inline-flex; align-items: center; gap: .4rem; background: #edf3ee; border-radius: .3rem; padding: .15rem .4rem; }
+
+/* Original wording can also be visible in simple markup on WebKit. */
+.structured-editor-content .dm-review-change.dm-review-open:is(.dm-review-kind-delete, .dm-review-kind-replace),
+.structured-editor-content .dm-review-change.dm-review-open:is(.dm-review-kind-delete, .dm-review-kind-replace) .structured-citation {
+  color: var(--rust-pen);
+  border-bottom: 0;
+  background: transparent;
+  text-decoration: line-through solid currentColor 1.5px;
+}

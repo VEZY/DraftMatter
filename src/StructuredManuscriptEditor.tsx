@@ -1,3 +1,4 @@
+import { citationLabelRuns } from './citation'
 import { forwardRef, startTransition, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { defaultKeymap, history as codeHistory, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -1819,7 +1820,13 @@ function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
   dom.contentEditable = 'false'
   const updateDom = () => {
     const keys = Array.isArray(node.attrs.keys) ? node.attrs.keys : []
-    dom.textContent = labelFor(node.attrs.items ?? []) || String(node.attrs.rendered || `(${keys.join('; ')})`)
+    const label = labelFor(node.attrs.items ?? []) || String(node.attrs.rendered || `(${keys.join('; ')})`)
+    dom.replaceChildren(...citationLabelRuns(label).map(run => {
+      if (!run.tag) return document.createTextNode(run.text)
+      const element = document.createElement(run.tag)
+      element.textContent = run.text
+      return element
+    }))
     dom.title = keys.map((key: string) => `@${key}`).join('; ')
     dom.setAttribute('aria-label', `Edit citation ${keys.map((key: string) => `@${key}`).join(', ')}`)
     dom.dataset.dmId = String(node.attrs.id)
@@ -1833,7 +1840,7 @@ function citationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
   })
   return {
     dom,
-    stopEvent: (event) => event.target === dom,
+    stopEvent: (event) => event.target instanceof Node && dom.contains(event.target),
     update(next) {
       if (next.type !== node.type) return false
       node = next
