@@ -5156,6 +5156,10 @@ mod tests {
                     bytes: b"week,value\n1,2\n".to_vec(),
                 },
                 ProjectSeedFile {
+                    path: "data/README.md".into(),
+                    bytes: b"# Source notes".to_vec(),
+                },
+                ProjectSeedFile {
                     path: "figures/canopy.svg".into(),
                     bytes: b"<svg/>".to_vec(),
                 },
@@ -5174,10 +5178,6 @@ mod tests {
             seed_project_files_impl(
                 root.to_str().unwrap(),
                 &[ProjectSeedFile {
-                ProjectSeedFile {
-                    path: "data/README.md".into(),
-                    bytes: b"# Source notes".to_vec(),
-                },
                     path: "../outside.csv".into(),
                     bytes: Vec::new()
                 }],
