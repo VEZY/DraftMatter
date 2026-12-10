@@ -323,10 +323,14 @@ describe('DM-P1-GATE local project workflow', () => {
     const createDialog = container.querySelector<HTMLElement>('[role="dialog"][aria-labelledby="create-project-title"]')!
     expect(createDialog).not.toBeNull()
     const name = createDialog.querySelector<HTMLInputElement>('input')!
+    const authorName = createDialog.querySelector<HTMLInputElement>('input[autocomplete="name"]')!
+    expect(authorName.value).toBe('')
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
     await act(async () => {
       inputSetter?.call(name, 'Portable research article')
       name.dispatchEvent(new Event('input', { bubbles: true }))
+      inputSetter?.call(authorName, 'Remi Vezy')
+      authorName.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => createDialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
     await act(async () => createDialog.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))

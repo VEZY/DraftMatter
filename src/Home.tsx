@@ -189,11 +189,13 @@ function AppHome({
   onOpenAiLearn,
   onRegister,
   onOpenLegal,
-}: Pick<HomeProps, 'onOpenLocalPaper' | 'onOpenLocalProject' | 'onOpenLocalRecent' | 'onForgetLocalRecent' | 'onStartLocalCollaboration' | 'onNewLocalDraft' | 'onClonePaper' | 'localProjects' | 'localProblem' | 'onOpenExample' | 'onOpenBrowserDraft' | 'onOpenLearn' | 'onOpenAiLearn' | 'onOpenLanguages' | 'onOpenTutorial' | 'onRegister' | 'onOpenLegal'> & { onConnectAssistants: () => void }) {
+  onSettings,
+}: Pick<HomeProps, 'onOpenLocalPaper' | 'onOpenLocalProject' | 'onOpenLocalRecent' | 'onForgetLocalRecent' | 'onStartLocalCollaboration' | 'onNewLocalDraft' | 'onClonePaper' | 'localProjects' | 'localProblem' | 'onOpenExample' | 'onOpenBrowserDraft' | 'onOpenLearn' | 'onOpenAiLearn' | 'onOpenLanguages' | 'onOpenTutorial' | 'onRegister' | 'onOpenLegal' | 'onSettings'> & { onConnectAssistants: () => void }) {
   const session = useCollaborationSession()
   const [query, setQuery] = useState('')
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const hostedBrowser = !desktopHost.available && Boolean(session.serviceUrl)
+  const pendingAccount = session.state === 'pending-approval'
   const visibleProjects = useMemo(() => localProjects.filter((project) => (
     !normalizedQuery || `${project.name} ${project.root}`.toLocaleLowerCase().includes(normalizedQuery)
   )), [localProjects, normalizedQuery])
@@ -219,9 +221,12 @@ function AppHome({
           </label>
         )}
         {!hostedBrowser && <nav className="home-app-nav" aria-label="DraftMatter help">
+          <button className="home-link-button" onClick={() => onSettings?.('profile')}><Icon name="users" size={15} />Author profile</button>
+          {session.serviceUrl && !pendingAccount && <button className="home-link-button" onClick={() => void session.signIn()} disabled={session.state === 'signing-in'} title="Sign in to retrieve your saved author profile">Sign in</button>}
           {desktopHost.available && <button className="home-link-button" onClick={onConnectAssistants}><Icon name="spark" size={15} />AI connections</button>}
           <button className="home-link-button" onClick={scrollToSetup}><Icon name="settings" size={15} />Set up DraftMatter</button>
         </nav>}
+        {pendingAccount && <AccountMenu onSettings={() => onSettings?.('profile')} />}
             <DesktopUpdateButton />
       </header>
 
@@ -282,6 +287,7 @@ function AppHome({
               kicker="On this computer"
               title={normalizedQuery ? 'Search results' : 'Recent papers'}
               showActions={false}
+              canStartCollaboration={!pendingAccount}
             />
           </>
         ) : !hostedBrowser && (
@@ -307,9 +313,9 @@ function AppHome({
             </article>
             <article>
               <span><Icon name="users" size={19} /></span>
-              <div><h3>Account &amp; collaboration</h3><p>{session.serviceUrl ? 'A collaboration service is configured. Sign in to access shared papers.' : 'You are working locally. Add an account only when you need shared papers or browser collaboration.'}</p></div>
+              <div><h3>Account &amp; collaboration</h3><p>{pendingAccount ? 'Your account is awaiting an invitation for shared papers. Local writing and your author profile remain available.' : session.serviceUrl ? 'Sign in to retrieve your saved author profile and access shared papers. You can keep writing locally without an account.' : 'You are working locally. Add an account when you want to sync your author profile or work on shared papers.'}</p></div>
               <AlphaAccountNotice onOpenLegal={onOpenLegal} />
-              <div className="home-app-setup-actions">{session.serviceUrl && desktopHost.available && <button onClick={() => void session.signIn()} disabled={session.state === 'signing-in'}>Sign in</button>}{(!session.serviceUrl || import.meta.env.DEV) && <button onClick={() => document.getElementById('home-account-setup')?.querySelector<HTMLButtonElement>('.home-disclosure')?.click()}>Configure collaboration</button>}</div>
+              <div className="home-app-setup-actions">{session.serviceUrl && desktopHost.available && !pendingAccount && <button onClick={() => void session.signIn()} disabled={session.state === 'signing-in'}>Sign in</button>}{(!session.serviceUrl || import.meta.env.DEV) && <button onClick={() => document.getElementById('home-account-setup')?.querySelector<HTMLButtonElement>('.home-disclosure')?.click()}>Configure collaboration</button>}</div>
             </article>
           </div>
         </section>}
@@ -461,6 +467,7 @@ function LocalProjectsSection({
   kicker = 'Desktop',
   title = 'On this computer',
   showActions = true,
+  canStartCollaboration = true,
 }: {
   projects: LocalProjectRecent[]
   onOpen: (project: LocalProjectRecent) => void
@@ -473,6 +480,7 @@ function LocalProjectsSection({
   kicker?: string
   title?: string
   showActions?: boolean
+  canStartCollaboration?: boolean
 }) {
   return (
     <section className="home-local-projects" aria-labelledby="local-projects-title">
@@ -490,7 +498,7 @@ function LocalProjectsSection({
                 <span className="home-local-state">{project.collaboration ? 'Collaborative · linked' : 'Local only'}</span>
                 <Icon name="arrowRight" size={16} />
               </button>
-              {!project.collaboration && <button className="home-local-collaborate" onClick={() => onStartCollaboration(project)}><Icon name="users" size={14} />Start collaboration</button>}
+              {!project.collaboration && canStartCollaboration && <button className="home-local-collaborate" onClick={() => onStartCollaboration(project)}><Icon name="users" size={14} />Start collaboration</button>}
               <button className="home-local-forget" onClick={() => onForget(project)} aria-label={`Forget ${project.name} from recent projects`} title="Forget recent project"><Icon name="close" size={14} /></button>
             </div>
           ))}
@@ -527,7 +535,7 @@ export function Home(props: HomeProps) {
       <HomeSketchDefinitions />
       {(session.state === 'signing-in' || session.state === 'loading') && !session.profile
         ? <main className="home-route-status" role="status">Checking your account…</main>
-        : session.state === 'pending-approval'
+        : session.state === 'pending-approval' && !desktopHost.available
         ? <PendingAlphaHome onSettings={props.onSettings} onOpenLegal={props.onOpenLegal} />
         : session.profile
         ? <Catalogue {...props} onConnectAssistants={() => setAssistantConnectionsOpen(true)} />

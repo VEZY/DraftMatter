@@ -8,9 +8,10 @@ import { webcrypto } from 'node:crypto'
 import { prepareOidcAuthorization } from './collaboration/oidcBrowser'
 
 vi.mock('./App', () => ({
-  default: ({ initialExperience, startExampleTour, active = true, onOpenLanguages }: { initialExperience?: string; startExampleTour?: boolean; active?: boolean; onOpenLanguages?: () => void }) => <>
+  default: ({ initialExperience, startExampleTour, active = true, onOpenLanguages, onOpenAccountSettings }: { initialExperience?: string; startExampleTour?: boolean; active?: boolean; onOpenLanguages?: () => void; onOpenAccountSettings?: () => void }) => <>
     <div data-testid="editor" data-example-tour={startExampleTour ? 'open' : 'closed'} data-active={active}>{initialExperience ?? 'editor'}<input aria-label="Mock manuscript" defaultValue="Original draft" /></div>
     <button onClick={onOpenLanguages}>Mock language guide</button>
+    <button onClick={onOpenAccountSettings}>Mock account settings</button>
   </>,
 }))
 
@@ -282,6 +283,62 @@ describe('DraftMatter application entry', () => {
     expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
     expect(manuscript.value).toBe('Work still in progress')
     expect(editor.closest('[hidden]')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it.each(['/draft', '/?example=complete', '/tutorial'])('keeps unsaved manuscript state while visiting local author settings from %s', async (path) => {
+    window.history.replaceState({}, '', path)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<DraftMatterApplication />))
+    await waitFor(() => Boolean(container.querySelector('[data-testid="editor"]')))
+    const editor = container.querySelector<HTMLElement>('[data-testid="editor"]')!
+    const manuscript = container.querySelector<HTMLInputElement>('[aria-label="Mock manuscript"]')!
+    manuscript.value = 'Unsaved manuscript changes'
+    const open = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Mock account settings')!
+    await act(async () => open.click())
+    expect(window.location.pathname).toBe('/settings/profile')
+    expect(container.querySelector('h2')?.textContent).toBe('Author profile')
+    expect(editor.closest('[hidden]')).not.toBeNull()
+    expect(editor.dataset.active).toBe('false')
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/settings/security"]')!.click())
+    expect(container.textContent).toContain('Signing in is optional for local writing.')
+    const back = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Back to manuscript'))!
+    await act(async () => back.click())
+    expect(window.location.pathname + window.location.search).toBe(path)
+    expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
+    expect(manuscript.value).toBe('Unsaved manuscript changes')
+    expect(editor.closest('[hidden]')).toBeNull()
+    await act(async () => {
+      window.history.replaceState({}, '', '/settings/profile')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(editor.closest('[hidden]')).not.toBeNull()
+    await act(async () => {
+      window.history.replaceState({}, '', '/settings/data')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(container.textContent).toContain('Sign in to download your hosted account data')
+    await act(async () => {
+      window.history.replaceState({}, '', path)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
+    expect(manuscript.value).toBe('Unsaved manuscript changes')
+    expect(editor.closest('[hidden]')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it('opens local author settings from Home without signing in', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<DraftMatterApplication />))
+    const profile = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Author profile')!
+    await act(async () => profile.click())
+    expect(window.location.pathname).toBe('/settings/profile')
+    expect(container.querySelector('h2')?.textContent).toBe('Author profile')
+    expect(container.querySelector('[aria-label^="Account menu"]')).toBeNull()
+    expect(container.textContent).toContain('without an account')
     await act(async () => root.unmount())
   })
 

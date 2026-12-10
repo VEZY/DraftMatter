@@ -42,6 +42,12 @@ retained model output
 `
 
 describe('native HTML export', () => {
+  it('omits empty retained text displays while retaining the computed inline value', () => {
+    const html = renderNativeHtmlExport(cleanArticle.replace('retained model output', ''))
+    expect(html).not.toContain('<pre class="execution-output">')
+    expect(html).toContain('The fitted value was 0.94')
+  })
+
   it('embeds figures with escaped alt text and a spaced filename, retaining the hover title', () => {
     const path = 'figures/Growth (A).png'
     const html = renderNativeHtmlExport('Context.\n![Growth \\[A\\]](<figures/Growth (A).png> "A \\"quoted\\" title"){#fig-growth}\n: Response.\n', {

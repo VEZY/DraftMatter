@@ -1,0 +1,33 @@
+import { expect, test } from '@playwright/test'
+
+test('opens author settings without leaving a dialog or duplicating the manuscript', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('draftmatter.structured-source.v1', '# A local manuscript\n\nWork in progress.\n')
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  })
+  await page.goto('/draft')
+  const editor = page.getByRole('textbox', { name: 'Rendered manuscript editor' })
+  await expect(editor).toBeVisible()
+  await editor.evaluate(element => { element.dataset.settingsTestIdentity = 'same-editor' })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Review identity' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Author profile & affiliations…' }).click()
+  await expect(page).toHaveURL(/\/settings\/profile$/)
+  await expect(page.getByRole('heading', { name: 'Author profile', exact: true })).toBeVisible()
+  await expect(page.locator('[role="dialog"]')).toHaveCount(0)
+  await expect(page.locator('.draftmatter-editor-route')).toHaveAttribute('hidden', '')
+  await expect(page.locator('.draftmatter-editor-route')).toHaveAttribute('inert', '')
+  await expect(page.locator('[data-settings-test-identity="same-editor"]')).toHaveCount(1)
+  const duplicates = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(element => element.id).filter(Boolean)
+    return ids.filter((id, index) => ids.indexOf(id) !== index)
+  })
+  expect(duplicates).toEqual([])
+  await page.getByRole('button', { name: 'Back to manuscript' }).click()
+  await expect(page).toHaveURL(/\/draft$/)
+  await expect(editor).toBeVisible()
+  await expect(editor).toHaveAttribute('data-settings-test-identity', 'same-editor')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.ProseMirror p')).toContainText('Work in progress.')
+})

@@ -225,7 +225,7 @@ describe('portable output materialization', () => {
       result: result({
         artifacts: [],
         mime: [{
-          data: { [PUBLISHED_VALUE_MIME]: { version: 1, name: 'mean_area', value: 18.4, unit: 'cm²', formatting: { digits: 1 } } },
+          data: { 'text/plain': '\n', [PUBLISHED_VALUE_MIME]: { version: 1, name: 'mean_area', value: 18.4, unit: 'cm²', formatting: { digits: 1 } } },
           metadata: {},
         }],
       }),

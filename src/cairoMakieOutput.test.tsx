@@ -23,6 +23,26 @@ describe('CairoMakie retained output compatibility', () => {
     container.remove()
   })
 
+  it('hides an old empty text display while keeping published values available', async () => {
+    const value = encodeURIComponent(JSON.stringify({
+      version: 1, name: 'rate', value: 31.4, unit: '%', formatting: { digits: 1 }, rendered: '31.4 %',
+      provenance: { cellId: 'values', language: 'python', runHash: 'sha256:one', codeHash: 'sha256:code', environmentFingerprint: 'sha256:env', sessionGeneration: 1, executionSequence: 1, retainedOutputHashes: ['sha256:one'] },
+    }))
+    const source = `Result: {{rate}}.
+
+<!-- dm-output:start cell="values" run="sha256:one" -->
+<!-- dm-published-value data="${value}" -->
+
+~~~text
+
+~~~
+<!-- dm-output:end -->`
+    await act(async () => root.render(<StructuredManuscriptEditor source={source} onChange={vi.fn()} />))
+    expect(container.querySelector('.structured-output:not(.values-only)')).toBeNull()
+    expect(container.textContent).not.toContain('~~~text')
+    expect(container.textContent).toContain('31.4 %')
+  })
+
   it('renders a previously retained Makie HTML wrapper without exposing its base64 source', async () => {
     const source = `## Results
 

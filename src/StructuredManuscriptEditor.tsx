@@ -51,7 +51,7 @@ import { mountManuscriptLineNumbers } from './manuscriptLineNumbers'
 import type { PublicationByline } from './publicationMetadata'
 import { embeddedExecutionImageFromHtml, executionTableFromHtml, safeEmbeddedImageDataUrl } from './outputRenderer'
 import { isPipeTableSeparator, parseTableCaptionLine } from './tableSyntax'
-import { DESKTOP_RESULT_NOTE } from './retainedOutputPresentation'
+import { DESKTOP_RESULT_NOTE, retainedOutputBody } from './retainedOutputPresentation'
 import { crossReferenceChoices, groupedCrossReferenceChoices, type CrossReferenceChoice } from './crossReferencePicker'
 import { resolveSemanticReference } from './referenceIntegrity'
 import { isSafePortableLinkDestination } from './portableLink'
@@ -142,6 +142,18 @@ function withRetainedOutput(doc: ProseMirrorNode, from: number, to: number) {
   return { from, to }
 }
 
+function structuredHeadingText(node: ProseMirrorNode) {
+  const parts: string[] = []
+  node.descendants(child => {
+    // A proposed paragraph can share the heading's point anchor until it is
+    // accepted. It is body text, not part of the section's name.
+    if (child.type === manuscriptSchema.nodes.review_wording && child.attrs.prefix) return false
+    if (child.isLeaf) parts.push(child.textContent)
+    return true
+  })
+  return parts.join('')
+}
+
 function structuredBlockLabel(range: StructuredBlockRange) {
   const isSection = range.headingLevel !== undefined
   const nodeKind = range.node.type.name.replaceAll('_', ' ')
@@ -163,7 +175,7 @@ function structuredBlockLabel(range: StructuredBlockRange) {
   const preview = [range.node.textContent, range.node.attrs.alt, range.node.attrs.tex]
     .find((candidate) => typeof candidate === 'string' && candidate.trim())?.trim()
   return isSection
-    ? range.node.textContent || 'Untitled section'
+    ? structuredHeadingText(range.node) || 'Untitled section'
     : preview ? `${nodeKind} “${preview.slice(0, 54)}${preview.length > 54 ? '…' : ''}”` : nodeKind
 }
 
@@ -176,11 +188,7 @@ function isPanelManagedNode(node: ProseMirrorNode) {
       || attributes.output === 'values'
   }
   if (node.type !== manuscriptSchema.nodes.output_block) return false
-  return !String(node.attrs.markdown)
-    .replace(/^\s*<!-- dm-output:start[^>]*-->\s*/m, '')
-    .replace(/\s*<!-- dm-output:end -->\s*$/m, '')
-    .replace(/^\s*<!-- dm-published-value\b[^>]*-->\s*$/gm, '')
-    .trim()
+  return !retainedOutputBody(String(node.attrs.markdown))
 }
 
 function isSetupNode(node: ProseMirrorNode) {
@@ -315,6 +323,7 @@ export interface StructuredManuscriptEditorProps {
   onReviewContextMenu?: (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean; blockId?: string }) => void
   onReviewAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void
   onCommandRequest?: () => void
+  onLinkRequest?: () => void
   suggestionMode?: boolean
   suggestionAuthor?: { id: string; name: string }
   onSuggestionCapture?: (message: string, error?: boolean) => void
@@ -353,7 +362,7 @@ function outlineFor(document: ProseMirrorNode): StructuredOutlineItem[] {
     if (node.type === manuscriptSchema.nodes.heading) outline.push({
       id: String(node.attrs.id ?? `heading-${position}`),
       level: Number(node.attrs.level),
-      title: node.textContent || 'Untitled section',
+      title: structuredHeadingText(node) || 'Untitled section',
       position,
     })
     return true
@@ -1210,7 +1219,7 @@ function abstractParagraphDecorations(document: ProseMirrorNode) {
   document.forEach((node, offset, index) => {
     if (node.type !== manuscriptSchema.nodes.paragraph) {
       inAbstract = node.type === manuscriptSchema.nodes.heading && Number(node.attrs.level) === 2
-        && node.textContent.trim().toLocaleLowerCase() === 'abstract'
+        && structuredHeadingText(node).trim().toLocaleLowerCase() === 'abstract'
       return
     }
     if (!inAbstract) return
@@ -2792,14 +2801,6 @@ function footnoteDefinitionNodeView(initialNode: ProseMirrorNode, view: EditorVi
   }
 }
 
-function retainedOutputBody(markdown: string) {
-  return markdown
-    .replace(/^\s*<!-- dm-output:start[^>]*-->\s*/m, '')
-    .replace(/\s*<!-- dm-output:end -->\s*$/m, '')
-    .replace(/^\s*<!-- dm-published-value\b[^>]*-->\s*$/gm, '')
-    .trim()
-}
-
 function retainedMarkdownImage(markdown: string) {
   const match = markdown.match(/!\[([^\]]*)\]\((<[^>\r\n]+>|[^)\s]+)(?:\s+["'][^"']*["'])?\)\s*(?:\{([^}\r\n]+)\})?/)
   if (!match) return undefined
@@ -3590,7 +3591,8 @@ function headingNodeView(
   }
   const updateDom = () => {
     const sectionLabel = node.attrs.label ? String(node.attrs.label) : ''
-    const sectionTitle = node.textContent.trim().toLocaleLowerCase()
+    const headingText = structuredHeadingText(node)
+    const sectionTitle = headingText.trim().toLocaleLowerCase()
     const sourceAttributes = node.attrs.sourceAttributes ? String(node.attrs.sourceAttributes) : ''
     dom.dataset.dmId = String(node.attrs.id)
     dom.dataset.label = sectionLabel
@@ -3602,7 +3604,7 @@ function headingNodeView(
     } else {
       delete dom.dataset.sectionKind
     }
-    editorSubtitle.textContent = node.textContent || 'Untitled section'
+    editorSubtitle.textContent = headingText || 'Untitled section'
     if (heading.id !== sectionLabel) {
       if (sectionLabel) heading.id = sectionLabel
       else heading.removeAttribute('id')
@@ -3610,9 +3612,9 @@ function headingNodeView(
     edit.disabled = !isEditable()
     edit.setAttribute('aria-label', sectionLabel
       ? `Edit section ${sectionLabel} details`
-      : `Add a cross-reference label to ${node.textContent || 'this section'}`)
+      : `Add a cross-reference label to ${headingText || 'this section'}`)
     if (!editing) input.value = sectionLabel
-    updateObjectReferenceButton(references, view, sectionLabel, node.textContent || 'section')
+    updateObjectReferenceButton(references, view, sectionLabel, headingText || 'section')
     numbering.select.value = isExplicitlyUnnumbered(sourceAttributes) ? 'unnumbered' : 'numbered'
     numbering.select.disabled = !isEditable()
     updateSave()
@@ -4314,6 +4316,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   onReviewContextMenu,
   onReviewAnchorSelect,
   onCommandRequest,
+  onLinkRequest,
   suggestionMode = false,
   suggestionAuthor = { id: 'dm-local-author', name: 'Local author' },
   onSuggestionCapture,
@@ -4371,6 +4374,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const onReviewContextMenuRef = useRef(onReviewContextMenu)
   const onReviewAnchorSelectRef = useRef(onReviewAnchorSelect)
   const onCommandRequestRef = useRef(onCommandRequest)
+  const onLinkRequestRef = useRef(onLinkRequest)
   const suggestionModeRef = useRef(suggestionMode)
   const suggestionAuthorRef = useRef(suggestionAuthor)
   const onSuggestionCaptureRef = useRef(onSuggestionCapture)
@@ -4421,6 +4425,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   onReviewContextMenuRef.current = onReviewContextMenu
   onReviewAnchorSelectRef.current = onReviewAnchorSelect
   onCommandRequestRef.current = onCommandRequest
+  onLinkRequestRef.current = onLinkRequest
   suggestionModeRef.current = suggestionMode
   suggestionAuthorRef.current = suggestionAuthor
   onSuggestionCaptureRef.current = onSuggestionCapture
@@ -6092,6 +6097,13 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       handleTextInput: (editor, from, to, text) => (from !== to && replaceAcrossWording(editor, text)) || typeMarkdown(editor, from, to, text),
       handleKeyDown: (editorView, event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k'
+          && !event.altKey && !event.shiftKey && !event.isComposing && !readOnlyRef.current
+          && onLinkRequestRef.current
+          && !(event.target instanceof Element && event.target.closest('input,textarea,select,.cm-editor,[role="dialog"]'))) {
+          onLinkRequestRef.current()
+          return true
+        }
         const { selection, doc } = editorView.state
         if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
           && !readOnlyRef.current && ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(event.key)

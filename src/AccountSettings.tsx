@@ -40,18 +40,21 @@ export function AccountMenu({ onSettings }: { onSettings?: () => void }) {
 
 const sections = {profile: 'Author profile', security: 'Password and connections', data: 'My account data'} as const
 
-export function AccountSettings({section, navigate, onHome}: {
+export function AccountSettings({section, navigate, onHome, onBackToManuscript}: {
   section: SettingsSection
   navigate: (section: SettingsSection) => void
   onHome: () => void
+  onBackToManuscript?: () => void
 }) {
   const session = useCollaborationSession()
+  const signedIn = Boolean(session.accountIdentity || session.accountClient || session.profile)
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus() }, [section])
   return <main className="home-catalogue home-app-home">
     <header className="home-catalogue-bar">
       <a className="home-brand" href="/" onClick={event => { event.preventDefault(); onHome() }}><img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" /><span>DraftMatter</span></a>
-      <AccountMenu onSettings={() => navigate('profile')} />
+      {onBackToManuscript && <button className="home-link-button" onClick={onBackToManuscript}><span aria-hidden="true">←</span>Back to manuscript</button>}
+      {signedIn && <AccountMenu onSettings={() => navigate('profile')} />}
     </header>
     <div className="dm-settings">
       <h1>Settings</h1>
@@ -64,9 +67,9 @@ export function AccountSettings({section, navigate, onHome}: {
           }}>{sections[key]}</a>)}</nav>
         <section className="dm-settings-content">
           <h2 tabIndex={-1} ref={title}>{sections[section]}</h2>
-          {section === 'profile' && <AuthorProfileSettings />}
-          {section === 'data' && <AccountDataControls />}
-          {section === 'security' && (session.accountUrl ? <div className="settings-fields settings-security">
+          {section === 'profile' && <>{!signedIn && <AccountSignInNotice purpose="Sign in to retrieve your saved author profile and keep it available on your other devices. You can also use an author profile on this device without an account." />}<AuthorProfileSettings /></>}
+          {section === 'data' && (signedIn ? <AccountDataControls /> : <AccountSignInNotice purpose="Sign in to download your hosted account data or close your account. Your local projects stay on this device." />)}
+          {section === 'security' && (!signedIn ? <AccountSignInNotice purpose="Sign in to manage your password, connected accounts and signed-in devices. Signing in is optional for local writing." /> : session.accountUrl ? <div className="settings-fields settings-security">
             {session.accountIdentity?.email && <p>Signed in as <strong>{session.accountIdentity.email}</strong></p>}
             {desktopHost.available ? <a href={new URL('account-security/signing-in', session.accountUrl).href} target="_blank" rel="noreferrer">Change password</a>
               : <button onClick={() => void session.changePassword?.()}>Change password</button>}
@@ -80,6 +83,17 @@ export function AccountSettings({section, navigate, onHome}: {
       </div>
     </div>
   </main>
+}
+
+function AccountSignInNotice({ purpose }: { purpose: string }) {
+  const session = useCollaborationSession()
+  return <div className="settings-fields settings-sign-in">
+    <p>{purpose}</p>
+    {session.serviceUrl
+      ? <button onClick={() => void session.signIn()} disabled={session.state === 'signing-in' || session.state === 'loading'}>{session.state === 'signing-in' ? 'Signing in…' : 'Sign in'}</button>
+      : <p>A connected account can be configured from the home page whenever you need it.</p>}
+    {session.error && <p role="alert">{session.error}</p>}
+  </div>
 }
 
 function AccountDataControls() {

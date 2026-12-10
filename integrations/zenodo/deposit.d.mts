@@ -1,4 +1,5 @@
 export interface Paper {
+  projectArchive?: string
   html: string
   title: string
   authors: Array<string | { name: string; orcid?: string; affiliations?: string[] }>

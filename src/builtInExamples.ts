@@ -24,7 +24,7 @@ const legacy = exampleFiles(
 export const inspectableExample = {
   source,
   ...exampleFiles(
-    import.meta.glob<string>('../examples/draftmatter-software-paper/{data/*.csv,data/README.md,figures/*.svg,README.md}', { eager: true, import: 'default', query: '?raw' }),
+    import.meta.glob<string>('../examples/draftmatter-software-paper/{data/*.csv,data/README.md,figures/*.svg,README.md,Project.toml}', { eager: true, import: 'default', query: '?raw' }),
     inspectableRoot, references,
   ),
 }

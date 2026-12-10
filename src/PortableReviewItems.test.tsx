@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import identicalSource from './fixtures/portable/25-review-identical.qmd?raw'
 import { PortableReviewItems } from './PortableReviewItems'
 import { parseReviewMarkup } from './reviewMarkup'
-import { createReviewThread } from './reviewOperations'
+import { appendReviewThreadMessage, createReviewThread } from './reviewOperations'
 import { projectPortableReviewSource } from './reviewProjector'
 import { CollaborativeDocument, syncCollaborativeDocuments } from './sharedEditor/collaboration'
 import { projectCollaborationPortableSource } from './sharedEditor/collaborationCheckpoint'
@@ -379,6 +379,44 @@ describe('portable review panel items', () => {
     expect(thread.messages).toEqual(['First line\nSecond line'])
     expect(thread.anchorContext?.quote).toBe('target phrase')
     expect(container.querySelector('.portable-comment-composer')).toBeNull()
+  })
+
+  it.each([
+    ['metaKey', 0], ['ctrlKey', 0], ['metaKey', 1], ['ctrlKey', 1],
+  ] as const)('saves message %s/%i with the edit shortcut without submitting ordinary typing', async (modifier, position) => {
+    const manuscript = '# Results\n\nA target phrase.\n'
+    const created = createReviewThread(manuscript, {
+      start: manuscript.indexOf('target phrase'), end: manuscript.indexOf('target phrase') + 'target phrase'.length,
+      author: { id: 'dm-local-author', name: 'Author' }, message: 'Original comment',
+    })
+    const source = appendReviewThreadMessage(created.document, created.thread.id, {
+      authorId: 'dm-local-author', message: 'Original reply',
+    }).document.source
+    const apply = vi.fn()
+    await act(async () => root.render(<PortableReviewItems source={source} onApply={apply} />))
+    const edits = [...container.querySelectorAll('button')].filter(item => item.textContent === 'Edit')
+    await click(edits[position])
+    const textarea = container.querySelector<HTMLTextAreaElement>('[aria-label="Edit message"]')!
+    expect(textarea.getAttribute('aria-keyshortcuts')).toBe('Meta+Enter Control+Enter')
+
+    await input(textarea, '  ')
+    expect((await keydown(textarea, { key: 'Enter', [modifier]: true })).defaultPrevented).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+
+    await input(textarea, 'Revised message\nWith another line')
+    expect((await keydown(textarea, { key: 'Enter' })).defaultPrevented).toBe(false)
+    expect((await keydown(textarea, { key: 'Enter', [modifier]: true, isComposing: true })).defaultPrevented).toBe(false)
+    expect(apply).not.toHaveBeenCalled()
+
+    expect((await keydown(textarea, { key: 'Enter', [modifier]: true })).defaultPrevented).toBe(true)
+    expect(apply).toHaveBeenCalledTimes(1)
+    const thread = parseReviewMarkup(apply.mock.calls[0][0]).threads[0]
+    expect(thread.messages).toEqual(position === 0
+      ? ['Revised message\nWith another line', 'Original reply']
+      : ['Original comment', 'Revised message\nWith another line'])
+    expect(thread.anchorContext?.quote).toBe('target phrase')
+    expect(apply.mock.calls[0][1]).toBe('Comment updated')
+    expect(container.querySelector('[aria-label="Edit message"]')).toBeNull()
   })
 
   it('preserves an exact whitespace selection and refuses to silently relocate a stale selection', async () => {

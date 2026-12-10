@@ -49,7 +49,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const [browserDraftIsNew, setBrowserDraftIsNew] = useState(false)
   const [assistantConnectionsOpen, setAssistantConnectionsOpen] = useState(false)
   const legalReturnRouteRef = useRef<ApplicationRoute>({ destination: 'home' })
-  const languagesReturnRouteRef = useRef<ApplicationRoute | null>(null)
+  const editorReturnRouteRef = useRef<ApplicationRoute | null>(null)
 
   useEffect(() => {
     let active = true
@@ -57,21 +57,22 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
     const onPopState = async () => {
       const navigation = ++latestNavigation
       const destination = parseApplicationRoute(window.location)
-      const returningToPaper = route.destination === 'languages' && languagesReturnRouteRef.current
-        && applicationRoutePath(destination) === applicationRoutePath(languagesReturnRouteRef.current)
-      const openingGuide = destination.destination === 'languages' && isEditorRoute(route)
-      const canLeave = returningToPaper || openingGuide ? true : await saveBeforeLeaveRef.current?.()
+      const returningToPaper = ['languages', 'settings'].includes(route.destination) && editorReturnRouteRef.current
+        && applicationRoutePath(destination) === applicationRoutePath(editorReturnRouteRef.current)
+      const openingEditorOverlay = ['languages', 'settings'].includes(destination.destination) && isEditorRoute(route)
+      const changingSettingsSection = route.destination === 'settings' && destination.destination === 'settings' && editorReturnRouteRef.current
+      const canLeave = returningToPaper || openingEditorOverlay || changingSettingsSection ? true : await saveBeforeLeaveRef.current?.()
       if (!active || navigation !== latestNavigation) return
       if (canLeave === false) {
         window.history.pushState({}, '', applicationRoutePath(route))
         return
       }
-      if (openingGuide) languagesReturnRouteRef.current = route
-      if (!returningToPaper && !openingGuide) {
+      if (openingEditorOverlay) editorReturnRouteRef.current = route
+      if (!returningToPaper && !openingEditorOverlay && !changingSettingsSection) {
         setLaunch(null)
         setLocalLaunch(null)
         setStartCollaborationRoot('')
-        languagesReturnRouteRef.current = null
+        editorReturnRouteRef.current = null
       }
       setRoute(destination)
     }
@@ -94,15 +95,37 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   }
 
   const openLanguages = () => {
-    languagesReturnRouteRef.current = isEditorRoute(route) ? route : null
+    editorReturnRouteRef.current = isEditorRoute(route) ? route : null
     navigate({ destination: 'languages' })
   }
 
-  const languagesOverEditor = route.destination === 'languages' && languagesReturnRouteRef.current !== null
-  const editorRoute = languagesOverEditor ? languagesReturnRouteRef.current! : route
-  const withLanguageGuide = (editor: ReactNode) => <>
-    <div className="draftmatter-editor-route" hidden={languagesOverEditor} inert={languagesOverEditor}>{editor}</div>
-    {languagesOverEditor && <ProgrammingLanguages backLabel="Back to manuscript" onBack={() => navigate(languagesReturnRouteRef.current!)} />}
+  const openAccountSettings = () => {
+    editorReturnRouteRef.current = isEditorRoute(route) ? route : null
+    navigate({ destination: 'settings', section: 'profile' })
+  }
+
+  const languagesOverEditor = route.destination === 'languages' && editorReturnRouteRef.current !== null
+  const settingsOverEditor = route.destination === 'settings' && editorReturnRouteRef.current !== null
+  const editorOverlayOpen = languagesOverEditor || settingsOverEditor
+  const editorRoute = editorOverlayOpen ? editorReturnRouteRef.current! : route
+  const leaveSettingsForHome = async () => {
+    if (settingsOverEditor && await saveBeforeLeaveRef.current?.() === false) return
+    editorReturnRouteRef.current = null
+    setLaunch(null)
+    setLocalLaunch(null)
+    setStartCollaborationRoot('')
+    navigate({ destination: 'home' })
+  }
+  const settings = () => <AccountSettings
+    section={route.destination === 'settings' ? route.section : 'profile'}
+    navigate={section => navigate({ destination: 'settings', section })}
+    onHome={() => void leaveSettingsForHome()}
+    onBackToManuscript={settingsOverEditor ? () => navigate(editorReturnRouteRef.current!) : undefined}
+  />
+  const withEditorOverlay = (editor: ReactNode) => <>
+    <div className="draftmatter-editor-route" hidden={editorOverlayOpen} inert={editorOverlayOpen}>{editor}</div>
+    {languagesOverEditor && <ProgrammingLanguages backLabel="Back to manuscript" onBack={() => navigate(editorReturnRouteRef.current!)} />}
+    {settingsOverEditor && settings()}
   </>
 
   const openDraft = (nextLaunch: CollaborationProjectLaunch) => {
@@ -145,7 +168,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const home = (preferredWorkspaceId?: string) => (
     <>
       <Home
-        onSettings={(section = 'profile') => navigate({ destination: 'settings', section })}
+        onSettings={(section = 'profile') => { editorReturnRouteRef.current = null; navigate({ destination: 'settings', section }) }}
         preferredWorkspaceId={preferredWorkspaceId}
         onOpenDraft={openDraft}
         onNewDraft={() => { setNewDraftLocation('collaborative'); setNewDraftOpen(true) }}
@@ -224,12 +247,9 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   if (!desktopHost.available && session.serviceUrl && !session.profile
     && ['browser-editor', 'local-editor', 'tutorial', 'example'].includes(editorRoute.destination)) return home()
 
-  if (route.destination === 'settings') {
-    if (!session.profile && session.state !== 'pending-approval') return home()
-    return <AccountSettings section={route.section} navigate={section => navigate({ destination: 'settings', section })} onHome={() => navigate({ destination: 'home' })} />
-  }
+  if (route.destination === 'settings' && !settingsOverEditor) return settings()
 
-  if (session.state === 'pending-approval') return home()
+  if (session.state === 'pending-approval' && !(desktopHost.available && ['local-editor', 'example', 'tutorial', 'browser-editor'].includes(editorRoute.destination))) return home()
 
   if (session.pendingInvitation || route.destination === 'invitation') {
     return <InvitationEntry onOpenDraft={openDraft} onBack={() => navigate({ destination: 'home' })} onOpenLegal={openLegal} />
@@ -237,7 +257,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
 
   if (editorRoute.destination === 'collaborative-editor') {
     if (launch) {
-      return withLanguageGuide(<App active={!languagesOverEditor} saveBeforeLeaveRef={saveBeforeLeaveRef} collaborationLaunch={launch} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onNavigateHome={() => { setLaunch(null); navigate({ destination: 'home', workspaceId: launch.workspaceId }) }} />)
+      return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} collaborationLaunch={launch} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setLaunch(null); navigate({ destination: 'home', workspaceId: launch.workspaceId }) }} />)
     }
     if (!session.profile) {
       return home()
@@ -249,10 +269,10 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   if (editorRoute.destination === 'local-editor') {
     if (!localLaunch && desktopHost.available && editorRoute.localProjectId !== 'open') return <main className="home-route-status" role="status">Opening manuscript…</main>
     if (!localLaunch) return <main className="home-route-status"><section><h1>Open the local project from Home</h1><p>DraftMatter needs permission to read a project folder on this computer.</p><button onClick={() => navigate({ destination: 'home' })}>Return to Home</button></section></main>
-    return withLanguageGuide(<App active={!languagesOverEditor} key={localLaunch.project.root} saveBeforeLeaveRef={saveBeforeLeaveRef} desktopProjectLaunch={localLaunch.project} selectedManuscriptPath={localLaunch.selectedPath} startCollaborationOnMount={startCollaborationRoot === localLaunch.project.root} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onNavigateHome={() => { setLocalProjects(readLocalProjectRecents(localStorage)); setStartCollaborationRoot(''); setLocalLaunch(null); navigate({ destination: 'home' }) }} />)
+    return withEditorOverlay(<App active={!editorOverlayOpen} key={localLaunch.project.root} saveBeforeLeaveRef={saveBeforeLeaveRef} desktopProjectLaunch={localLaunch.project} selectedManuscriptPath={localLaunch.selectedPath} startCollaborationOnMount={startCollaborationRoot === localLaunch.project.root} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setLocalProjects(readLocalProjectRecents(localStorage)); setStartCollaborationRoot(''); setLocalLaunch(null); navigate({ destination: 'home' }) }} />)
   }
 
-  if (editorRoute.destination === 'example') return withLanguageGuide(<App active={!languagesOverEditor} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onNavigateHome={() => navigate({ destination: 'home' })} />)
+  if (editorRoute.destination === 'example') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => navigate({ destination: 'home' })} />)
   if (route.destination === 'learn') return <Learn onBack={() => navigate({ destination: 'home' })} onStartTour={() => !desktopHost.available && session.serviceUrl ? window.location.assign('/demo?tour=1') : navigate({ destination: 'tutorial' })} />
   if (route.destination === 'learn-ai') return (
     <>
@@ -261,8 +281,8 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
     </>
   )
   if (route.destination === 'languages' && !languagesOverEditor) return <ProgrammingLanguages onBack={() => navigate({ destination: 'home' })} />
-  if (editorRoute.destination === 'tutorial') return withLanguageGuide(<App active={!languagesOverEditor} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" startExampleTour onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onNavigateHome={() => navigate({ destination: 'home' })} />)
-  if (editorRoute.destination === 'browser-editor') return withLanguageGuide(<App active={!languagesOverEditor} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience={browserDraftIsNew ? 'browser-new' : undefined} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onNavigateHome={() => { setBrowserDraftIsNew(false); navigate({ destination: 'home' }) }} />)
+  if (editorRoute.destination === 'tutorial') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" startExampleTour onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => navigate({ destination: 'home' })} />)
+  if (editorRoute.destination === 'browser-editor') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience={browserDraftIsNew ? 'browser-new' : undefined} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setBrowserDraftIsNew(false); navigate({ destination: 'home' }) }} />)
 
   return home(route.destination === 'home' ? route.workspaceId : undefined)
 }

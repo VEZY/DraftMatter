@@ -21,9 +21,9 @@ vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
 vi.mock('@tauri-apps/plugin-deep-link', () => deepLink)
 
 vi.mock('./App', () => ({
-  default: ({ collaborationLaunch, saveBeforeLeaveRef }: AppProps) => {
+  default: ({ collaborationLaunch, saveBeforeLeaveRef, onOpenAccountSettings }: AppProps) => {
     useImperativeHandle(saveBeforeLeaveRef, () => saveBeforeLeave)
-    return <div data-testid="editor">{collaborationLaunch?.projectId ?? 'no launch'}</div>
+    return <><div data-testid="editor">{collaborationLaunch?.projectId ?? 'no launch'}</div><button onClick={onOpenAccountSettings}>Mock account settings</button></>
   },
 }))
 
@@ -81,6 +81,29 @@ describe('DraftMatter desktop launch handoff', () => {
     expect(container.querySelector('[data-testid="editor"]')?.textContent).toBe('canopy')
     expect(deepLink.onOpenUrl).toHaveBeenCalledOnce()
 
+    await act(async () => root.unmount())
+  })
+
+  it('preserves the mounted editor in settings and guards leaving it for Home', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<DraftMatterApplication />))
+    await flush()
+    const editor = container.querySelector('[data-testid="editor"]')!
+    const open = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Mock account settings')!
+    await act(async () => open.click())
+    expect(window.location.pathname).toBe('/settings/profile')
+    expect(editor.closest('[hidden]')).not.toBeNull()
+    saveBeforeLeave.mockResolvedValue(false)
+    await act(async () => container.querySelector<HTMLAnchorElement>('.home-brand')!.click())
+    expect(window.location.pathname).toBe('/settings/profile')
+    expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
+    const back = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Back to manuscript'))!
+    await act(async () => back.click())
+    expect(window.location.pathname).toBe('/workspace/forest/project/canopy')
+    expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
+    expect(editor.closest('[hidden]')).toBeNull()
+    expect(saveBeforeLeave).toHaveBeenCalledTimes(1)
     await act(async () => root.unmount())
   })
 

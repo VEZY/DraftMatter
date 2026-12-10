@@ -488,7 +488,12 @@ export function PortableReviewItems({
                   event.preventDefault()
                   reviseMessage(item.id, index, edit.original, edit.text.trim())
                 }}>
-                  <textarea autoFocus aria-label="Edit message" value={edit.text} onChange={event => setEditing({ ...edit, text: event.target.value })} />
+                  <textarea autoFocus aria-label="Edit message" aria-keyshortcuts="Meta+Enter Control+Enter" value={edit.text} onChange={event => setEditing({ ...edit, text: event.target.value })} onKeyDown={event => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      if (edit.text.trim()) event.currentTarget.form?.requestSubmit()
+                    }
+                  }} />
                   <div className="portable-thread-actions"><button type="submit" disabled={!edit.text.trim()}>Save</button>
                     <button type="button" onClick={() => setEditing(undefined)}>Cancel</button></div>
                 </form> : <>

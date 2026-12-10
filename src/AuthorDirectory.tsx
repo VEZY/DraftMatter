@@ -1,38 +1,66 @@
-import { useEffect, useState } from 'react'
-import { useCollaborationSession } from './collaboration/sessionContext'
+import { useEffect, useRef, useState } from 'react'
+import { useCollaborationSession, useOptionalCollaborationSession } from './collaboration/sessionContext'
 import type { DirectoryAuthor } from './collaboration/serviceClient'
+import { usePublicationProfile } from './usePublicationProfile'
+import { readLocalPublicationName } from './publicationProfile'
 
 export function AuthorProfileSettings() {
-  const {accountClient: client, accountIdentity: profile, serviceUrl} = useCollaborationSession()
-  const [record, setRecord] = useState<DirectoryAuthor | null>()
-  const [error,setError] = useState('')
-  const [busy,setBusy] = useState(false)
+  const session = useOptionalCollaborationSession()
+  const author = usePublicationProfile()
+  const [name, setName] = useState('')
+  const [orcid, setOrcid] = useState('')
+  const [affiliations, setAffiliations] = useState('')
+  const [published, setPublished] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const edited = useRef(false)
+  const formIdentity = useRef(author.identityKey)
   useEffect(() => {
-    let active = true
-    if (client) void client.authorProfile().then(value => { if (active) setRecord(value) }).catch(() => { if (active) setError('Could not load your profile.') })
-    return () => { active = false }
-  }, [client])
-  if (!client) return <p>Your author profile is unavailable for this connection.</p>
+    if (formIdentity.current !== author.identityKey) {
+      formIdentity.current = author.identityKey
+      edited.current = false
+      setNotice('')
+    }
+    if (edited.current) return
+    setName(author.profile?.name ?? session?.accountIdentity?.displayName ?? session?.profile?.displayName ?? (author.connected || author.loading ? '' : readLocalPublicationName(localStorage)))
+    setOrcid(author.profile?.orcid ?? '')
+    setAffiliations(author.profile?.affiliations.join('\n') ?? '')
+    setPublished(author.published)
+  }, [author.identityKey, author.profile?.name, author.profile?.orcid, author.profile?.affiliations.join('\n'), author.published, author.connected, author.loading, session?.accountIdentity?.displayName, session?.profile?.displayName])
   return <div className="settings-fields">
-    {record === undefined && !error && <p role="status">Loading your author profile…</p>}
-    {record !== undefined && <form onSubmit={async event => {
+    <p>Your publication name, ORCID and affiliations are used to fill the author details in new papers. You can adjust them for each paper; existing manuscripts keep their current author information.</p>
+    <p>{author.connected
+      ? 'This profile is saved with your DraftMatter account and copied to this device for offline use.'
+      : 'This profile is stored on this device. You can write locally without an account.'}</p>
+    {author.loading && <p role="status">Loading your author profile…</p>}
+    <form onSubmit={async event => {
       event.preventDefault()
-      const fields = new FormData(event.currentTarget)
       setBusy(true)
+      setNotice('')
       try {
-        setRecord(await client.saveAuthorProfile({name: String(fields.get('name')), orcid: String(fields.get('orcid')), affiliations: String(fields.get('affiliations')).split('\n')}, fields.has('published')))
-        setError('Profile saved.')
-      } catch { setError('Could not save your profile. Check the name, ORCID and affiliations.') }
+        const saved = await author.save({ name, orcid, affiliations: affiliations.split('\n') }, published)
+        edited.current = false
+        setName(saved.name)
+        setOrcid(saved.orcid ?? '')
+        setAffiliations(saved.affiliations.join('\n'))
+        setNotice(author.connected ? 'Profile saved to your account and this device.' : 'Profile saved on this device.')
+      } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not save your profile.') }
       finally { setBusy(false) }
     }}>
-      <label>Publication name<input required name="name" defaultValue={record?.details.name ?? profile?.displayName}/></label>
-      <label>ORCID (optional)<input name="orcid" defaultValue={record?.details.orcid}/></label>
-      <label>Affiliations (one per line)<textarea name="affiliations" defaultValue={record?.details.affiliations.join('\n')}/></label>
-      <label><input type="checkbox" name="published" defaultChecked={record?.published}/> Publish my author profile</label>
-      <p>Anyone can view your publication name, ORCID and affiliations. Co-authors can add them to a paper’s author list. Unpublishing preserves details already copied into papers.</p>
-      <button disabled={busy}>Save profile</button>
-      {record?.published && <a href={serviceUrl + '/api/authors/' + record.id} target="_blank" rel="noreferrer">View public author page</a>}
-    </form>}{error && <p role="status">{error}</p>}</div>
+      <label>Publication name<input required name="name" value={name} onChange={event => { edited.current = true; setName(event.target.value) }} disabled={busy || author.loading || !author.canSave} autoComplete="name" maxLength={240}/></label>
+      <label>ORCID (optional)<input name="orcid" value={orcid} onChange={event => { edited.current = true; setOrcid(event.target.value) }} disabled={busy || author.loading || !author.canSave} placeholder="0000-0000-0000-0000" autoComplete="off"/></label>
+      <label>Affiliations (optional, one per line)<textarea name="affiliations" value={affiliations} onChange={event => { edited.current = true; setAffiliations(event.target.value) }} disabled={busy || author.loading || !author.canSave} rows={3} placeholder={'Institute A, Department of Biology, Paris, France\nUniversity B, Department of Ecology, Berlin, Germany'}/></label>
+      <p>Include the department, city and country in each affiliation.</p>
+      {author.connected && <>
+        <label><input type="checkbox" name="published" checked={published} onChange={event => { edited.current = true; setPublished(event.target.checked) }} disabled={busy || author.loading || !author.canSave}/> Publish my author profile</label>
+        <p>Anyone can view your publication name, ORCID and affiliations. Co-authors can add them to a paper’s author list. Unpublishing preserves details already copied into papers.</p>
+      </>}
+      <button disabled={busy || author.loading || !author.canSave || !name.trim()}>{busy ? 'Saving…' : 'Save profile'}</button>
+      {author.publicUrl && <a href={author.publicUrl} target="_blank" rel="noreferrer">View public author page</a>}
+    </form>
+    {author.error && <p role="status">{author.error} <button type="button" onClick={() => void author.refresh()}>Retry</button></p>}
+    {notice && <p role="status">{notice}</p>}
+  </div>
 }
 
 export function AuthorDirectorySearch({onAdd}: {onAdd: (author: DirectoryAuthor) => void}) {

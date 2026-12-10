@@ -16,12 +16,14 @@ export function isExplicitlyUnnumbered(sourceAttributes: unknown) {
   return /(?:^|\s)\.unnumbered(?:\s|$)/.test(String(sourceAttributes ?? ''))
 }
 
-function retainedOutputBody(markdown: string) {
-  return markdown
+export function retainedOutputBody(markdown: string) {
+  const body = markdown
     .replace(/^\s*<!-- dm-output:start[^>]*-->\s*/m, '')
     .replace(/\s*<!-- dm-output:end -->\s*$/m, '')
     .replace(/^\s*<!-- dm-published-value\b[^>]*-->\s*$/gm, '')
     .trim()
+  // Earlier kernels retained an empty plain-text display after publishing values.
+  return /^(~{3,}|`{3,})text[ \t]*\r?\n\s*\1$/.test(body) ? '' : body
 }
 
 function imagePresentation(body: string): RetainedOutputPresentation | undefined {

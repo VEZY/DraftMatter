@@ -190,6 +190,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
         index += 1
       }
       if (index < lines.length) index += 1
+      if (insideRetainedOutput && !code.join('\n').trim()) continue
       const language = safeId(fence[2] || 'text')
       append(insideRetainedOutput
         ? `<pre class="execution-output"><samp>${escapeHtml(code.join('\n'))}</samp></pre>`

@@ -5,9 +5,10 @@ import { useZenodoConnection } from './ZenodoConnection'
 import { publishedPdfUrl, type PublicationAuthor } from './publicationMetadata'
 import { Icon } from './Icon'
 import { PublicationFrame } from './PublicationFrame'
+import { publicationArchive, type PublicationFile } from './zenodoProjectFiles'
 import './zenodoPublication.css'
 
-export interface SandboxPaper { title: string; authors: PublicationAuthor[]; html: string }
+export interface SandboxPaper { files: PublicationFile[]; title: string; authors: PublicationAuthor[]; html: string }
 
 export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { client?: CollaborationServiceClient; paper: SandboxPaper; close: () => void; onPublished: (doi: string) => void }) {
   const modal = useRef<HTMLDialogElement>(null)
@@ -21,6 +22,8 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
   const [localConnected, setConnected] = useState(false)
   const connected = client ? hosted.status?.connected : localConnected
   const [allowOfflineReader, setAllowOfflineReader] = useState(false)
+  const [excluded, setExcluded] = useState(new Set<string>())
+  const selected = paper.files.filter(file => !excluded.has(file.path))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<PublishedPreprint>()
@@ -43,10 +46,12 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
     setBusy(true)
     setError('')
     try {
+      const {html, title, authors} = paper
+      const submission = {html, title, authors, projectArchive: await publicationArchive(selected)}
       let data: PublishedPreprint
-      if (client) data = await client.publishPreprint(paper)
+      if (client) data = await client.publishPreprint(submission)
       else {
-        const response = await fetch('/api/zenodo/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...paper, allowOfflineReader }) })
+        const response = await fetch('/api/zenodo/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...submission, allowOfflineReader }) })
         const payload = await response.json()
         if (!response.ok) throw Error(payload.error)
         data = payload
@@ -77,6 +82,23 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
           <div><dt>Files</dt><dd>PDF and HTML with embedded figures</dd></div>
           <div><dt>Access</dt><dd>Public · CC BY 4.0</dd></div>
         </dl>
+        <fieldset className="zenodo-files" disabled={busy}>
+          <legend>Project files</legend>
+          <p>Checked files will be public in <code>project.zip</code>. Hints are estimates. Other files may also be needed to rerun the paper.</p>
+          <div className="zenodo-selection"><span aria-live="polite">{selected.length} of {paper.files.length} selected</span>
+            <button type="button" onClick={() => setExcluded(excluded.size ? new Set() : new Set(paper.files.map(file => file.path)))}>{excluded.size ? 'Select all' : 'Clear selection'}</button>
+          </div>
+          <div className="zenodo-file-list">{paper.files.map(file => <label key={file.path}>
+            <input type="checkbox" checked={!excluded.has(file.path)} onChange={event => {
+              const next = new Set(excluded)
+              if (event.target.checked) next.delete(file.path)
+              else next.add(file.path)
+              setExcluded(next)
+            }} />
+            <span>{file.path}{file.hint && <small>{file.hint}</small>}</span>
+          </label>)}</div>
+          {paper.files.some(file => file.hint && excluded.has(file.path)) && <p role="status">Some suggested files are excluded. Readers may need them to rerun the paper.</p>}
+        </fieldset>
         <details className="zenodo-preview"><summary><Icon name="eye" size={16} />Preview manuscript<Icon name="chevronDown" size={14} /></summary>
           <PublicationFrame title="Publication preview" source={paper.html} />
         </details>

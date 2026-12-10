@@ -2,8 +2,10 @@
 
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { saveSavedPublicationProfile } from './publicationProfile'
+import { updatePublicationAuthorDetails } from './publicationMetadata'
 
 describe('focused authoring workspace', () => {
   let container: HTMLDivElement
@@ -94,5 +96,68 @@ describe('focused authoring workspace', () => {
     expect(button.getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('[role="dialog"][aria-labelledby="add-link-title"]')).not.toBeNull()
     expect(document.activeElement).toBe(container.querySelector('[aria-labelledby="add-link-title"] input'))
+  })
+
+  it('fills a new browser paper with the saved publication profile', async () => {
+    saveSavedPublicationProfile(localStorage, { name: 'Camille Demo', affiliations: ['Research institute', 'University laboratory'] })
+    await act(async () => root.render(<App initialExperience="browser-new" />))
+    const byline = container.querySelector('[aria-label="Publication authors and affiliations"]')!
+    expect(byline.textContent).toContain('Camille Demo')
+    expect(byline.textContent).toContain('Research institute')
+    expect(byline.textContent).toContain('University laboratory')
+  })
+
+  it('keeps existing paper affiliations until the author explicitly applies their saved profile', async () => {
+    const source = updatePublicationAuthorDetails('# A manuscript\n\nSome text.\n', [{ name: 'Camille Demo', affiliations: ['Previous institute'] }])
+    localStorage.setItem('draftmatter.structured-source.v1', source)
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+    saveSavedPublicationProfile(localStorage, { name: 'Camille Demo', affiliations: ['Current institute'] })
+    await act(async () => root.render(<App />))
+    expect(container.querySelector('[aria-label="Publication authors and affiliations"]')?.textContent).toContain('Previous institute')
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label^="Manage manuscript authors"]')!.click())
+    const useProfile = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Use my profile')!
+    await act(async () => useProfile.click())
+    expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Author 1 affiliations"]')?.value).toBe('Current institute')
+    expect(container.querySelector('[aria-label="Publication authors and affiliations"]')?.textContent).toContain('Previous institute')
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Save authors')!.click())
+    expect(container.querySelector('[aria-label="Publication authors and affiliations"]')?.textContent).toContain('Current institute')
+    expect(container.querySelector('[aria-label="Publication authors and affiliations"]')?.textContent).not.toContain('Previous institute')
+  })
+
+  it('does not autofill a later imported manuscript when a profile arrives', async () => {
+    await act(async () => root.render(<App initialExperience="browser-new" />))
+    const file = new File(['# Imported paper\n\nImported body.\n'], 'imported.md', { type: 'text/markdown' })
+    Object.defineProperty(file, 'text', { value: async () => '# Imported paper\n\nImported body.\n' })
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Open portable manuscript"]')!
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await vi.waitFor(() => expect(localStorage.getItem('draftmatter.structured-source.v1')).toContain('Imported body.'))
+    })
+    await act(async () => { saveSavedPublicationProfile(localStorage, { name: 'Camille Demo', affiliations: ['Research institute'] }) })
+    expect(container.querySelector('.ProseMirror')?.textContent).toContain('Imported body.')
+    expect(container.querySelector('[aria-label="Publication authors and affiliations"]')?.textContent ?? '').not.toContain('Camille Demo')
+  })
+
+  it.each(['metaKey', 'ctrlKey'])('opens the link dialog with %s + K from the manuscript', async (modifier) => {
+    await act(async () => root.render(<App />))
+    const editor = container.querySelector<HTMLElement>('.structured-manuscript-editor .ProseMirror')!
+    const shortcut = new KeyboardEvent('keydown', { key: 'k', [modifier]: true, bubbles: true, cancelable: true })
+    await act(async () => editor.dispatchEvent(shortcut))
+
+    expect(shortcut.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(container.querySelector('[aria-labelledby="add-link-title"] input'))
+  })
+
+  it('leaves link shortcuts in embedded text fields alone', async () => {
+    await act(async () => root.render(<App />))
+    const editor = container.querySelector<HTMLElement>('.structured-manuscript-editor .ProseMirror')!
+    const input = document.createElement('input')
+    editor.append(input)
+    const shortcut = new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true })
+    await act(async () => input.dispatchEvent(shortcut))
+    expect(shortcut.defaultPrevented).toBe(false)
+    expect(container.querySelector('[aria-labelledby="add-link-title"]')).toBeNull()
+    input.remove()
   })
 })

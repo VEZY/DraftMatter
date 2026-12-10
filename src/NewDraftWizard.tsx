@@ -1,5 +1,7 @@
 import { AuthorDirectorySearch } from './AuthorDirectory'
-import { updatePublicationAuthorDetails, type PublicationAuthor } from './publicationMetadata'
+import { parsePublicationMetadata, updatePublicationAuthorDetails, type PublicationAuthor } from './publicationMetadata'
+import { normalizeAuthorProfile } from './authorBank'
+import { usePublicationProfile } from './usePublicationProfile'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { desktopHost, type ProjectSnapshot } from './desktopHost'
 import { Icon } from './Icon'
@@ -9,7 +11,7 @@ import {
   portableDraftId,
   type NewDraftTemplateId,
 } from './newDraftTemplates'
-import { readUserSettings } from './userSettings'
+import { readLocalPublicationName } from './publicationProfile'
 import { useCollaborationSession, type CollaborationProjectLaunch } from './collaboration/sessionContext'
 import type { WorkspaceProject } from './collaboration/workspaceService'
 import './newDraft.css'
@@ -40,6 +42,7 @@ export function NewDraftWizard({
   onLocalCreated,
 }: NewDraftWizardProps) {
   const session = useCollaborationSession()
+  const savedAuthor = usePublicationProfile()
   const dialogRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const [step, setStep] = useState<1 | 2 | 3>(1)
@@ -49,21 +52,11 @@ export function NewDraftWizard({
   const [importedName, setImportedName] = useState('')
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState('')
-  const [leadAuthor, setLeadAuthor] = useState(() => session.profile?.displayName ?? readUserSettings(localStorage).author.name)
+  const [leadAuthor, setLeadAuthor] = useState(() => session.accountIdentity?.displayName ?? session.profile?.displayName ?? readLocalPublicationName(localStorage))
+  const [leadOrcid, setLeadOrcid] = useState('')
+  const [leadAffiliations, setLeadAffiliations] = useState('')
+  const authorFieldsEdited = useRef({ name: false, orcid: false, affiliations: false })
   const [directoryDetails,setDirectoryDetails] = useState<PublicationAuthor[]>([])
-  const [myProfile,setMyProfile] = useState<PublicationAuthor>()
-  useEffect(() => {
-    let active = true
-    setMyProfile(undefined)
-    setDirectoryDetails([])
-    if (open && session.client) void session.client.authorProfile().then(record => {
-      if (active && record) {
-        setMyProfile(record.details)
-        setLeadAuthor(current => current === session.profile?.displayName ? record.details.name : current)
-      }
-    }).catch(() => {})
-    return () => {active = false}
-  }, [open, session.client, session.profile?.displayName])
   const [additionalAuthors, setAdditionalAuthors] = useState('')
   const [language, setLanguage] = useState<'en' | 'fr'>('en')
   const [citationStyle, setCitationStyle] = useState<'draftmatter-author-date' | 'draftmatter-numeric'>('draftmatter-author-date')
@@ -88,14 +81,27 @@ export function NewDraftWizard({
     setProblem('')
     // The wizard is mounted on signed-out Home as well. Read the current
     // account when opening rather than retaining that earlier empty session.
-    setLeadAuthor(session.profile?.displayName?.trim() || readUserSettings(localStorage).author.name)
+    authorFieldsEdited.current = { name: false, orcid: false, affiliations: false }
+    setLeadAuthor(savedAuthor.profile?.name || session.accountIdentity?.displayName?.trim() || session.profile?.displayName?.trim() || readLocalPublicationName(localStorage))
+    setLeadOrcid(savedAuthor.profile?.orcid ?? '')
+    setLeadAffiliations(savedAuthor.profile?.affiliations.join('\n') ?? '')
+    setDirectoryDetails([])
     setWorkspaceId((current) => writableWorkspaces.some((workspace) => workspace.id === current) ? current : writableWorkspaces[0]?.id ?? '')
     setCreateWorkspace(writableWorkspaces.length === 0)
     createdRemoteRef.current = null
     requestAnimationFrame(() => dialogRef.current?.focus())
   // Catalogue refreshes must not reset a wizard the user is already filling.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialLocation, open, session.profile?.userId])
+  }, [initialLocation, open, session.profile?.userId, savedAuthor.identityKey])
+
+  useEffect(() => {
+    if (!open || !savedAuthor.profile) return
+    // Account details may arrive while the user is filling the form. Keep
+    // each edited field, including an affiliation deliberately left blank.
+    if (!authorFieldsEdited.current.name) setLeadAuthor(savedAuthor.profile.name)
+    if (!authorFieldsEdited.current.orcid) setLeadOrcid(savedAuthor.profile.orcid ?? '')
+    if (!authorFieldsEdited.current.affiliations) setLeadAffiliations(savedAuthor.profile.affiliations.join('\n'))
+  }, [open, savedAuthor.profile])
 
   useEffect(() => {
     if (!open) return
@@ -151,8 +157,9 @@ export function NewDraftWizard({
       language,
       citationStyle,
     })
-    const profiles = [myProfile,...directoryDetails]
-    return updatePublicationAuthorDetails(document,[leadAuthor,...splitAuthors(additionalAuthors)].map(name => profiles.find(author => author?.name === name) ?? {name,affiliations:[]}))
+    const firstAuthor = normalizeAuthorProfile({ name: leadAuthor, orcid: leadOrcid, affiliations: leadAffiliations.split(/\r?\n/) })
+    return updatePublicationAuthorDetails(document, [firstAuthor, ...splitAuthors(additionalAuthors).map(name =>
+      directoryDetails.find(author => author.name === name) ?? { name, affiliations: [] })])
   }
 
   const chooseLocalParent = async () => {
@@ -192,7 +199,7 @@ export function NewDraftWizard({
       setProblem('The portable project ID must start with a letter and use only letters, numbers, dots, colons, underscores, or hyphens.')
       return
     }
-    if (!leadAuthor.trim()) {
+    if (templateId !== 'import' && !leadAuthor.trim()) {
       setProblem('Enter the lead author name.')
       return
     }
@@ -201,7 +208,7 @@ export function NewDraftWizard({
       const portableSource = source()
       if (location === 'local') {
         if (!localParent) throw new Error('Choose the folder where DraftMatter should create this project.')
-        const created = await desktopHost.createProject(localParent, title.trim(), { name: leadAuthor.trim(), affiliations: [] }, enableAi)
+        const created = await desktopHost.createProject(localParent, title.trim(), parsePublicationMetadata(portableSource).authorDetails[0], enableAi)
         const manuscript = created.documents.find((document) => document.path === created.config.mainDocument)
         if (!manuscript) throw new Error('The new local project did not contain its main manuscript.')
         await desktopHost.saveDocument({
@@ -280,8 +287,8 @@ export function NewDraftWizard({
 
         {step === 1 && (
           <div className="new-draft-options">
-            <button className={location === 'collaborative' ? 'selected' : ''} onClick={() => setLocation('collaborative')}>
-              <span><Icon name="users" size={20} /></span><strong>Collaborative draft</strong><small>Write and review together online. Code cannot run online.</small>
+            <button className={location === 'collaborative' ? 'selected' : ''} onClick={() => setLocation('collaborative')} disabled={session.state === 'pending-approval'}>
+              <span><Icon name="users" size={20} /></span><strong>Collaborative draft</strong><small>{session.state === 'pending-approval' ? 'Available after your account receives an invitation. You can create a local draft now.' : 'Write and review together online. Code cannot run online.'}</small>
             </button>
             {desktopHost.available && <button className={location === 'local' ? 'selected' : ''} onClick={() => setLocation('local')}><span><Icon name="folder" size={20} /></span><strong>On this computer</strong><small>Work in a portable project folder and run code on your computer.</small></button>}
             <p className="new-draft-location-note">Drafts can move either way: open an online draft on your computer to run code, or put a local draft online to collaborate.</p>
@@ -304,8 +311,14 @@ export function NewDraftWizard({
         {step === 3 && (
           <div className="new-draft-details">
             <label><span>Working title</span><input autoFocus value={title} maxLength={240} onChange={(event) => { setTitle(event.target.value); if (!projectId || projectId === portableDraftId(title)) setProjectId(portableDraftId(event.target.value)) }} required /></label>
+            {templateId === 'import' ? <p>The imported manuscript keeps its existing author list and affiliations.</p> : <>
             <div className="new-draft-field-row">
-              <label><span>Lead author</span><input value={leadAuthor} onChange={(event) => setLeadAuthor(event.target.value)} required /></label>
+              <label><span>Lead author</span><input value={leadAuthor} onChange={(event) => { authorFieldsEdited.current.name = true; setLeadAuthor(event.target.value) }} required /></label>
+              <label><span>ORCID <small>optional</small></span><input value={leadOrcid} onChange={(event) => { authorFieldsEdited.current.orcid = true; setLeadOrcid(event.target.value) }} placeholder="0000-0000-0000-0000" spellCheck={false} /></label>
+            </div>
+            <label><span>Affiliations <small>optional · one per line</small></span><textarea value={leadAffiliations} onChange={(event) => { authorFieldsEdited.current.affiliations = true; setLeadAffiliations(event.target.value) }} placeholder="Research institute or university" rows={2} /><small>{savedAuthor.profile ? 'Your saved author details are filled in. Adjust them for this paper if needed.' : 'These affiliations appear with your name in the paper. You can add them later.'}</small></label>
+            {savedAuthor.loading && <small role="status">Loading your author profile…</small>}
+            <div className="new-draft-field-row">
               {session.client && <AuthorDirectorySearch onAdd={({details}) => {
                 if ([leadAuthor,...splitAuthors(additionalAuthors)].includes(details.name)) return
                 setDirectoryDetails(current => [...current,details])
@@ -313,6 +326,7 @@ export function NewDraftWizard({
               }}/>}
               <label><span>Additional authors <small>optional</small></span><textarea value={additionalAuthors} onChange={(event) => setAdditionalAuthors(event.target.value)} placeholder="One per line" /></label>
             </div>
+            </>}
             <div className="new-draft-field-row compact">
               <label><span>Language</span><select value={language} onChange={(event) => setLanguage(event.target.value as 'en' | 'fr')}><option value="en">English</option><option value="fr">French</option></select></label>
               <label><span>Citation style</span><select value={citationStyle} onChange={(event) => setCitationStyle(event.target.value as typeof citationStyle)}><option value="draftmatter-author-date">Author–date</option><option value="draftmatter-numeric">Numeric</option></select></label>

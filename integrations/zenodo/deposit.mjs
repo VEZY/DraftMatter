@@ -65,7 +65,17 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
     const displayNames = creators.map(creator => creator.name)
     // Keep the original key for papers having only display names.
     const authorKey = creators.some(creator => creator.orcid || creator.affiliation) ? creators : displayNames
-    const key = digest(JSON.stringify([html, title, authorKey]))
+    const inputs = [html, title, authorKey]
+    let archive
+    if (paper.projectArchive !== undefined) {
+      if (typeof paper.projectArchive !== 'string' || paper.projectArchive.length > 23 * 1024 * 1024)
+        throw new PublicationInputError('Invalid project archive.')
+      archive = Buffer.from(paper.projectArchive, 'base64')
+      if (archive.toString('base64') !== paper.projectArchive || archive.length < 4 || archive.readUInt32LE(0) !== 0x04034b50)
+        throw new PublicationInputError('Invalid ZIP archive.')
+      inputs.push(digest(archive))
+    }
+    const key = digest(JSON.stringify(inputs))
     let job = await load(key)
     // A resumed draft has the same public backlink requirement as a new one.
     if (!job?.done && readerOrigin !== localOrigin && !allowOfflineReader) {
@@ -133,7 +143,8 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
       const { html: stamped, pdf: bytes } = await artifacts({ html, title, authors: displayNames }, result, metadata.version)
       for (const [file, body] of [
         ['paper.html', stamped],
-        ['paper.pdf', bytes]
+        ['paper.pdf', bytes],
+        ...(archive ? [['project.zip', archive]] : [])
       ]) {
         await api(token, job.bucket + '/' + file, {
           method: 'PUT',
@@ -149,7 +160,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
     if (
       record.doi !== job.doi ||
       !record.metadata?.related_identifiers?.some((r) => r.identifier === reader) ||
-      !['paper.html', 'paper.pdf'].every((name) => record.files?.some((f) => f.key === name))
+      !['paper.html', 'paper.pdf', ...(archive ? ['project.zip'] : [])].every((name) => record.files?.some((f) => f.key === name))
     )
       throw Error('Public files or return link could not be verified.')
     job.done = true

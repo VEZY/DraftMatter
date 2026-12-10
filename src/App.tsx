@@ -86,6 +86,7 @@ import { renderReviewReport } from './reviewExport'
 import { printNativeHtml, renderNativeHtmlExport } from './nativeHtmlExport'
 import { renderDocxExport } from './docxExport'
 import { projectComputationsForPublication } from './publicationComputation'
+import { publicationFiles } from './zenodoProjectFiles'
 import { ZenodoSandboxDialog, type SandboxPaper } from './ZenodoSandboxDialog'
 import { ExternalExportDialog } from './ExternalExportDialog'
 import { ExportFileDialog } from './ExportFileDialog'
@@ -109,6 +110,8 @@ import { normalizeProjectRelativePath, projectFilePath } from './projectPaths'
 import { authorInitials, readUserSettings, renameLocalAuthor, saveUserSettings } from './userSettings'
 import { buildPublicationByline, parsePublicationMetadata, publishedPdfUrl, storePreprintDoi, updatePublicationAuthorDetails, type PublicationAuthor, type PublicationByline } from './publicationMetadata'
 import { forgetAuthor, normalizeAuthorProfile, readAuthorBank, rememberAuthors, saveAuthorBank, type RememberedAuthor } from './authorBank'
+import { usePublicationProfile } from './usePublicationProfile'
+import { readLocalPublicationName } from './publicationProfile'
 import { copyPlainText } from './clipboard'
 import { parseRetainedPublishedValues } from './publishedValues'
 import { computedValueSource } from './publishedValueHints'
@@ -655,6 +658,7 @@ export interface AppProps {
   onOpenLearn?: () => void
   onOpenAiLearn?: () => void
   onOpenLanguages?: () => void
+  onOpenAccountSettings?: () => void
 }
 
 function emptyCollaborativeSource(name: string) {
@@ -673,8 +677,12 @@ format:
 Start writing here.
 `
 
-function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaborationLaunch, desktopProjectLaunch, selectedManuscriptPath, onNavigateHome, initialExperience, startExampleTour = false, startCollaborationOnMount = false, browserDocumentLaunch, onOpenLearn, onOpenAiLearn, onOpenLanguages }: AppProps = {}) {
+function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaborationLaunch, desktopProjectLaunch, selectedManuscriptPath, onNavigateHome, initialExperience, startExampleTour = false, startCollaborationOnMount = false, browserDocumentLaunch, onOpenLearn, onOpenAiLearn, onOpenLanguages, onOpenAccountSettings }: AppProps = {}) {
   const collaborationSession = useOptionalCollaborationSession()
+  const publicationProfile = usePublicationProfile()
+  const publicationProfileRef = useRef(publicationProfile.profile)
+  publicationProfileRef.current = publicationProfile.profile
+  const initialBrowserAuthorApplied = useRef(false)
   const collaborativeProject = collaborationLaunch?.projects.find((project) => project.id === collaborationLaunch.projectId)
   const collaborativeInitialSource = collaborationLaunch
     ? collaborationLaunch.bootstrapSource ?? emptyCollaborativeSource(collaborativeProject?.name ?? 'Untitled draft')
@@ -947,7 +955,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [newProjectParent, setNewProjectParent] = useState('')
   const [newProjectName, setNewProjectName] = useState('')
   const [newProjectAuthorSelection, setNewProjectAuthorSelection] = useState('new')
-  const [newProjectAuthor, setNewProjectAuthor] = useState<PublicationAuthorDraft>(() => publicationAuthorDraft({ name: userSettings.author.name }))
+  const [newProjectAuthor, setNewProjectAuthor] = useState<PublicationAuthorDraft>(() => publicationAuthorDraft({ name: readLocalPublicationName(localStorage) }))
   const [newProjectAiEnabled, setNewProjectAiEnabled] = useState(false)
   const [newProjectProblem, setNewProjectProblem] = useState('')
   const [localExecutionCopyOpen, setLocalExecutionCopyOpen] = useState(false)
@@ -1433,6 +1441,19 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setPublicationAuthorNames((current) => current.length === 1 ? [publicationAuthorDraft()] : current.filter((_candidate, candidateIndex) => candidateIndex !== index))
   }
 
+  const useMyPublicationProfile = () => {
+    const profile = publicationProfile.profile
+    if (!profile) return
+    setPublicationAuthorNames(current => {
+      const index = current.findIndex(author => (profile.orcid && author.orcid === profile.orcid)
+        || author.name.trim().toLocaleLowerCase() === profile.name.toLocaleLowerCase())
+      if (index >= 0) return current.map((author, position) => position === index
+        ? { ...author, name: profile.name, orcid: profile.orcid ?? '', affiliations: profile.affiliations ?? [] } : author)
+      const author = publicationAuthorDraft(profile)
+      return current.length === 1 && !current[0].name.trim() ? [author] : [...current, author]
+    })
+  }
+
   const addRememberedAuthorToManuscript = (author: RememberedAuthor) => {
     setPublicationAuthorNames((current) => {
       const duplicate = current.some((candidate) => (
@@ -1579,6 +1600,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const next = reviewedProjection(draft)
     if (next !== manuscriptSourceRef.current) replaceManuscriptSource(next)
   }, [draft])
+
+  useEffect(() => {
+    if (initialExperience !== 'browser-new' || initialBrowserAuthorApplied.current || !publicationProfile.profile) return
+    initialBrowserAuthorApplied.current = true
+    const source = manuscriptSourceRef.current
+    const metadata = parsePublicationMetadata(source)
+    if (!metadata.authors.length && !metadata.authorDetails.length) {
+      updateStructuredManuscript(updatePublicationAuthorDetails(source, [publicationProfile.profile]))
+    }
+  }, [initialExperience, publicationProfile.profile])
 
   useEffect(() => {
     let disposed = false
@@ -4477,7 +4508,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         const metadata = parsePublicationMetadata(projection.source)
         const byline = buildPublicationByline(metadata.authorDetails, metadata.authors)
         if (!byline.authors.length) throw new Error('Add an author before publishing.')
-        setSandboxPaper({ title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
+        const resources = new Map<string, string | Uint8Array>()
+        if (builtInProject) {
+          for (const file of completeExampleProjectFiles) resources.set(file.path, file.content)
+          resources.set('references.json', completeExampleReferences)
+        }
+        for (const image of [...browserProjectImages, ...sharedResources.images]) resources.set(image.path, base64ToBytes(image.base64))
+        for (const asset of assets) resources.set(asset.path, asset.bytes)
+        if (citations.length) resources.set('references.json', JSON.stringify(citations.map(record => citationRecordToAcquisitionCsl(record, 'references.json')), null, 2))
+        const files = await publicationFiles({ manuscript: desktopSession?.path ?? filename, source: projection.source, root: desktopSession?.root, remote: collaborationFileService, resources })
+        setSandboxPaper({ files, title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
         setExportOpen(false)
         return
       }
@@ -4756,6 +4796,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     desktopSaveBlockedRef.current = false
     resetDraftRevision()
     replaceBuiltInProject(options.builtInProject ?? null)
+    initialBrowserAuthorApplied.current = true
     replaceManuscriptSource(source)
     setStructuredMode(true)
     resetDraftHistory(parsed.draft)
@@ -4941,6 +4982,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     replaceDesktopSession({ root: project.root, path: mainPath, hash: document.hash, savedRevision: 0 })
     setDesktopProject(project)
     setAwaitingDesktopLaunch(false)
+    initialBrowserAuthorApplied.current = true
     replaceManuscriptSource(openedSource)
     setStructuredMode(true)
     resetDraftHistory(openedDraft)
@@ -5157,14 +5199,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const parent = await desktopHost.pickProjectFolder('Choose where to create the new project')
       if (!parent) return
       const remembered = readAuthorBank(localStorage)
-      const firstAuthor = remembered.authors[0]
+      const ownProfile = publicationProfileRef.current
+      const localName = readLocalPublicationName(localStorage)
+      const firstAuthor = remembered.authors.find(author => author.name === localName)
       setAuthorBank(remembered)
       setNewProjectParent(parent)
       setNewProjectName('')
-      setNewProjectAuthorSelection(firstAuthor?.id ?? 'new')
-      setNewProjectAuthor(firstAuthor
+      setNewProjectAuthorSelection(ownProfile ? 'profile' : firstAuthor?.id ?? 'new')
+      setNewProjectAuthor(ownProfile ? publicationAuthorDraft(ownProfile) : firstAuthor
         ? { ...publicationAuthorDraft(firstAuthor), id: firstAuthor.id }
-        : publicationAuthorDraft({ name: userSettings.author.name }))
+        : publicationAuthorDraft({ name: localName }))
       setNewProjectAiEnabled(false)
       setNewProjectProblem('')
       setProjectMenuOpen(false)
@@ -5184,7 +5228,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const firstAuthor = normalizeAuthorProfile(newProjectAuthor)
       const nextBank = rememberAuthors(readAuthorBank(localStorage), [{
         ...firstAuthor,
-        ...(newProjectAuthorSelection === 'new' ? {} : { id: newProjectAuthorSelection }),
+        ...(['new', 'profile'].includes(newProjectAuthorSelection) ? {} : { id: newProjectAuthorSelection }),
       }])
       saveAuthorBank(localStorage, nextBank)
       setAuthorBank(nextBank)
@@ -5583,6 +5627,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       replaceBuiltInProject(null)
       const restoredSource = workingReviewSource(snapshot.source)
       const restoredDraft = restoredSource === snapshot.source ? snapshot.draft : parsePortableDocument(restoredSource, snapshot.draft).draft
+      initialBrowserAuthorApplied.current = true
       replaceManuscriptSource(restoredSource)
       setStructuredMode(true)
       commitDraftHistory(restoredDraft)
@@ -6997,7 +7042,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <span className="toolbar-divider" />
             <button aria-label="Bold" onClick={() => runStructuredCommand((editor) => editor.toggleBold(), 'Bold')} disabled={!canEditManuscript}><strong>B</strong></button>
             <button aria-label="Italic" onClick={() => runStructuredCommand((editor) => editor.toggleItalic(), 'Italic')} disabled={!canEditManuscript}><em>I</em></button>
-            <button aria-label="Add link" aria-haspopup="dialog" aria-expanded={linkDialogOpen} onClick={addStructuredLink} disabled={!canEditManuscript}><Icon name="link" size={16} /></button>
+            <button aria-label="Add link" title="Add link (⌘K / Ctrl+K)" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" aria-expanded={linkDialogOpen} onClick={addStructuredLink} disabled={!canEditManuscript}><Icon name="link" size={16} /></button>
             <span className="toolbar-divider" />
             <button className="toolbar-cite-button" aria-label="Insert citation" aria-haspopup="dialog" title={`Insert citation from Zotero or project references (${commandUsesMetaKey ? '⌘' : 'Ctrl'}⇧C)`} onClick={() => openCitationPicker()} disabled={!canEditManuscript}><Icon name="quote" size={15} /><span>Cite</span></button>
             <div className="toolbar-insert-wrap">
@@ -7098,6 +7143,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               onReviewContextMenu={openReviewContextMenu}
               onReviewAnchorSelect={selectReviewAnchor}
               onCommandRequest={() => setCommandOpen(true)}
+              onLinkRequest={addStructuredLink}
               suggestionMode={canSuggestReview && suggestionMode && markupView !== 'original' && markupView !== 'final'}
               suggestionAuthor={activeReviewAuthor}
               onSuggestionCapture={(message) => setToast(message)}
@@ -7693,6 +7739,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <button className="icon-button" type="button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><Icon name="close" /></button>
             </div>
             <div className="user-settings-body">
+              {onOpenAccountSettings && <section className="settings-ai-connections">
+                <span><Icon name="users" size={17} /><span><strong>Author profile</strong><small>Save your publication name, ORCID and affiliations for new papers.</small></span></span>
+                <button type="button" onClick={() => { setSettingsOpen(false); onOpenAccountSettings() }}>Author profile &amp; affiliations…</button>
+              </section>}
               <label><span>Display name</span><input autoFocus value={settingsName} onChange={(event) => setSettingsName(event.target.value)} maxLength={240} autoComplete="name" /></label>
               <div className="user-settings-identity"><Avatar initials={authorInitials(settingsName)} label={settingsName.trim() || 'Review author'} /><span><strong>Current portable author ID</strong><code>{userSettings.author.id}</code></span></div>
               <p>Changing the name creates a new portable author identity. Existing comments and decisions keep their original attribution.</p>
@@ -7738,6 +7788,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <button className="icon-button" type="button" onClick={() => setPublicationAuthorsOpen(false)} aria-label="Close manuscript authors"><Icon name="close" /></button>
             </div>
             <div className="publication-authors-body">
+              {publicationProfile.profile && <section className="remembered-author-bank" aria-label="Your author profile">
+                <div><span><strong>Your author profile</strong><small>{publicationProfile.profile.name}{publicationProfile.profile.affiliations?.length ? ` · ${publicationProfile.profile.affiliations.join('; ')}` : ' · No affiliations saved'}</small></span>
+                  <button type="button" onClick={useMyPublicationProfile}>Use my profile</button></div>
+                <p>Add or update your entry below, then choose Save authors to apply it to this paper.</p>
+              </section>}
+              {publicationProfile.loading && <p role="status">Loading your author profile…</p>}
               {collaborationSession?.client && <AuthorDirectorySearch onAdd={author => addRememberedAuthorToManuscript({id: author.id, ...author.details})} />}
               <section className="remembered-author-bank" aria-labelledby="remembered-authors-title">
                 <div><span><strong id="remembered-authors-title">Remembered authors</strong><small>Add a saved profile to this manuscript, or remove profiles you no longer need.</small></span><span>{authorBank.authors.length}</span></div>
@@ -7952,14 +8008,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <label className="create-project-field"><span>Project name</span><input autoFocus maxLength={240} value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="My research project" /></label>
             <section className="create-project-author" aria-labelledby="create-project-author-title">
               <div><strong id="create-project-author-title">First author</strong><small>This profile is written into the manuscript and remembered for future papers.</small></div>
-              {authorBank.authors.length > 0 && <label><span>Saved profile</span><select value={newProjectAuthorSelection} onChange={(event) => {
+              {(publicationProfile.profile || authorBank.authors.length > 0) && <label><span>Saved profile</span><select value={newProjectAuthorSelection} onChange={(event) => {
                 const selection = event.target.value
                 setNewProjectAuthorSelection(selection)
                 const remembered = authorBank.authors.find((author) => author.id === selection)
-                setNewProjectAuthor(remembered
+                setNewProjectAuthor(selection === 'profile' && publicationProfile.profile ? publicationAuthorDraft(publicationProfile.profile) : remembered
                   ? { ...publicationAuthorDraft(remembered), id: remembered.id }
-                  : publicationAuthorDraft({ name: userSettings.author.name }))
+                  : publicationAuthorDraft({ name: readLocalPublicationName(localStorage) }))
               }} aria-label="First author saved profile">
+                {publicationProfile.profile && <option value="profile">My author profile · {publicationProfile.profile.name}</option>}
                 {authorBank.authors.map((author) => <option value={author.id} key={author.id}>{author.name}</option>)}
                 <option value="new">Enter a new author…</option>
               </select></label>}

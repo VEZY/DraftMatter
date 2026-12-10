@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const session = vi.hoisted(() => ({
   state: 'ready',
   profile: null as null | { displayName: string; email: string; userId: string },
+  accountIdentity: null as null | { displayName: string; email: string; userId: string },
   serviceUrl: '',
   registrationEnabled: false,
   error: '',
@@ -58,6 +59,7 @@ const props = {
   onOpenLanguages: vi.fn(),
   onOpenTutorial: vi.fn(),
   onRegister: vi.fn(),
+  onSettings: vi.fn(),
 }
 
 describe('DraftMatter desktop home', () => {
@@ -80,6 +82,7 @@ describe('DraftMatter desktop home', () => {
     session.error = ''
     session.state = 'ready'
     session.profile = null
+    session.accountIdentity = null
     desktopHost.available = true
   })
 
@@ -114,6 +117,18 @@ describe('DraftMatter desktop home', () => {
       await act(async () => root.render(<Home {...props} />))
       expect(container.textContent).not.toContain('Clone a paper')
     } finally { desktopHost.available = true }
+  })
+
+  it('opens a device author profile and offers optional sign-in to retrieve a saved profile', async () => {
+    session.serviceUrl = 'https://sync.draftmatter.test'
+    await act(async () => root.render(<Home {...props} />))
+    const profile = [...container.querySelectorAll<HTMLButtonElement>('header button')].find(button => button.textContent === 'Author profile')!
+    await act(async () => profile.click())
+    expect(props.onSettings).toHaveBeenCalledWith('profile')
+    const signIn = container.querySelector<HTMLButtonElement>('header button[title="Sign in to retrieve your saved author profile"]')!
+    await act(async () => signIn.click())
+    expect(session.signIn).toHaveBeenCalledOnce()
+    expect(container.textContent).toContain('You can keep writing locally without an account.')
   })
 
   it('filters recent papers and exposes collaboration account setup', async () => {
@@ -226,6 +241,30 @@ describe('DraftMatter desktop home', () => {
     const actions = [...container.querySelectorAll<HTMLButtonElement>('.home-app-heading-actions button')]
     expect(actions).toHaveLength(0)
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Checking your account…')
+  })
+
+  it('keeps pending desktop accounts able to open and create local papers without hosted actions', async () => {
+    session.serviceUrl = 'https://sync.draftmatter.test'
+    session.state = 'pending-approval'
+    session.accountIdentity = { displayName: 'Ada Researcher', email: 'ada@example.test', userId: 'ada' }
+    await act(async () => root.render(<Home {...props} />))
+    expect(container.querySelector('h1')?.textContent).toBe('Your papers')
+    expect(container.textContent).toContain('Canopy recovery paper')
+    expect(container.textContent).toContain('Local writing and your author profile remain available.')
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')]
+    await act(async () => buttons.find(button => button.textContent === 'Open existing paper')!.click())
+    await act(async () => buttons.find(button => button.textContent === 'Open project folder')!.click())
+    await act(async () => buttons.find(button => button.textContent === 'New paper')!.click())
+    expect(props.onOpenLocalPaper).toHaveBeenCalledOnce()
+    expect(props.onOpenLocalProject).toHaveBeenCalledOnce()
+    expect(props.onNewLocalDraft).toHaveBeenCalledOnce()
+    await act(async () => container.querySelector<HTMLButtonElement>('.home-local-open')!.click())
+    expect(props.onOpenLocalRecent).toHaveBeenCalledWith(props.localProjects[0])
+    expect(container.querySelector('[aria-label="Account menu for Ada Researcher"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Start collaboration')
+    expect(buttons.some(button => button.textContent === 'Sign in')).toBe(false)
+    expect(props.onNewDraft).not.toHaveBeenCalled()
+    expect(props.onStartLocalCollaboration).not.toHaveBeenCalled()
   })
 
   it.each([false, true])('describes pending approval honestly when registration readiness is %s', async (registrationEnabled) => {

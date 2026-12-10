@@ -36,6 +36,9 @@ import { publicRuntimeEnvironment } from '../publicRuntimeConfiguration'
 
 const WEB_SESSION_HINT = 'draftmatter.web-session-service'
 const DEVELOPMENT_SERVICE_KEY = 'draftmatter.collaboration.development-service.v1'
+// Packaged desktop builds do not load the hosted web configuration. Keep
+// sign-in optional, but give their account button an application-owned service.
+const DEFAULT_DESKTOP_SERVICE_URL = 'https://sync.draftmatter.eu'
 
 export type CollaborationAccountState = 'signed-out' | 'sign-in-required' | 'signing-in' | 'loading' | 'ready' | 'pending-approval' | 'error'
 
@@ -112,7 +115,9 @@ function configuredServiceUrl(storage: Pick<Storage, 'getItem'>, includeDevelopm
   const metadata = typeof document === 'undefined'
     ? ''
     : document.querySelector<HTMLMetaElement>('meta[name="draftmatter-collaboration-service"]')?.content.trim() ?? ''
-  const candidate = environment || metadata || (includeDevelopmentOverride ? storage.getItem(DEVELOPMENT_SERVICE_KEY)?.trim() : '') || ''
+  const candidate = environment || metadata
+    || (includeDevelopmentOverride ? storage.getItem(DEVELOPMENT_SERVICE_KEY)?.trim() : '')
+    || (usesDesktopIdentity() ? DEFAULT_DESKTOP_SERVICE_URL : '')
   if (!candidate) return ''
   try {
     return normalizeCollaborationServiceUrl(candidate).apiUrl
@@ -143,7 +148,10 @@ export function CollaborationSessionProvider({
     if (initialServiceUrl) {
       try { return normalizeCollaborationServiceUrl(initialServiceUrl).apiUrl } catch { return '' }
     }
-    return configuredServiceUrl(localStorage, false)
+    // A native user may have explicitly configured an alternate service. Bind
+    // this session to that choice (or the desktop default), never an invite URL.
+    // Hosted deployments retain their operator-only configuration boundary.
+    return configuredServiceUrl(localStorage, usesDesktopIdentity())
   })
   const invitationRejected = Boolean(initialInvitation && trustedServiceUrl && initialInvitation.serviceUrl !== trustedServiceUrl)
   const [serviceUrl, setServiceUrl] = useState(() => {

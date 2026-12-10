@@ -106,7 +106,7 @@ function mimeMarkdown(result: NormalizedExecutionResult, presentation: OutputPre
     const html = bundle.data['text/html']
     if (typeof html === 'string') return escapeReserved(sanitizeExecutionHtml(html)).trim()
     const text = bundle.data['text/plain']
-    if (typeof text === 'string') return textFence(text)
+    if (typeof text === 'string' && text.trim()) return textFence(text)
   }
   return undefined
 }

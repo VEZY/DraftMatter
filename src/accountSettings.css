@@ -48,6 +48,7 @@
 .dm-settings-content h2 { margin: 0 0 1.2rem; }
 .dm-settings-content h2:focus { outline: none; }
 .settings-fields { gap: 1rem; }
+.settings-sign-in { margin-bottom: 1.5rem; padding-bottom: 1.25rem; border-bottom: 1px solid #dedfd8; }
 .settings-fields :is(p,h3) { margin: 0; }
 .settings-fields form { gap: 1.1rem; }
 .settings-fields button { justify-self: start; }

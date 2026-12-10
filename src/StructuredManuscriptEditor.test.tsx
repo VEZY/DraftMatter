@@ -1089,6 +1089,44 @@ print("result")
     expect(container.querySelector('.structured-heading-card[data-section-kind="numbered"]')?.textContent).toContain('Introduction')
   })
 
+  it.each(['Methods', 'Abstract'])('keeps a proposed body paragraph out of the %s section labels', async (title) => {
+    const manuscript = `# Study\n\n## ${title}\n\nExisting body.\n`
+    const start = manuscript.indexOf(`## ${title}`) + `## ${title}`.length
+    const changed = createReviewChange(manuscript, {
+      start, end: start, kind: 'insert', proposal: '\n\nA proposed body paragraph.\n\n',
+      author: { id: 'alice', name: 'Alice' },
+    })
+    const outline = vi.fn()
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(<StructuredManuscriptEditor source={changed.document.source} onChange={vi.fn()} onOutlineChange={outline} />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const body = view.dom.querySelector('p')!
+    await act(async () => view.dispatch(view.state.tr.insertText(' More.', view.posAtDOM(body, body.childNodes.length))))
+    const heading = container.querySelector<HTMLElement>('.structured-heading-card[data-level="2"]')!
+    expect(heading.querySelector('.dm-review-paragraph')?.textContent).toBe('A proposed body paragraph.')
+    expect(outline.mock.lastCall?.[0].map((item: { title: string }) => item.title)).toEqual(['Study', title])
+    expect(container.querySelector('.structured-section-drag-handle')?.getAttribute('aria-label')).toBe(`Move section ${title}`)
+    expect(heading.querySelector('.structured-heading-edit')?.getAttribute('aria-label')).toBe(`Add a cross-reference label to ${title}`)
+    expect(heading.getAttribute('data-section-kind')).toBe(title === 'Abstract' ? 'abstract' : 'numbered')
+    if (title === 'Abstract') expect(container.querySelector('p.structured-abstract-paragraph')?.textContent).toBe('Existing body. More.')
+  })
+
+  it('keeps an inline title suggestion in section labels', async () => {
+    const manuscript = '# Study\n\n## Methods\n\nExisting body.\n'
+    const start = manuscript.indexOf('Methods')
+    const changed = createReviewChange(manuscript, {
+      start, end: start, kind: 'insert', proposal: 'Study ', author: { id: 'alice', name: 'Alice' },
+    })
+    const outline = vi.fn()
+    const setProps = vi.spyOn(EditorView.prototype, 'setProps')
+    await act(async () => root.render(<StructuredManuscriptEditor source={changed.document.source} onChange={vi.fn()} onOutlineChange={outline} />))
+    const view = setProps.mock.contexts[0] as EditorView
+    const body = view.dom.querySelector('p')!
+    await act(async () => view.dispatch(view.state.tr.insertText(' More.', view.posAtDOM(body, body.childNodes.length))))
+    expect(outline.mock.lastCall?.[0].map((item: { title: string }) => item.title)).toEqual(['Study', 'Study Methods'])
+    expect(container.querySelector('.structured-section-drag-handle')?.getAttribute('aria-label')).toBe('Move section Study Methods')
+  })
+
   it('navigates to outline targets without starting a scroll animation that can fight caret restoration', async () => {
     const editorRef = createRef<StructuredManuscriptEditorHandle>()
     const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')

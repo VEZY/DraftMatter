@@ -34,7 +34,7 @@ concept DOI when Zenodo resolves it to a published version with a matching backl
 This operator runs on loopback. Authorization, draft IDs and retry state are held
 in memory for up to eight hours. If the operator restarts during a deposit, check
 the author's Zenodo uploads before starting another. Sandbox records and test DOIs
-can be removed by Zenodo. The test release publishes only final HTML and PDF.
+can be removed by Zenodo. Deposits include final HTML and PDF. When files are selected, project.zip preserves their relative paths and contains the clean version of any Markdown manuscript.
 
 Run `npm run test:zenodo` for the isolated browser test. Its provider is simulated;
 the real Chromium PDF renderer, example export and reader are exercised.

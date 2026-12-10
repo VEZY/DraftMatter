@@ -177,7 +177,7 @@ export class CollaborationServiceClient {
     return this.call('/api/account/zenodo', {method: 'DELETE'})
   }
 
-  publishPreprint(paper: {html: string; title: string; authors: PublicationAuthor[]}) {
+  publishPreprint(paper: {projectArchive?: string; html: string; title: string; authors: PublicationAuthor[]}) {
     return this.call<PublishedPreprint>('/api/account/zenodo/publish', {method: 'POST', body: JSON.stringify(paper)})
   }
 

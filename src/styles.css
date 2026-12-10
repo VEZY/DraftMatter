@@ -1785,9 +1785,13 @@ button:disabled {
   vertical-align: 3px;
 }
 
-.manuscript p {
+.manuscript p,
+.structured-editor-content .structured-heading-content > .dm-review-paragraph {
   font-size: 14.5px;
   line-height: 1.72;
+}
+
+.manuscript p {
   margin: 0 0 16px;
 }
 
@@ -8424,6 +8428,20 @@ kbd {
   content: "";
   display: block;
   margin-top: .65em;
+}
+/* A paragraph inserted after a heading is projected at that heading's point
+   anchor until accepted. Give it paragraph typography and its own line box;
+   ordinary inline edits to the heading still inherit the heading's style. */
+.structured-heading-content > .dm-review-paragraph {
+  display: block;
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: normal;
+  margin-top: .65em;
+  text-transform: none;
+}
+.structured-heading-content > .dm-review-paragraph::before {
+  content: none;
 }
 /* Give a newly proposed, still empty paragraph a real line for the caret. */
 .structured-editor-content .dm-review-paragraph:empty {

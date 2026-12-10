@@ -7,6 +7,7 @@ import { webcrypto } from 'node:crypto'
 import { CollaborationSessionProvider, useCollaborationSession } from './sessionContext'
 import { prepareOidcAuthorization } from './oidcBrowser'
 import { storePendingCollaborationInvitation, takePendingCollaborationInvitation } from './invitationLink'
+import * as desktopIdentity from './oidcDesktop'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -17,10 +18,12 @@ function response(payload: unknown, status = 200) {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   localStorage.clear()
   sessionStorage.clear()
   window.history.replaceState({}, '', '/')
   delete globalThis.__DRAFTMATTER_PUBLIC_ENVIRONMENT__
+  document.querySelector('meta[name="draftmatter-collaboration-service"]')?.remove()
 })
 
 const publicOidc = { issuer: 'https://identity.example.test', clientId: 'draftmatter-public', registrationEnabled: true }
@@ -35,6 +38,92 @@ async function prepareCallback() {
 }
 
 describe('shared collaboration session', () => {
+  it('offers optional desktop sign-in without requiring build-time service configuration', async () => {
+    vi.spyOn(desktopIdentity, 'usesDesktopIdentity').mockReturnValue(true)
+    const signIn = vi.spyOn(desktopIdentity, 'signInDesktop').mockResolvedValue({
+      serviceUrl: 'https://sync.draftmatter.eu', token: async () => 'desktop-access', accessToken: 'desktop-access', cleanUrl: '/',
+    })
+    const request = vi.fn<typeof fetch>((input) => {
+      const url = String(input)
+      if (url.endsWith('/config')) return response({ oidc: publicOidc })
+      if (url.endsWith('/api/session')) return response({ userId: 'author', displayName: 'Author' })
+      return response({ workspaces: [] })
+    })
+    vi.stubGlobal('fetch', request)
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return null }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<CollaborationSessionProvider><Harness /></CollaborationSessionProvider>))
+    expect(latest.serviceUrl).toBe('https://sync.draftmatter.eu')
+    expect(latest.state).toBe('signed-out')
+    expect(signIn).not.toHaveBeenCalled()
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['https://sync.draftmatter.eu/config'])
+    await act(async () => latest.signIn())
+    expect(signIn).toHaveBeenCalledWith('https://sync.draftmatter.eu')
+    expect(latest.state).toBe('ready')
+    expect(latest.profile?.displayName).toBe('Author')
+    expect(localStorage.length).toBe(0)
+    await act(async () => root.unmount())
+  })
+
+  it.each(['initial', 'runtime', 'build', 'metadata', 'saved'] as const)('preserves an explicit %s service for native accounts', async (source) => {
+    vi.spyOn(desktopIdentity, 'usesDesktopIdentity').mockReturnValue(true)
+    const service = 'https://alternate.example.test'
+    if (source === 'runtime') globalThis.__DRAFTMATTER_PUBLIC_ENVIRONMENT__ = { VITE_DRAFTMATTER_COLLABORATION_URL: service } as NonNullable<typeof globalThis.__DRAFTMATTER_PUBLIC_ENVIRONMENT__>
+    if (source === 'build') vi.stubEnv('VITE_DRAFTMATTER_COLLABORATION_URL', service)
+    if (source === 'metadata') {
+      const meta = document.createElement('meta')
+      meta.name = 'draftmatter-collaboration-service'
+      meta.content = service
+      document.head.append(meta)
+    }
+    if (source === 'saved') localStorage.setItem('draftmatter.collaboration.development-service.v1', service)
+    const request = vi.fn<typeof fetch>(() => response({ oidc: publicOidc }))
+    vi.stubGlobal('fetch', request)
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return null }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<CollaborationSessionProvider initialServiceUrl={source === 'initial' ? service : undefined}><Harness /></CollaborationSessionProvider>))
+    expect(latest.serviceUrl).toBe(service)
+    expect(request.mock.calls.map(([url]) => url)).toEqual([`${service}/config`])
+    await act(async () => latest.useAccessToken('https://sync.draftmatter.eu', 'must-not-forward'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(latest.error).toMatch(/configured collaboration server/)
+    await act(async () => root.unmount())
+  })
+
+  it('leaves unconfigured web apps disconnected instead of defaulting them to the desktop service', async () => {
+    vi.spyOn(desktopIdentity, 'usesDesktopIdentity').mockReturnValue(false)
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return null }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<CollaborationSessionProvider><Harness /></CollaborationSessionProvider>))
+    expect(latest.serviceUrl).toBe('')
+    expect(latest.state).toBe('signed-out')
+    expect(request).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('does not let an invitation replace the trusted native default', async () => {
+    vi.spyOn(desktopIdentity, 'usesDesktopIdentity').mockReturnValue(true)
+    window.history.replaceState({}, '', '/invite#dm-invite=private-secret&dm-service=https%3A%2F%2Fevil.example.test')
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return null }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<CollaborationSessionProvider><Harness /></CollaborationSessionProvider>))
+    expect(latest.serviceUrl).toBe('https://sync.draftmatter.eu')
+    expect(latest.pendingInvitation).toBeNull()
+    expect(latest.error).toMatch(/different collaboration server/)
+    await act(async () => latest.useAccessToken('https://evil.example.test', 'must-not-forward'))
+    expect(latest.error).toMatch(/configured collaboration server/)
+    expect(request).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
   it('discovers public registration readiness and starts a PKCE registration without collecting a password', async () => {
     const request = vi.fn<typeof fetch>(async (input) => Response.json(String(input).endsWith('/config') ? { oidc: publicOidc } : discovery))
     vi.stubGlobal('fetch', request)
@@ -218,7 +307,8 @@ describe('shared collaboration session', () => {
     await act(async () => root.unmount())
   })
 
-  it('keeps the anonymous example disconnected even when the address contains an invitation or account callback', async () => {
+  it.each([false, true])('keeps the anonymous example disconnected even with an account callback (native: %s)', async (native) => {
+    vi.spyOn(desktopIdentity, 'usesDesktopIdentity').mockReturnValue(native)
     window.history.replaceState({}, '', '/demo?code=private-code&state=private-state#dm-invite=secret&dm-service=https%3A%2F%2Fevil.example.test')
     sessionStorage.setItem('draftmatter.collaboration.oidc.v1', 'private-existing-login')
     const request = vi.fn()
