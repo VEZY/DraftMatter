@@ -143,6 +143,7 @@ async function mockPendingAccount(target: BrowserContext | Page, orcidLinkingEna
     }
     apiRequests.push(path)
     if (path === '/api/account/identity') return route.fulfill({headers:cors, json:{userId:'pending',displayName:'Pending Researcher'}})
+    if (path === '/api/author-profile') return route.fulfill({headers:cors, json:{profile:null}})
     return route.fulfill({ status: 403, headers: cors, json: { error: { code: 'alpha_access_pending', message: 'Approval required.' } } })
   })
   return apiRequests
@@ -161,7 +162,7 @@ test('registers through the identity provider and keeps pending alpha accounts o
   await expect(page.getByRole('status')).toHaveText('Your account is awaiting an invitation. We’ll email you when access is granted.')
   await expect(page.getByRole('button', { name: 'New draft', exact: true })).toHaveCount(0)
   await expect(page.getByRole('link', { name: /Try the example while you wait/ })).toHaveAttribute('href', '/demo')
-  expect(apiRequests).toEqual(['/api/session', '/api/account/identity'])
+  await expect.poll(() => apiRequests).toEqual(['/api/session', '/api/account/identity', '/api/author-profile'])
   expect(await page.evaluate(() => JSON.stringify({ local: Object.values(localStorage), session: Object.values(sessionStorage) }))).not.toMatch(/mock-account-token|mock-identity-hint/)
   await page.screenshot({ path: test.info().outputPath('alpha-pending-approval.png') })
   await page.getByRole('button', {name:/Account menu/}).click()
@@ -241,7 +242,7 @@ test('continues sign-in when an email verification returns in a separate tab', a
   await expect(emailTab.getByRole('heading', { name: 'Awaiting an invitation', exact: true })).toBeVisible()
   await expect(emailTab.getByRole('link', { name: /ORCID/ })).toHaveCount(0)
   expect(exchangedCodes).toEqual(['mock-authorization-code'])
-  expect(apiRequests).toEqual(['/api/session', '/api/account/identity'])
+  await expect.poll(() => apiRequests).toEqual(['/api/session', '/api/account/identity', '/api/author-profile'])
 })
 
 test('pending author connects Zenodo after registration and can disconnect later', async ({page, context}) => {

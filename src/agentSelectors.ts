@@ -166,23 +166,38 @@ export function resolveDocumentSelector(document: ProseMirrorNode, selector: Age
   }
   if (selector.kind === 'quote') {
     const matches: AgentDocumentTarget[] = []
-    document.descendants((node, position) => {
-      if (!node.isText || !node.text) return true
-      let offset = 0
-      while (selector.quote && offset <= node.text.length) {
-        const index = node.text.indexOf(selector.quote, offset)
-        if (index < 0) break
-        const end = index + selector.quote.length
-        const prefixMatches = selector.prefix === undefined || node.text.slice(Math.max(0, index - selector.prefix.length), index) === selector.prefix
-        const suffixMatches = selector.suffix === undefined || node.text.slice(end, end + selector.suffix.length) === selector.suffix
-        if (prefixMatches && suffixMatches) matches.push({
-          node,
-          position: position + index,
-          reference: opaqueAgentReference('node', `${position}:${index}:${selector.quote}`),
-        })
-        offset = index + Math.max(1, selector.quote.length)
+    // Match contiguous text across formatting/link marks, but never across
+    // inline objects or block boundaries (their positions are not text offsets).
+    document.descendants((block, blockPosition) => {
+      if (!block.isTextblock) return true
+      let text = ''
+      let start = 0
+      let first: ProseMirrorNode | undefined
+      const flush = () => {
+        let offset = 0
+        while (first && selector.quote && offset <= text.length) {
+          const index = text.indexOf(selector.quote, offset)
+          if (index < 0) break
+          const end = index + selector.quote.length
+          const prefixMatches = selector.prefix === undefined || text.slice(Math.max(0, index - selector.prefix.length), index) === selector.prefix
+          const suffixMatches = selector.suffix === undefined || text.slice(end, end + selector.suffix.length) === selector.suffix
+          if (prefixMatches && suffixMatches) matches.push({
+            node: document.resolve(start + index).nodeAfter ?? first,
+            position: start + index,
+            reference: opaqueAgentReference('node', `${start}:${index}:${selector.quote}`),
+          })
+          offset = index + Math.max(1, selector.quote.length)
+        }
+        text = ''
+        first = undefined
       }
-      return true
+      block.forEach((node, offset) => {
+        if (!node.isText) { flush(); return }
+        if (!first) { first = node; start = blockPosition + 1 + offset }
+        text += node.text
+      })
+      flush()
+      return false
     })
     return choose(matches, selector.occurrence, `Quote “${selector.quote.slice(0, 80)}”`)
   }

@@ -61,7 +61,7 @@ import { executionInputsFingerprint, sha256, type ExecutionInput, type Normalize
 import { manuscriptSchema } from './manuscriptSchema'
 import { materializeExecutionOutput } from './outputMaterializer'
 import { parseRetainedPublishedValues, publishedValueMarkup } from './publishedValues'
-import { referenceIntegrityDiagnostics } from './referenceIntegrity'
+import { referenceIntegrityDiagnostics, scholarlyCitationLinkDiagnostics } from './referenceIntegrity'
 import {
   createReviewChange,
   decideReviewChange,
@@ -1839,7 +1839,7 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
           citedKeys: [...new Set(cited)],
           missing,
           valid: !missing.length && !bibliography.diagnostics.some((item) => item.level === 'error'),
-        }, { revision: snapshot.documentRevision, diagnostics: bibliography.diagnostics.map(diagnostic) })
+        }, { revision: snapshot.documentRevision, diagnostics: [...bibliography.diagnostics, ...scholarlyCitationLinkDiagnostics(parsed.document)].map(diagnostic) })
       }
       if (request.expectedRevision !== snapshot.documentRevision) return failure(request, 'conflict', 'stale-revision', 'The manuscript changed after it was inspected.', true, { currentRevision: snapshot.documentRevision })
       if (request.action === 'cite') {

@@ -770,6 +770,37 @@ describe('headless DraftMatter agent service', () => {
     expect(validation).toMatchObject({ ok: true, result: { valid: true, missing: [] } })
   })
 
+  it('reports author-year DOI links and converts the link with its parentheses through the citation API', async () => {
+    await writeFile(join(root, 'paper.qmd'), manuscript.replace('Original sentence.',
+      'Original sentence ([Vezy, 2024](https://doi.org/10.1000/portable)).'))
+    const before = await readFile(join(root, 'paper.qmd'), 'utf8')
+    for (const validation of [
+      { protocolVersion: '1.0', domain: 'references', action: 'validate' },
+      { protocolVersion: '1.0', domain: 'validate', action: 'references' },
+      { protocolVersion: '1.0', domain: 'validate', action: 'publication' },
+    ] satisfies AgentRequest[]) {
+      expect(await execute(validation)).toMatchObject({
+        ok: true,
+        diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'citation-doi-link', level: 'warning' })]),
+      })
+    }
+    const request = {
+      protocolVersion: '1.0', domain: 'references', action: 'cite',
+      expectedRevision: await revision(),
+      idempotencyKey: 'convert-doi-citation', actor: { id: 'agent:writer', name: 'Research assistant' },
+      citekeys: ['vezy2024'] as string[], selector: { kind: 'quote', quote: '(Vezy, 2024)' }, placement: 'replace',
+    } as const
+    expect(await execute({ ...request, mode: 'preview' })).toMatchObject({ ok: true })
+    expect(await readFile(join(root, 'paper.qmd'), 'utf8')).toBe(before)
+    expect(await execute({ ...request, mode: 'apply' })).toMatchObject({ ok: true })
+    const after = await readFile(join(root, 'paper.qmd'), 'utf8')
+    expect(after).toContain('Original sentence [@vezy2024]. A second sentence provides context.')
+    expect(after).not.toContain('https://doi.org')
+    expect(await execute({ protocolVersion: '1.0', domain: 'references', action: 'validate' })).toMatchObject({
+      ok: true, result: { valid: true, missing: [], citedKeys: ['vezy2024'] }, diagnostics: [],
+    })
+  })
+
   it('lists saved references and deduplicates a project candidate without a DOI', async () => {
     const saved = [
       ...JSON.parse(references),

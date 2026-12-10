@@ -71,8 +71,46 @@ export function semanticReferenceOccurrences(document: ProseMirrorNode) {
   return references
 }
 
-export function referenceIntegrityDiagnostics(document: ProseMirrorNode) {
+/** Advisory only: normal DOI/resource links remain valid manuscript content. */
+export function scholarlyCitationLinkDiagnostics(document: ProseMirrorNode) {
   const diagnostics: DocumentDiagnostic[] = []
+  document.descendants((block) => {
+    if (!block.isTextblock || block.type.spec.code) return true
+    let href = ''
+    let label = ''
+    const flush = () => {
+      let doi = ''
+      try {
+        const url = new URL(href)
+        if (['http:', 'https:'].includes(url.protocol)
+          && ['doi.org', 'dx.doi.org'].includes(url.hostname.toLowerCase())
+          && /^\/10\.\d{4,9}\/\S+/u.test(url.pathname)) doi = url.pathname.slice(1)
+      } catch { /* Relative and non-URL links are not DOI citations. */ }
+      if (doi && /^\s*\p{L}[\p{L}\p{M} .,’'&;()–-]*[, (]\s*(?:18|19|20)\d{2}[a-z]?\)?[.,]?\s*$/u.test(label)) {
+        diagnostics.push({
+          code: 'citation-doi-link',
+          level: 'warning',
+          message: `“${label.trim()}” links to DOI ${doi} but is not a bibliography-linked citation. Use Cite or references.add-and-cite to insert a linked reference; keep this link only if intentional.`,
+        })
+      }
+      href = ''
+      label = ''
+    }
+    block.forEach((node) => {
+      const link = node.isText && !node.marks.some((mark) => mark.type === manuscriptSchema.marks.code)
+        ? node.marks.find((mark) => mark.type === manuscriptSchema.marks.link) : undefined
+      const nextHref = link ? String(link.attrs.href) : ''
+      if (nextHref !== href || !nextHref) flush()
+      if (nextHref) { href = nextHref; label += node.text ?? '' }
+    })
+    flush()
+    return false
+  })
+  return diagnostics
+}
+
+export function referenceIntegrityDiagnostics(document: ProseMirrorNode) {
+  const diagnostics: DocumentDiagnostic[] = scholarlyCitationLinkDiagnostics(document)
   const objects = semanticManuscriptObjects(document)
   const labels = new Map<string, SemanticManuscriptObject[]>()
   for (const object of objects) {

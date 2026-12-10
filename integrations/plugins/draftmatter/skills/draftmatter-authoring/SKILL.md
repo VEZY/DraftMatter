@@ -120,6 +120,15 @@ may no longer be available.
 
 ## Preserve reference integrity
 
+Use bibliography-linked citation objects for scholarly references, including
+inside proposed prose. Never substitute a Markdown DOI hyperlink such as
+`[Author, 2023](https://doi.org/...)` or manually typed author–year text.
+Ordinary links to software, project websites, and resources remain appropriate.
+Use `references.cite` for saved records or `references.add-and-cite` for an
+authoritative candidate. When converting an author–year link, replace its
+surrounding parentheses too, so the citation renderer supplies them only once.
+Quote selectors use visible text, not Markdown link syntax.
+
 1. Search saved project records first.
 2. Search Zotero or Crossref only with explicit authorization when needed.
 3. Choose a returned `citation-candidate:` reference. Never compose
@@ -131,7 +140,11 @@ may no longer be available.
 6. Validate reference integrity after persistence and reopen.
 
 If a provider is offline or a candidate expires, search again. Never degrade to
-an invented record.
+an invented record or a DOI hyperlink standing in for a citation. Report the
+unresolved reference instead. Reinspect the persisted citation and bibliography,
+and check `references.validate` diagnostics: `citation-doi-link` warns about
+likely author–year links that still need conversion. It is advisory, so a valid
+result alone does not mean every scholarly reference is properly linked.
 
 ## Respect trust and data boundaries
 
