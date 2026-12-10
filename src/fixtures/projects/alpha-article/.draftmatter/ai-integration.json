@@ -21,19 +21,25 @@
       "path": ".agents/skills/draftmatter-authoring/references/examples.md",
       "owner": "generated-file",
       "created": true,
-      "generatedRevision": "sha256:7447d141f44ac98baf5ed0586ce29e5f3c50824011a541bef629c89927283fa1"
+      "generatedRevision": "sha256:223ac9ea3a1d52764280ab6f616f41b14ce825e3ef3bbdcfc7e2c6fd88677e90"
     },
     {
       "path": ".agents/skills/draftmatter-authoring/references/protocol.md",
       "owner": "generated-file",
       "created": true,
-      "generatedRevision": "sha256:3208dc717d82bbd4fdc5d0a5fb699683294deadf53b0329e151d096767c47d5e"
+      "generatedRevision": "sha256:50e7dfcd9358cc5c0b668ff6e9fd79e6744c284eecfa0d1577f943d76b0fc9b6"
+    },
+    {
+      "path": ".agents/skills/draftmatter-authoring/references/scientific-writing.md",
+      "owner": "generated-file",
+      "created": true,
+      "generatedRevision": "sha256:6bffef8488c33bc41a12395bdb87df2edb5a3e5459247e89647f3cfff46c3c8b"
     },
     {
       "path": ".agents/skills/draftmatter-authoring/SKILL.md",
       "owner": "generated-file",
       "created": true,
-      "generatedRevision": "sha256:f9eb5e9ed6fbe4d9ccfdddc4954cc1d01c50783ecf0737975ec3836a3aee2021"
+      "generatedRevision": "sha256:e162036b3fa821c067e30a080ab7cb0260c319a60bad4aa38de34505bf48e7dd"
     },
     {
       "path": "AGENTS.md",

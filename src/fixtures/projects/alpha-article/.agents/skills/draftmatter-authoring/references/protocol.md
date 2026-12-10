@@ -22,8 +22,22 @@ uses `--project-root`) at startup alongside `protocolVersion`, `domain`, and
 | `manuscript` | `inspect`, `read`, `mutate` |
 | `computation` | `inspect`, `create`, `update`, `move`, `remove`, `run`, `clean-run`, `status`, `logs`, `artifact`, `interrupt`, `restart`, `terminate` |
 | `references` | `search`, `candidate`, `add`, `cite`, `add-and-cite`, `validate` |
-| `review` | `inspect`, `suggest`, `decide`, `rebase` |
+| `review` | `inspect`, `suggest`, `decide` |
 | `validate` | `project`, `references`, `freshness`, `reviews`, `publication` |
+
+## Review and publication checks
+
+`review.inspect` returns suggestions and discussion threads. To help with a
+reviewer comment, read the thread and the anchored passage. You can draft a
+reply in the conversation and suggest a manuscript change. Protocol 1.0 has
+no action for posting a thread reply. Although the schema lists `review.rebase`,
+the service returns `review-rebase-not-implemented`.
+
+`validate.publication` reports `ready` when diagnostics contain no errors,
+every suggestion has a decision, and all computations are current. Use
+`validate.reviews` for the open thread count. For a submission assessment,
+report technical blockers, the editorial checks actually performed, and any
+unresolved scientific or journal-specific questions.
 
 ## Mutation guard
 
@@ -68,7 +82,10 @@ Occurrences and ordinals are one-based. Resolve ambiguity before writing.
 
 ## Result handling
 
-- `stale-revision`: reinspect and rebase semantic intent.
+- `stale-revision`: read the new revision, locate the passage again, and inspect
+  existing suggestions. If the change is still needed and no equivalent
+  suggestion exists, preview it against the refreshed target and submit a new
+  suggestion with the current revision and a new idempotency key.
 - `ambiguous-selector`: add context or use a returned reference.
 - `project-not-trusted`: obtain explicit approval/trust; do not bypass.
 - `candidate-expired`: repeat authoritative search.

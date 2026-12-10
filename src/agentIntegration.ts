@@ -1,8 +1,6 @@
 import packageMetadata from '../package.json'
-import skillBody from '../integrations/skills/draftmatter-authoring/SKILL.md?raw'
-import skillMetadata from '../integrations/skills/draftmatter-authoring/agents/openai.yaml?raw'
-import skillExamples from '../integrations/skills/draftmatter-authoring/references/examples.md?raw'
-import skillProtocol from '../integrations/skills/draftmatter-authoring/references/protocol.md?raw'
+import previousRevisions from '../integrations/skills/previous-authoring-revisions.json'
+import { SKILL_FILES } from './authoringSkillFiles'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { sha256 } from './kernelExecution'
@@ -78,13 +76,6 @@ const MARKDOWN_START = '<!-- draftmatter-ai:start -->'
 const MARKDOWN_END = '<!-- draftmatter-ai:end -->'
 const TOML_START = '# draftmatter-ai:start'
 const TOML_END = '# draftmatter-ai:end'
-
-const SKILL_FILES: Record<string, string> = {
-  'SKILL.md': skillBody,
-  'agents/openai.yaml': skillMetadata,
-  'references/examples.md': skillExamples,
-  'references/protocol.md': skillProtocol,
-}
 
 const AGENTS_BLOCK = `${MARKDOWN_START}
 ## DraftMatter AI authoring
@@ -252,9 +243,13 @@ async function generatedFile(
 ): Promise<PreparedChange> {
   const current = await optionalRead(store, path)
   const expected = normalizedText(content)
+  // Older desktop installations could omit generatedRevision in the manifest.
+  const relative = path.split(`/skills/${DRAFTMATTER_AGENT_SKILL}/`)[1]
+  const previousRevision = (previousRevisions as Record<string, string>)[relative]
+  const previouslyBundled = current !== undefined && current.revision === previousRevision
   if (remove) {
     if (!current) return { plan: { path, action: 'unchanged', owner, message: 'Generated file is already absent.' } }
-    if (current.content !== expected && current.revision !== owned?.generatedRevision) {
+    if (current.content !== expected && current.revision !== owned?.generatedRevision && !previouslyBundled) {
       return { plan: { path, action: 'conflict', owner, message: 'This generated file was modified; DraftMatter preserved it.' } }
     }
     return {
@@ -268,7 +263,7 @@ async function generatedFile(
       managed: { path, owner: 'generated-file', created: owned?.created ?? false, generatedRevision: current.revision },
     }
   }
-  if (current && current.revision !== owned?.generatedRevision) {
+  if (current && current.revision !== owned?.generatedRevision && !previouslyBundled) {
     return { plan: { path, action: 'conflict', owner, message: 'An unmanaged or locally modified file already exists.' } }
   }
   return {
@@ -508,17 +503,17 @@ export async function diagnoseDraftMatterAi(projectRoot: string) {
   } catch (error) {
     manifestError = error instanceof Error ? error.message : String(error)
   }
+  const portableChecks = manifest?.skill.portableFallback
+    ? await Promise.all(Object.entries(SKILL_FILES).map(([relative, content]) => inspectExpectedFile(
+        store, `.agents/skills/${DRAFTMATTER_AGENT_SKILL}/${relative}`,
+        (installed) => installed === normalizedText(content), 'draftmatter ai update --apply',
+      )))
+    : []
   const files = {
     agents: await inspectExpectedFile(store, 'AGENTS.md', (content) => content.includes(AGENTS_BLOCK), 'draftmatter ai enable --apply'),
     claudeInstructions: await inspectExpectedFile(store, 'CLAUDE.md', (content) => content.includes(CLAUDE_BLOCK), 'draftmatter ai enable --apply'),
-    portableSkill: manifest?.skill.portableFallback
-      ? await inspectExpectedFile(
-          store,
-          `.agents/skills/${DRAFTMATTER_AGENT_SKILL}/SKILL.md`,
-          (content) => content === normalizedText(skillBody),
-          'draftmatter ai update --apply',
-        )
-      : health(true, 'Portable skill fallback is intentionally disabled.'),
+    portableSkill: portableChecks.find((check) => check.status === 'problem')
+      ?? health(true, portableChecks.length ? 'Portable skill files are current.' : 'Portable skill fallback is intentionally disabled.'),
   }
 
   let mcp: {

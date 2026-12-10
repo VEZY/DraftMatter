@@ -12,6 +12,7 @@ const files = [
   'agents/openai.yaml',
   'references/protocol.md',
   'references/examples.md',
+  'references/scientific-writing.md',
 ]
 const verify = process.argv.includes('--verify')
 

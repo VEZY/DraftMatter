@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import writingGuide from '../integrations/skills/draftmatter-authoring/references/scientific-writing.md?raw'
 import { inspectAssistantConnection, inspectAssistantConnections, planAssistantConnection } from './assistantIntegration'
 
 async function fixture(bundleDirectory = 'DraftMatter.app') {
@@ -47,6 +48,7 @@ describe('device-wide assistant connections', () => {
       args: ['mcp', '--stdio'],
     })
     expect(await readFile(join(options.homeDir, '.claude', 'skills', 'draftmatter-authoring', 'SKILL.md'), 'utf8')).toContain('name: draftmatter-authoring')
+    expect(await readFile(join(options.homeDir, '.claude', 'skills', 'draftmatter-authoring', 'references', 'scientific-writing.md'), 'utf8')).toBe(writingGuide)
   })
 
   it('registers all supported clients at user scope without project-local files', async () => {
@@ -119,6 +121,7 @@ describe('device-wide assistant connections', () => {
     })
     expect(applyCodexPlugin).toHaveBeenCalledWith('install')
     const pluginRoot = join(options.homeDir, '.agents', 'plugins', 'plugins', 'draftmatter')
+    expect(await readFile(join(pluginRoot, 'skills', 'draftmatter-authoring', 'references', 'scientific-writing.md'), 'utf8')).toBe(writingGuide)
     expect(JSON.parse(await readFile(join(pluginRoot, '.mcp.json'), 'utf8'))).toEqual({
       mcpServers: {
         draftmatter: {

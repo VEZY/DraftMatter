@@ -4684,6 +4684,10 @@ mod tests {
         assert!(root
             .join(".agents/skills/draftmatter-authoring/SKILL.md")
             .is_file());
+        assert_eq!(
+            fs::read_to_string(root.join(".agents/skills/draftmatter-authoring/references/scientific-writing.md")).unwrap(),
+            include_str!("../../integrations/skills/draftmatter-authoring/references/scientific-writing.md")
+        );
         let manifest: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(root.join(".draftmatter/ai-integration.json")).unwrap(),
         )

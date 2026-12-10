@@ -1,6 +1,8 @@
 use crate::{canonical_root, contained_path, HostError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -85,6 +87,10 @@ const SKILL_FILES: &[(&str, &str)] = &[
     (
         "references/examples.md",
         include_str!("../../integrations/skills/draftmatter-authoring/references/examples.md"),
+    ),
+    (
+        "references/scientific-writing.md",
+        include_str!("../../integrations/skills/draftmatter-authoring/references/scientific-writing.md"),
     ),
 ];
 
@@ -330,6 +336,13 @@ fn plan_project_changes(
     enable: bool,
     portable_fallback: bool,
 ) -> Result<Vec<PlannedWrite>, HostError> {
+    // Older desktop manifests could omit the generated file revisions.
+    let previous: BTreeMap<String, String> = serde_json::from_str(include_str!(
+        "../../integrations/skills/previous-authoring-revisions.json"
+    )).expect("valid bundled skill revisions");
+    let previously_bundled = |relative: &str, bytes: &[u8]| {
+        previous.get(relative).is_some_and(|hash| *hash == format!("sha256:{:x}", Sha256::digest(bytes)))
+    };
     let legacy_manifest = existing_text(&contained_path(root, MANIFEST_PATH)?)?
         .and_then(|content| serde_json::from_str::<Value>(&content).ok())
         .is_some_and(|value| {
@@ -360,7 +373,7 @@ fn plan_project_changes(
         let existing = existing_bytes(&contained_path(root, &path)?)?;
         let expected = normalize_ending(source).into_bytes();
         if enable && portable_fallback {
-            if existing.as_deref().is_some_and(|content| content != expected) {
+            if existing.as_deref().is_some_and(|content| content != expected && !previously_bundled(relative, content)) {
                 return Err(HostError::InvalidProject(format!(
                     "{path} already exists with content not owned by DraftMatter."
                 )));
@@ -372,7 +385,7 @@ fn plan_project_changes(
                 });
             }
         } else if let Some(existing) = existing {
-            if existing != expected {
+            if existing != expected && !previously_bundled(relative, &existing) {
                 return Err(HostError::InvalidProject(format!(
                     "{path} was modified and was preserved."
                 )));
@@ -417,7 +430,7 @@ fn plan_project_changes(
                 let Some(existing) = existing_bytes(&contained_path(root, &path)?)? else {
                     continue;
                 };
-                if existing != normalize_ending(source).into_bytes() {
+                if existing != normalize_ending(source).into_bytes() && !previously_bundled(relative, &existing) {
                     return Err(HostError::InvalidProject(format!(
                         "{path} was modified and was preserved."
                     )));
@@ -494,8 +507,18 @@ pub(crate) fn agent_integration_status_impl(
         .and_then(|value| value.skill.as_ref())
         .and_then(|skill| skill.portable_fallback)
         .unwrap_or(true);
-    let portable_skill_ready = !portable_skill_fallback
-        || contained_path(&root, ".agents/skills/draftmatter-authoring/SKILL.md")?.is_file();
+    let mut portable_skill_ready = true;
+    if portable_skill_fallback {
+        for (relative, source) in SKILL_FILES {
+            let path = skill_path(&format!(".agents/skills/{SKILL_NAME}"), relative);
+            if existing_bytes(&contained_path(&root, &path)?)?.as_deref()
+                != Some(normalize_ending(source).as_bytes())
+            {
+                portable_skill_ready = false;
+                break;
+            }
+        }
+    }
     let installed_skill_version = manifest
         .as_ref()
         .and_then(|value| value.skill.as_ref())
@@ -510,7 +533,7 @@ pub(crate) fn agent_integration_status_impl(
         notes.push("Project-level AGENTS.md guidance is missing or incomplete.".to_string());
     }
     if !portable_skill_ready {
-        notes.push("The enabled portable skill fallback is missing.".to_string());
+        notes.push("The enabled portable skill fallback is missing or outdated.".to_string());
     }
     if !manifest_ready {
         notes.push(

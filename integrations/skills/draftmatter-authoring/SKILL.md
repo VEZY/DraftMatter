@@ -1,6 +1,6 @@
 ---
 name: draftmatter-authoring
-description: Safely inspect, review, rewrite, cite, validate, and add or run reproducible computations in a local DraftMatter scientific manuscript through the DraftMatter MCP tools or structured JSON CLI. Use for DraftMatter projects, portable Markdown or Quarto manuscripts managed by DraftMatter, tracked prose suggestions, figures, tables, named in-text values, citation acquisition, computation inspection, and publication-readiness checks.
+description: Review, revise, or draft scientific manuscripts in DraftMatter. Use for questions about an article, tracked prose edits, evidence-backed results, citations, reproducible computations, and submission checks in DraftMatter projects.
 ---
 
 # DraftMatter authoring
@@ -37,9 +37,25 @@ Read [references/protocol.md](references/protocol.md) when choosing actions,
 selectors, mutation modes, or recovery behavior. Read
 [references/examples.md](references/examples.md) when composing a request.
 
-## Follow the inspection loop
+## Choose the writing task
 
-For every task:
+- **Review or answer a question.** Read the relevant passages and evidence.
+  Report each material finding with its location, consequence, and a possible
+  remedy. A request for an assessment ends with the answer.
+- **Revise existing prose.** Work within the requested passage and editing
+  brief. Preserve the author's terminology, voice, contribution, and degree
+  of certainty. Prefer a small tracked suggestion.
+- **Draft new text.** Identify the section's purpose, the contribution already
+  established by the authors, and the evidence available for each main claim.
+  Ask for a decision if two plausible framings would change the contribution.
+
+Use the [scientific writing guide](references/scientific-writing.md) for section
+drafting, substantive revision, claim verification, and submission review.
+For a local copyedit, use the surrounding sentences as the style reference.
+
+## Make a manuscript change
+
+When the task calls for a write:
 
 1. Inspect the project and record its current document revision.
 2. Inspect the relevant section, object, cell, references, and diagnostics.
@@ -50,7 +66,7 @@ For every task:
    `idempotencyKey`, and an honest actor identity.
 6. Reinspect the changed object and revision.
 7. Run the relevant validation action. Use `publication` validation before
-   claiming the manuscript is ready.
+   reporting technical readiness. Report editorial checks separately.
 
 If a write returns `stale-revision`, inspect again and re-express the semantic
 intent against the new revision. Never overwrite or silently discard the
@@ -67,7 +83,9 @@ reference.
   prose review markup.
 - Surface overlapping or conflicting proposals. Never select a winner without
   the user's decision.
-- Reopen or reinspect review state after persistence.
+- After persistence, read the suggestion in context. Check nearby citations,
+  figure and table references, equations, and named values against the
+  original passage. Narrow the selection when it crosses a managed object.
 
 ## Build reproducible results
 
@@ -107,7 +125,9 @@ may no longer be available.
 3. Choose a returned `citation-candidate:` reference. Never compose
    bibliographic metadata from model memory.
 4. Ask DraftMatter to add, deduplicate, and generate the citekey.
-5. Insert the citation or cluster at a semantic target.
+5. Check the source passage against the claim before citing it as evidence.
+   If only metadata is available, report which part of the claim remains
+   unverified. Insert a verified citation or cluster at a semantic target.
 6. Validate reference integrity after persistence and reopen.
 
 If a provider is offline or a candidate expires, search again. Never degrade to
