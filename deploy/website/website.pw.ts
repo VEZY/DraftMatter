@@ -46,7 +46,7 @@ for (const width of [1280, 390]) {
     })
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
-    const example = page.getByRole('link', { name: 'Try now', exact: true })
+    const example = page.getByRole('navigation', { name: 'DraftMatter website' }).getByRole('link', { name: 'Try now', exact: true })
     await expect(example).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
     await expect(example).toBeInViewport()
     await expect(page.locator('.website-example-note')).toContainText('without an account')
