@@ -80,7 +80,7 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
       </div> : <>
         <dl className="zenodo-metadata">
           <div><dt>Destination</dt><dd>{sandbox ? 'Zenodo Sandbox · Test deposit' : 'Zenodo · Public preprint'}</dd></div>
-          <div><dt>Files</dt><dd>PDF and HTML with embedded figures</dd></div>
+          <div><dt>Files</dt><dd>{selected.length > 0 ? 'PDF, HTML and project.zip' : 'PDF and HTML'}</dd></div>
           <div><dt>Access</dt><dd>Public · CC BY 4.0</dd></div>
         </dl>
         <fieldset className="zenodo-files" disabled={busy}>
