@@ -116,6 +116,18 @@ Results body.
     expect(moved.textContent.indexOf('Intro two.')).toBeLessThan(moved.textContent.indexOf('Results'))
   })
 
+  it('moves a retained table with its executable source when dragging either block', () => {
+    const source = ['```python {#counts .execute output="table"}', 'print(42)', '```', '',
+      '<!-- dm-output:start cell="counts" run="hash" -->', '| Count |', '| --- |', '| 42 |', '<!-- dm-output:end -->',
+      '', 'Destination.'].join('\n')
+    const doc = parseStructuredManuscript(source).document
+    const [code, output, destination] = doc.content.content
+    for (const handle of [code, output]) {
+      const moved = moveStructuredBlock(doc, handle.attrs.id, destination.attrs.id, 'after')
+      expect(moved.content.content).toEqual([destination, code, output])
+    }
+  })
+
   it('moves an ordinary block without moving its surrounding section', () => {
     const document = parseStructuredManuscript(reorderSource).document
     const ids = new Map<string, string>()

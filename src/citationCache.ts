@@ -1,4 +1,3 @@
-import { mergeCitationRecords } from './bibliography'
 import { sourceHash } from './document'
 import type { CitationRecord, DocumentDiagnostic } from './types'
 
@@ -54,7 +53,7 @@ export function createCitationCache(
     diagnostics.push({
       code: `citation-cache-missing-${key}`,
       level: 'warning',
-      message: `Citation ${key} could not be added to the offline cache because no record is available.`,
+      message: `Citation ${key} is missing from the bibliography and its backup.`,
     })
     return []
   })
@@ -114,5 +113,6 @@ export function writeCitationCache(storage: CitationCacheStorage, projectIdentit
 }
 
 export function hydrateCitationsFromCache(liveRecords: CitationRecord[], cache: CitationCache) {
-  return mergeCitationRecords(liveRecords, cache.records.map(cachedRecord))
+  const keys = new Set(liveRecords.map(record => record.citekey.toLowerCase()))
+  return [...liveRecords, ...cache.records.filter(record => !keys.has(record.citekey.toLowerCase())).map(cachedRecord)]
 }

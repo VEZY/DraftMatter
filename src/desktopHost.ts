@@ -861,6 +861,9 @@ export function createDesktopHost(
     readCitationCache(root: string) {
       return invokeBridge<DocumentSnapshot | null>('read_citation_cache', { root })
     },
+    saveCitationCache(request: SaveCitationLockRequest) {
+      return invokeBridge<DocumentSnapshot>('save_citation_cache', { request })
+    },
     saveCitationLock(request: SaveCitationLockRequest) {
       return invokeBridge<DocumentSnapshot>('save_citation_lock', { request })
     },

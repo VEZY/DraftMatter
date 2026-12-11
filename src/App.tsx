@@ -1039,8 +1039,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const citationLockSaveBlockedRef = useRef(false)
   const citationLockSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const citationCacheRef = useRef<CitationCache>({ schemaVersion: 1, records: [] })
+  const bibliographyHashesRef = useRef(new Map<string, string | undefined>())
   const citationCacheHashRef = useRef<string | null>(null)
-  const citationCacheLoadDiagnosticsRef = useRef<DocumentDiagnostic[]>([])
+  const citationCacheSavedContentRef = useRef<string | null>(null)
+  const citationCacheSaveBlockedRef = useRef(false)
   const citationBibliographyRef = useRef<{ path: string; hash: string | null }>({ path: DEFAULT_ACQUISITION_BIBLIOGRAPHY, hash: null })
   const citationAcquisitionRunningRef = useRef(false)
   const executionManifestHashRef = useRef(new Map<string, string | null>())
@@ -1910,7 +1912,17 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         const current = desktopSessionRef.current
         if (!current || current.root !== expected.root || current.path !== expected.path || current.hash !== expected.hash) return
 
-        if (status.kind === 'current') return
+        const bibliographyOnly = status.kind === 'current'
+        if (bibliographyOnly) {
+          const known = bibliographyHashesRef.current
+          const paths = [...known.keys()]
+          let changed = false
+          for (let index = 0; index < paths.length && !changed; index += 32) {
+            const files = await desktopHost.inspectExecutionArtifacts(current.root, paths.slice(index, index + 32))
+            changed = files.some(file => (file.hash ?? undefined) !== known.get(file.path))
+          }
+          if (!changed || disposed || citationAcquisitionRunningRef.current) return
+        }
         if (status.kind === 'renamed') {
           const next = { ...current, path: status.path, hash: status.hash }
           replaceDesktopSession(next)
@@ -1932,21 +1944,40 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         }
 
         const dirty = draftRevisionRef.current !== current.savedRevision
-        if (dirty) {
+        if (!bibliographyOnly && (dirty || sourceEditing)) {
           preserveDesktopConflict(`${current.path} changed outside DraftMatter while you had unsaved edits.`)
           return
         }
 
-        const document = await desktopHost.readDocument(current.root, current.path)
+        const document = bibliographyOnly
+          ? { content: manuscriptSourceRef.current, hash: current.hash }
+          : await desktopHost.readDocument(current.root, current.path)
+        let paths: string[] = []
+        try { paths = referencedBibliographyPaths(document.content, current.path) } catch { /* Keep unsupported manuscripts editable. */ }
+        if (!paths.length) paths = desktopProject?.bibliographies.map(entry => entry.path) ?? []
+        const hashes = new Map<string, string | undefined>(paths.map(path => [path, undefined]))
+        const bibliography = await loadProjectBibliographies(paths, async path => {
+          const file = await desktopHost.readBibliography(current.root, path)
+          hashes.set(path, file.hash)
+          return file.content
+        })
         if (disposed || gitOperationRunningRef.current) return
         const activeSession = desktopSessionRef.current
         if (!activeSession || activeSession.root !== current.root || activeSession.path !== current.path || activeSession.hash !== current.hash) return
-        if (draftRevisionRef.current !== current.savedRevision) {
+        if (citationAcquisitionRunningRef.current || collaborationSessionActiveRef.current) return
+        if (bibliographyOnly && document.content !== manuscriptSourceRef.current) return
+        if (!bibliographyOnly && draftRevisionRef.current !== current.savedRevision) {
           preserveDesktopConflict(`${current.path} changed outside DraftMatter while you were editing.`)
           return
         }
         const openedSource = workingReviewSource(document.content)
         const parsed = parsePortableDocument(openedSource, initialDraft)
+        const path = paths.find(path => /\.json$/i.test(path)) ?? desktopProject?.config.citationBibliography ?? DEFAULT_ACQUISITION_BIBLIOGRAPHY
+        bibliographyHashesRef.current = hashes
+        citationBibliographyRef.current = { path, hash: hashes.get(path) ?? null }
+        setCitations(hydrateCitationsFromCache(bibliography.records, citationCacheRef.current))
+        setBibliographyDiagnostics(bibliography.diagnostics)
+        if (bibliographyOnly) return
         replaceManuscriptSource(openedSource)
         resetDraftHistory(parsed.draft)
         resetDraftRevision()
@@ -1969,7 +2000,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       window.clearTimeout(firstCheck)
       window.clearInterval(interval)
     }
-  }, [desktopSession?.hash, desktopSession?.path, desktopSession?.root])
+  }, [desktopSession?.hash, desktopSession?.path, desktopSession?.root, sourceEditing, desktopProject])
 
   useEffect(() => {
     if (!desktopSession || !desktopHost.available) {
@@ -2006,31 +2037,53 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }, [filename, projectName, citationStyle, citationLocale])
 
   useEffect(() => {
+    if (desktopSession?.root) return
     try {
       localStorage.setItem(CITATIONS_KEY, JSON.stringify(citations))
-    } catch {
-      setBibliographyDiagnostics((current) => [...current.filter((diagnostic) => diagnostic.code !== 'citation-cache-unavailable'), {
-        code: 'citation-cache-unavailable',
-        level: 'warning',
-        message: 'Citation changes remain available for this session, but the local citation cache could not be stored.',
-      }])
-    }
-  }, [citations])
+    } catch { /* Optional browser snapshot. Citation diagnostics report actual missing records. */ }
+  }, [citations, desktopSession?.root])
 
   useEffect(() => {
-    const result = createCitationCache(citations, documentCitationKeys, citationCacheRef.current)
-    citationCacheRef.current = result.cache
-    const projectIdentity = desktopSession?.root ?? `browser:${filename}`
-    try {
-      writeCitationCache(localStorage, projectIdentity, result.cache)
-      setCitationCacheDiagnostics([...citationCacheLoadDiagnosticsRef.current, ...result.diagnostics])
-    } catch {
-      setCitationCacheDiagnostics([
-        ...citationCacheLoadDiagnosticsRef.current,
-        ...result.diagnostics,
-        { code: 'citation-cache-write-unavailable', level: 'warning', message: 'Citations remain available for this session, but their offline cache could not be stored.' },
-      ])
+    const root = desktopSession?.root
+    const previous = citationCacheRef.current
+    const result = createCitationCache(citations, documentCitationKeys, previous)
+    if (root) {
+      // A project can contain several manuscripts. Preserve records cached for
+      // the other manuscripts while refreshing records from the current one.
+      result.cache.records = [...new Map([...previous.records, ...result.cache.records]
+        .map((record) => [record.citekey.toLowerCase(), record] as const)).values()]
     }
+    citationCacheRef.current = result.cache
+    setCitationCacheDiagnostics(result.diagnostics)
+    if (!root) {
+      try {
+        writeCitationCache(localStorage, `browser:${filename}`, result.cache)
+      } catch { /* The bibliography remains authoritative. */ }
+      return
+    }
+    if (citationCacheSaveBlockedRef.current) return
+    if (citationAcquisitionRunningRef.current || (!result.cache.records.length && citationCacheHashRef.current === null)) return
+    const content = serializeCitationCache(result.cache)
+    if (content === citationCacheSavedContentRef.current) return
+    const timeout = window.setTimeout(() => {
+      // Acquisition writes the cache and lock together. Use the same queue so
+      // its expected hashes include any earlier autosave.
+      citationLockSaveQueueRef.current = citationLockSaveQueueRef.current.then(async () => {
+        if (desktopSessionRef.current?.root !== root || citationCacheSaveBlockedRef.current
+          || citationAcquisitionRunningRef.current || content === citationCacheSavedContentRef.current) return
+        try {
+          const saved = await desktopHost.saveCitationCache({ root, content, expectedHash: citationCacheHashRef.current })
+          if (desktopSessionRef.current?.root !== root) return
+          citationCacheHashRef.current = saved.hash
+          citationCacheSavedContentRef.current = content
+        } catch (error) {
+          if (desktopSessionRef.current?.root !== root) return
+          const failure = normaliseHostFailure(error)
+          if (failure.kind === 'conflict') citationCacheSaveBlockedRef.current = true
+        }
+      })
+    }, 700)
+    return () => window.clearTimeout(timeout)
   }, [citations, desktopSession?.root, documentCitationKeys.join('\u0000'), filename])
 
   useEffect(() => {
@@ -2104,13 +2157,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       zoteroVersionRef.current = result.version
       try {
         localStorage.setItem(ZOTERO_VERSION_KEY, JSON.stringify(result.version))
-      } catch {
-        setZoteroDiagnostics((current) => [...current, {
-          code: 'zotero-version-cache-unavailable',
-          level: 'warning',
-          message: 'Zotero results remain available for this session, but the local version stamp could not be stored.',
-        }])
-      }
+      } catch { /* Optional version hint for the next search. */ }
+
     }, 280)
 
     return () => {
@@ -4787,9 +4835,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setCitationLockHostDiagnostics([])
     citationCacheRef.current = cacheResult.cache
     citationCacheHashRef.current = null
-    citationCacheLoadDiagnosticsRef.current = cacheResult.diagnostics
+    citationCacheSavedContentRef.current = null
+    citationCacheSaveBlockedRef.current = false
     citationBibliographyRef.current = { path: DEFAULT_ACQUISITION_BIBLIOGRAPHY, hash: null }
-    setCitationCacheDiagnostics(cacheResult.diagnostics)
+    setCitationCacheDiagnostics([])
     if (options.citations) setCitations(options.citations)
     else setCitations((current) => hydrateCitationsFromCache(current, cacheResult.cache))
     if (options.bibliographyDiagnostics) setBibliographyDiagnostics(options.bibliographyDiagnostics)
@@ -4867,13 +4916,18 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     let citedBibliographies: string[] = []
     try { citedBibliographies = referencedBibliographyPaths(document.content, mainPath) } catch { /* Unsupported source remains editable; checkpoint preparation reports its precise diagnostic. */ }
     const bibliographyPaths = citedBibliographies.length ? citedBibliographies : project.bibliographies.map((entry) => entry.path)
+    const bibliographyHashes = new Map<string, string | undefined>(bibliographyPaths.map(path => [path, undefined]))
     const [projectBibliography, lockSnapshot, cacheSnapshot, manifestSnapshots] = await Promise.all([
       loadProjectBibliographies(
         bibliographyPaths,
-        async (path) => (await desktopHost.readBibliography(project.root, path)).content,
+        async (path) => {
+          const file = await desktopHost.readBibliography(project.root, path)
+          bibliographyHashes.set(path, file.hash)
+          return file.content
+        },
       ),
       desktopHost.readCitationLock(project.root),
-      desktopHost.readCitationCache(project.root),
+      desktopHost.readCitationCache(project.root).catch(() => null),
       desktopHost.readExecutionManifests(project.root).catch(() => []),
     ])
     const displayName = mainPath.split('/').at(-1) ?? mainPath
@@ -4969,11 +5023,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     citationLockSaveBlockedRef.current = lockResult.diagnostics.some((diagnostic) => diagnostic.level === 'error')
     citationCacheRef.current = cacheResult.cache
     citationCacheHashRef.current = cacheSnapshot?.hash ?? null
-    citationCacheLoadDiagnosticsRef.current = cacheResult.diagnostics
+    citationCacheSavedContentRef.current = cacheSnapshot ? serializeCitationCache(cacheResult.cache) : null
+    citationCacheSaveBlockedRef.current = false
+    bibliographyHashesRef.current = bibliographyHashes
     const acquisitionPath = citedBibliographies.find((path) => /\.json$/i.test(path)) ?? project.config.citationBibliography ?? DEFAULT_ACQUISITION_BIBLIOGRAPHY
     citationBibliographyRef.current = {
       path: acquisitionPath,
-      hash: project.bibliographies.find((entry) => entry.path === acquisitionPath)?.hash ?? null,
+      hash: bibliographyHashes.get(acquisitionPath) ?? project.bibliographies.find((entry) => entry.path === acquisitionPath)?.hash ?? null,
     }
     replaceBuiltInProject(null)
     setSharedResources({ images: [], citations: [] })
@@ -4999,7 +5055,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       ...diagnoseCitationLock(projectCitations, openedDraft.citationKeys, projectLock),
     ])
     setCitationLockHostDiagnostics([])
-    setCitationCacheDiagnostics(cacheResult.diagnostics)
+    setCitationCacheDiagnostics([])
     setProjectMenuOpen(false)
     setPendingProject(null)
     setSaveState('saved')
@@ -5953,6 +6009,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setDiagnostics(savedDraft.diagnostics)
       resetDraftRevision()
       replaceDesktopSession({ ...currentSession, hash: result.documentHash, savedRevision: 0 })
+      bibliographyHashesRef.current.set(result.bibliographyPath, result.bibliographyHash)
       citationBibliographyRef.current = { path: result.bibliographyPath, hash: result.bibliographyHash }
       citationLockRef.current = nextLock
       citationLockHashRef.current = result.lockHash
@@ -5961,19 +6018,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       citationLockSaveBlockedRef.current = false
       citationCacheRef.current = nextCacheResult.cache
       citationCacheHashRef.current = result.cacheHash
-      citationCacheLoadDiagnosticsRef.current = []
+      citationCacheSavedContentRef.current = cacheContent
+      citationCacheSaveBlockedRef.current = false
       setCitations(nextCitations)
       setCitationLockHostDiagnostics([])
       setCitationCacheDiagnostics([...resolutionDiagnostics, ...nextCacheResult.diagnostics])
-      try {
-        writeCitationCache(localStorage, currentSession.root, nextCacheResult.cache)
-      } catch {
-        setCitationCacheDiagnostics((current) => [...current, {
-          code: 'citation-cache-browser-mirror-unavailable',
-          level: 'info',
-          message: 'The portable project cache was saved, but its browser mirror is unavailable on this device.',
-        }])
-      }
       setCitationSearchOpen(false)
       setCitationQuery('')
       setCitationEditKey(selectedItems[0].citekey)

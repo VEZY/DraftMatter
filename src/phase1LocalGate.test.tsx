@@ -388,7 +388,11 @@ describe('DM-P1-GATE local project workflow', () => {
     await act(async () => appRoot.render(<App />))
     await flush(50)
 
-    persistedSource = externalSource
+    persistedSource = externalSource.replace('title:', 'bibliography: references.json\ntitle:') + '\nSee [@newstudy].\n'
+    vi.spyOn(desktopHost, 'readBibliography').mockResolvedValue({
+      path: 'references.json', hash: 'ref-new', modifiedMs: 2,
+      content: JSON.stringify([{ id: 'newstudy', type: 'article-journal', title: 'Field study', author: [{ family: 'Miller' }], issued: { 'date-parts': [[2025]] } }]),
+    })
     persistedHash = 'document-external'
     vi.mocked(desktopHost.documentStatus)
       .mockResolvedValueOnce({ kind: 'modified', hash: persistedHash, modifiedMs: 2 })
@@ -396,8 +400,28 @@ describe('DM-P1-GATE local project workflow', () => {
     await flush(1_300)
 
     expect(container.querySelector('.structured-manuscript-editor')?.textContent).toContain('Changed safely in another editor.')
+    expect(container.querySelector('.structured-manuscript-editor')?.textContent).toContain('Miller, 2025')
     expect(container.querySelector('.save-alert')).toBeNull()
     expect(container.querySelector('.toast')?.textContent).toContain('Reloaded external changes')
+  })
+
+  it('refreshes a bibliography changed after the manuscript was opened', async () => {
+    persistedSource = originalSource.replace('title:', 'bibliography: references.json\ntitle:') + '\nSee [@study].\n'
+    let author = 'Miller'
+    vi.spyOn(desktopHost, 'readBibliography').mockImplementation(async () => ({
+      path: 'references.json', hash: author, modifiedMs: 1,
+      content: JSON.stringify([{ id: 'study', type: 'article-journal', title: 'Field study', author: [{ family: author }], issued: { 'date-parts': [[2025]] } }]),
+    }))
+    vi.spyOn(desktopHost, 'inspectExecutionArtifacts').mockImplementation(async (_root, paths) =>
+      paths.map(path => ({ path, hash: author })))
+    localStorage.setItem('draftmatter.last-project-root.v1', projectRoot)
+    await act(async () => appRoot.render(<App />))
+    await flush(50)
+    expect(container.querySelector('.structured-manuscript-editor')?.textContent).toContain('Miller, 2025')
+    author = 'Garcia'
+    await flush(1300)
+    expect(container.querySelector('.structured-manuscript-editor')?.textContent).toContain('Garcia, 2025')
+    expect(desktopHost.saveDocument).not.toHaveBeenCalled()
   })
 
   it('shows separate assistant, project, trust, and network states without contacting a model', async () => {

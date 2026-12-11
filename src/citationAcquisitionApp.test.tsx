@@ -176,7 +176,40 @@ describe('rendered portable citation acquisition', () => {
       cacheContent: expect.stringContaining('vezy2020dynacof'),
     }))
     expect(container.querySelector('[role="dialog"][aria-label="Insert citation"]')).toBeNull()
-    expect(localStorage.getItem('draftmatter.citations.v1')).toContain(dynacof.doi)
+    expect(localStorage.getItem('draftmatter.citations.v1')).not.toContain(dynacof.doi)
+  })
+
+  it('saves cited bibliography records in the desktop project when browser citation storage is full', async () => {
+    const paper = '---\nbibliography: references.json\n---\n\n# Test\n\nA result [@vezy2020].\n'
+    const bibliography = JSON.stringify([{ id: 'vezy2020', type: 'article-journal', title: 'Field results',
+      author: [{ family: 'Vezy' }], issued: { 'date-parts': [[2020]] } }])
+    const nativeCache = vi.spyOn(desktopHost, 'saveCitationCache').mockImplementation(async ({ content }) => ({
+      path: '.draftmatter/cited-records.json', hash: 'portable-cache', modifiedMs: 1, content,
+    }))
+    vi.mocked(desktopHost.readDocument).mockResolvedValue({ path: 'paper.qmd', content: paper, hash: 'doc-current', modifiedMs: 1 })
+    vi.spyOn(desktopHost, 'readBibliography').mockResolvedValue({ path: 'references.json', content: bibliography, hash: 'bib-current', modifiedMs: 1 })
+    const write = Storage.prototype.setItem
+    const browserCacheWrites: string[] = []
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key === 'draftmatter.citations.v1' || key.startsWith('draftmatter.cited-records.v1.')) {
+        browserCacheWrites.push(key)
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+      write.call(this, key, value)
+    })
+
+    await act(async () => {
+      appRoot.render(<App desktopProjectLaunch={project} />)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await vi.waitFor(() => expect(container.textContent).toContain('Field results'))
+    await act(async () => { await vi.waitFor(() => expect(nativeCache).toHaveBeenCalled(), { timeout: 2000 }) })
+    expect(nativeCache).toHaveBeenCalledWith({
+      root: rootPath, content: expect.stringContaining('"citekey": "vezy2020"'), expectedHash: null,
+    })
+    expect(browserCacheWrites).toEqual([])
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Project checks"]')?.click())
+    expect(container.textContent).not.toContain('offline cache could not be stored')
   })
 
   it('keeps the picker and manuscript unchanged when the host reports a conflict', async () => {

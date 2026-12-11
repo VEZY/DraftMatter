@@ -202,9 +202,9 @@ export function diagnoseCitationLock(records: CitationRecord[], citedKeys: strin
     const key = normalizedKey(citedKey)
     const available = recordsByKey.get(key)
     if (available) {
-      if (available.some((record) => record.availability === 'cached')) diagnostics.push({
+      if (available.every((record) => record.availability === 'cached')) diagnostics.push({
         code: `citation-source-cached-${key}`,
-        level: 'info',
+        level: 'warning',
         message: `Citation ${citedKey} is rendered from its offline cache because the live source is unavailable.`,
       })
       continue

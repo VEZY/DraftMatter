@@ -1234,6 +1234,24 @@ fn read_citation_cache_impl(raw_root: &str) -> Result<Option<DocumentSnapshot>, 
     }))
 }
 
+fn save_citation_cache_impl(
+    request: SaveCitationLockRequest,
+) -> Result<DocumentSnapshot, HostError> {
+    validate_citation_cache(&request.content)?;
+    let root = canonical_root(&request.root)?;
+    let _project_guard = project_guard(&root)?;
+    let relative_path = ".draftmatter/cited-records.json";
+    let path = contained_path(&root, relative_path)?;
+    expected_file_bytes(&path, request.expected_hash.as_deref(), relative_path)?;
+    write_atomic(&path, request.content.as_bytes(), false)?;
+    Ok(DocumentSnapshot {
+        path: relative_path.to_string(),
+        hash: source_hash(request.content.as_bytes()),
+        content: request.content,
+        modified_ms: modified_ms(&fs::metadata(path)?),
+    })
+}
+
 fn validate_citation_lock(content: &str) -> Result<(), HostError> {
     if content.len() as u64 > MAX_CITATION_LOCK_BYTES {
         return Err(HostError::UnsupportedFile(
@@ -3377,6 +3395,11 @@ fn read_citation_cache(root: String) -> Result<Option<DocumentSnapshot>, HostErr
 }
 
 #[tauri::command]
+fn save_citation_cache(request: SaveCitationLockRequest) -> Result<DocumentSnapshot, HostError> {
+    save_citation_cache_impl(request)
+}
+
+#[tauri::command]
 fn save_citation_lock(request: SaveCitationLockRequest) -> Result<DocumentSnapshot, HostError> {
     save_citation_lock_impl(request)
 }
@@ -4029,6 +4052,7 @@ pub fn run() {
             seed_project_files,
             read_citation_lock,
             read_citation_cache,
+            save_citation_cache,
             save_citation_lock,
             save_document,
             list_document_recoveries,
@@ -5209,6 +5233,30 @@ mod tests {
             ),
             Err(HostError::InvalidPath(_))
         ));
+    }
+
+    #[test]
+    fn saves_project_citation_cache_without_replacing_external_edits() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path().join("project");
+        create_project_at_root(&root, "Test").unwrap();
+        let root = root.to_str().unwrap();
+        let content = r#"{"schemaVersion":1,"records":[{"citekey":"example"}]}"#;
+        let saved = save_citation_cache_impl(SaveCitationLockRequest {
+            root: root.into(),
+            content: content.into(),
+            expected_hash: None,
+        })
+        .unwrap();
+        assert_eq!(saved, read_citation_cache_impl(root).unwrap().unwrap());
+        let next = r#"{"schemaVersion":1,"records":[]}"#;
+        let rejected = save_citation_cache_impl(SaveCitationLockRequest {
+            root: root.into(),
+            content: next.into(),
+            expected_hash: Some("sha256:stale".into()),
+        });
+        assert!(matches!(rejected, Err(HostError::Conflict(_))));
+        assert_eq!(saved, read_citation_cache_impl(root).unwrap().unwrap());
     }
 
     #[test]

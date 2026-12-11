@@ -207,12 +207,13 @@ export function moveStructuredBlock(
   const source = ranges.find((range) => range.id === sourceId)
   const target = ranges.find((range) => range.id === targetId)
   if (!source || !target || source.id === target.id) return document
-  if (target.start >= source.start && target.start < source.end) return document
-  let insertPosition = placement === 'before' ? target.start : target.end
-  if (source.start < insertPosition) insertPosition -= source.end - source.start
-  if (insertPosition === source.start) return document
-  const moved = document.content.cut(source.start, source.end)
-  const remaining = document.content.cut(0, source.start).append(document.content.cut(source.end))
+  const moving = withRetainedOutput(document, source.start, source.end)
+  const destination = withRetainedOutput(document, target.start, target.end)
+  let insertPosition = placement === 'before' ? destination.from : destination.to
+  if (insertPosition >= moving.from && insertPosition <= moving.to) return document
+  if (moving.from < insertPosition) insertPosition -= moving.to - moving.from
+  const moved = document.content.cut(moving.from, moving.to)
+  const remaining = document.content.cut(0, moving.from).append(document.content.cut(moving.to))
   return document.copy(remaining.cut(0, insertPosition).append(moved).append(remaining.cut(insertPosition)))
 }
 

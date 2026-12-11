@@ -1,3 +1,4 @@
+import { publicationFreshnessSnapshotProblem } from './publicationFreshness'
 import packageMetadata from '../package.json'
 import { assertDraftMatterAiProjectEnabled } from './agentProjectEnablement'
 import { Fragment, Slice, type Mark, type Node as ProseMirrorNode } from 'prosemirror-model'
@@ -797,6 +798,22 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
     return { status: 'current' as const, current: true, manifest }
   }
 
+  async function publicationEvidence(source: string, cells: ExecutableCell[]) {
+    const freshness = await Promise.all(cells.map(async cell => ({
+      reference: externalCellReference(cell),
+      ...await cellFreshness(cell),
+    })))
+    const problem = await publicationFreshnessSnapshotProblem(source, cells.map((cell, index) => {
+      const evidence = freshness[index]
+      return {
+        cellId: cell.id, language: cell.language,
+        status: evidence.current ? 'current' : 'stale',
+        lastSuccessful: evidence.manifest?.status === 'succeeded' ? evidence.manifest : undefined,
+      }
+    }))
+    return { freshness, problem }
+  }
+
   async function executionManifestWrite(
     record: AgentExecutionRecord,
     sequence: number,
@@ -1006,13 +1023,11 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
     const reviews = parseReviewMarkup(snapshot.source)
     const values = parseRetainedPublishedValues(snapshot.source)
     const included = new Set(request.include ?? ['metadata', 'outline', 'objects', 'citations', 'cells', 'values', 'reviews', 'diagnostics', 'publication'])
-    const computationFreshness = included.has('publication')
-      ? await Promise.all(executable.cells.map(async (cell) => ({
-          reference: externalCellReference(cell),
-          ...await cellFreshness(cell),
-        })))
-      : []
+    const { freshness: computationFreshness, problem } = included.has('publication')
+      ? await publicationEvidence(snapshot.source, executable.cells)
+      : { freshness: [], problem: undefined }
     const allDiagnostics = [
+      ...(problem ? [{ code: 'publication-computation-evidence', level: 'error' as const, message: problem }] : []),
       ...parsed.diagnostics,
       ...executable.diagnostics,
       ...reviews.diagnostics,
@@ -2016,10 +2031,7 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
     const reviews = parseReviewMarkup(snapshot.source)
     const cells = extractExecutableCells(snapshot.source)
     const references = referenceIntegrityDiagnostics(parsed.document)
-    const freshness = await Promise.all(cells.cells.map(async (cell) => ({
-      reference: externalCellReference(cell),
-      ...await cellFreshness(cell),
-    })))
+    const { freshness, problem } = await publicationEvidence(snapshot.source, cells.cells)
     const freshnessDiagnostics: AgentDiagnostic[] = freshness
       .filter((state) => !state.current)
       .map((state) => ({
@@ -2038,6 +2050,7 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
       ...cellDiagnostics,
       ...referenceDiagnostics,
       ...freshnessDiagnostics,
+      ...(problem ? [{ code: 'publication-computation-evidence', level: 'error' as const, message: problem }] : []),
     ]
     if (request.action === 'reviews') {
       const openChanges = reviews.changes.filter((change) => change.status === 'open').length
@@ -2061,11 +2074,11 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
     if (request.action === 'freshness') {
       const stale = freshness.filter((state) => !state.current).map((state) => state.reference)
       return success(request, {
-        current: stale.length === 0,
+        current: stale.length === 0 && !problem,
         stale,
-        message: stale.length
+        message: problem ?? (stale.length
           ? `${stale.length} computation${stale.length === 1 ? '' : 's'} need to be run or refreshed.`
-          : 'All computations are current.',
+          : 'All computations are current.'),
       }, { revision: snapshot.documentRevision, diagnostics: [...cellDiagnostics, ...freshnessDiagnostics] })
     }
     const publicationReady = !diagnostics.some((item) => item.level === 'error')
