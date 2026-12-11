@@ -55,7 +55,7 @@ async function fixture(options: { timeoutMs?: number; downloadBytes?: Uint8Array
     return { bytes: downloadBytes, sha256: sha256(downloadBytes), size: downloadBytes.length, versionId }
   })
   const api = createCollaborationHttpApi({
-    accountArchive: async () => new Response(downloadBytes as BodyInit).body!,
+    accountArchive: async () => new Response(Uint8Array.from(downloadBytes)).body!,
     workspaces: { authorizeProject, accountIdentity: async (token: string) => ({ userId: identity(token) }) } as unknown as CollaborationHttpApiOptions['workspaces'],
     fileAuthorization: { authorizeProject },
     files: { getUpload, putPart, readPart, readPreview } as unknown as NonNullable<CollaborationHttpApiOptions['files']>,
