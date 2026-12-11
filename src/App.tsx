@@ -6592,6 +6592,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     <ManagedCodeCellEditor key={cell.id} cell={cell} inline={inline} focusOnOpen={inline && !inOutput} initiallyOpen={cell.role === 'setup' || drawerSourceId === cell.id}
       readOnly={!canEditCellSource}
       readOnlyMessage={!desktopSession ? executionBoundaryKind === 'template' ? 'Template source · make a project copy to edit' : sharedManuscript ? 'Shared source · read only' : 'Portable source · view only in browser' : undefined}
+      sourceNoteHref={resultDesktopHref ?? undefined}
       sourceNote={!inOutput && !desktopSession && (inline || sharedManuscript) ? DESKTOP_RESULT_NOTE : undefined}
       onSave={(id, next, previous) => savePanelManagedCell(id, next, previous, inline)}
       onRun={desktopSession && canEditCellSource ? async (id, savedSource) => {
@@ -6601,7 +6602,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           return
         }
         await requestExecution({ kind: 'cell', cellId: id, expectedSource: savedSource })
-      sourceNoteHref={resultDesktopHref ?? undefined}
       } : undefined}
       runDisabled={executionPlanBusy}
       formatOnSave={Boolean(desktopSession && (cell.language === 'julia'
@@ -7237,6 +7237,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               source={manuscriptSource}
               previewSource={structuredReviewProjection ? structuredEditorSource : undefined}
               onChange={updateStructuredManuscript}
+              resultDesktopHref={resultDesktopHref ?? undefined}
               publicationByline={publicationByline}
               onDiagnostics={setDiagnostics}
               onOutlineChange={setStructuredOutline}
@@ -7247,7 +7248,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 setCitationOpen(false)
                 setReviewContextMenu({ citation: { id, item }, ...point })
               } : undefined}
-              resultDesktopHref={resultDesktopHref ?? undefined}
               onCitationSelect={openStructuredCitationDetails}
               onComputedValueSelect={(name, anchor, action) => {
                 const resolved = computedValueSource(name, executableCellParse, retainedPublishedValueParse)
@@ -7655,6 +7655,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   notices={executionProblem ? <p className="computation-language-problem" role="alert">{executionProblem}</p> : undefined}
                 /> : (
                 <div className="execution-cell-list">
+                  {exampleTourOpen && <p className="tour-setup-note"><strong>Shared setup</strong> · In a local project, a setup cell can load packages and data before the calculations for its language run.</p>}
                   {panelManagedCells.length > 0 && <div className="execution-cell-group"><strong>Project code</strong><small>{canEditCellSource ? 'Source changes are shared with every collaborator.' : 'Open a cell to read its setup or computed value source.'}</small></div>}
                   {panelManagedCells.map(renderExecutionCellRow)}
                   {manuscriptCodeCells.length > 0 && <div className="execution-cell-group"><strong>Manuscript code blocks</strong><small>Figure, table, and other code blocks appear in the manuscript.</small></div>}
@@ -7665,7 +7666,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {runAllFeedback}
               </div>
               <footer className="code-workspace-footer"><span><Icon name={desktopSession ? 'document' : 'eye'} size={13} /> {desktopSession ? 'Source is saved in the portable project document' : executionBoundaryKind === 'template' ? 'Built-in example · execution requires your own project copy' : sharedManuscript ? 'Shared manuscript · run code in DraftMatter Desktop' : 'Portable code and retained outputs · view only in browser'}</span><button onClick={() => setExecutionWorkspaceOpen(false)}>Done</button></footer>
-                  {exampleTourOpen && <p className="tour-setup-note"><strong>Shared setup</strong> · In a local project, a setup cell can load packages and data before the calculations for its language run.</p>}
             </aside>
           </div>
         )}
