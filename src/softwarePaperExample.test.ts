@@ -10,7 +10,7 @@ import { numberedManuscriptObjects } from './numberedObjects'
 import { publicationAssetPaths } from './publicationAssets'
 import { preparePublicationCitations } from './publicationCitations'
 import { publicationFreshnessSnapshotProblem, publicationAssetFreshnessProblem } from './publicationFreshness'
-import { parseRetainedPublishedValues } from './publishedValues'
+import { parseRetainedPublishedValues, publishedValueNamesInMarkup } from './publishedValues'
 import { semanticReferenceOccurrences } from './referenceIntegrity'
 import { parseReviewMarkup } from './reviewMarkup'
 import { projectPortableAcceptedBase } from './reviewProjector'
@@ -35,7 +35,6 @@ it('opens one canonical example with inspectable data, review and distinct linke
   ])
   expect(semanticReferenceOccurrences(document).map(ref => [ref.target, ref.status])).toEqual([
     ['eq-reproduction', 'valid'], ['tbl-outcomes', 'valid'], ['fig-reproduction', 'valid'],
-    ['tbl-outcomes', 'valid'], ['fig-reproduction', 'valid'], ['eq-reproduction', 'valid'],
   ])
   const review = parseReviewMarkup(source)
   expect(review.changes.map(change => change.status)).toEqual(['open'])
@@ -62,7 +61,7 @@ it('opens one canonical example with inspectable data, review and distinct linke
   expect(values.assisted_rate.value).toBeCloseTo(100 * (counts.unaided + counts.assisted) / total)
   for (const value of Object.values(values)) {
     expect(value.provenance.cellId).toBe('cell-julia-values')
-    expect(source.split(`{{${value.name}}}`).length - 1).toBe(2)
+    expect(publishedValueNamesInMarkup(source)).toContain(value.name)
   }
 })
 
@@ -71,7 +70,7 @@ it('exports real citations and retained results with an embedded figure and numb
   if (!clean.ok) throw Error(clean.diagnostics.map(value => value.message).join('\n'))
   const assets = publicationAssetPaths(clean.source).map(path => ({ path, bytes: readFileSync(join(project, path)) }))
   const formatted = await preparePublicationCitations(clean.source, inspectableExample.bibliography.records, 'draftmatter-author-date', 'en-US')
-  expect(formatted.bibliography).toHaveLength(6)
+  expect(formatted.bibliography).toHaveLength(11)
   expect(Object.values(formatted.citationLabels)).toContain('(Hardwicke et al., 2018)')
   const html = renderNativeHtmlExport(clean.source, { ...formatted, assets, requireAssets: true })
   expect(html.match(/<h1(?:\s[^>]*)?>/g)).toHaveLength(1)

@@ -54,7 +54,7 @@ describe('built-in complete example project', () => {
     expect(container.querySelector('.project-switcher-name')?.textContent).toBe('Complete example paper')
     expect(manuscript.querySelector('h1')?.textContent).toBe('DraftMatter: make science reproducible and inspectable')
     expect(container.querySelector('[aria-label="Manage manuscript authors, 1 listed"]')).not.toBeNull()
-    expect(manuscript.querySelectorAll('.structured-cross-reference[data-reference-status="valid"]')).toHaveLength(6)
+    expect(manuscript.querySelectorAll('.structured-cross-reference[data-reference-status="valid"]')).toHaveLength(3)
     expect(manuscript.querySelectorAll('.structured-output-image')).toHaveLength(1)
     expect(manuscript.querySelectorAll('.structured-output-table')).toHaveLength(1)
     expect(manuscript.querySelectorAll('.structured-code-cell[data-language="python"]')).toHaveLength(1)
@@ -95,7 +95,7 @@ describe('built-in complete example project', () => {
     expect(reopenedManuscript.querySelectorAll('.structured-output-image img')).toHaveLength(1)
     expect([...reopenedManuscript.querySelectorAll<HTMLImageElement>('.structured-output-image img')]
       .every((image) => image.src.startsWith('data:image/svg+xml'))).toBe(true)
-    expect(JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]')).toHaveLength(6)
+    expect(JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]')).toHaveLength(12)
 
     await act(async () => root.unmount())
     container.remove()

@@ -3,6 +3,9 @@ title: "DraftMatter: make science reproducible and inspectable"
 author:
   - name: "Rémi Vezy"
     orcid: "0000-0002-0808-1461"
+    affiliations:
+      - "CIRAD, UMR AMAP, F-34398 Montpellier, France."
+      - "AMAP, Univ Montpellier, CIRAD, CNRS, INRAE, IRD, Montpellier, France."
 lang: en
 bibliography: references.json
 ---
@@ -11,27 +14,33 @@ bibliography: references.json
 
 ## Abstract {.unnumbered}
 
-Reproducing a published result can be difficult even for its authors. The original data may never have been archived, and the paper may give too little detail to establish how the observations became a reported estimate or figure. We present DraftMatter, an authoring environment in which readers can trace a result in the manuscript to the data and code that produced it. An independent team audited 35 articles published in the journal *Cognition* and assessed whether they could reproduce each article’s target results, first without help and then with assistance from the original authors [@hardwicke2018]. To illustrate DraftMatter, we recalculated two percentages from their published counts in an editable DraftMatter manuscript. The audit team reproduced all target results without assistance for 11 of the 35 articles ({{unaided_rate}}). Including the articles for which they needed assistance brought the total to 22 of 35 ({{assisted_rate}}). The denominator was identical in the two calculations. What changed was the meaning of success. Keeping that definition beside the code gives a reviewer a way to challenge the wording, check the arithmetic and see which claim the public preprint will make.
+Reproducing a published result can be difficult, even for its own authors, when the data have not been archived or the calculations are insufficiently documented. We present DraftMatter, an authoring environment that connects manuscript text, data, executable code and retained results in a portable project. It combines manuscript editing with data inspection, collaborative writing, comments and attributed suggestions.
+
+We illustrate the workflow using published counts from an audit of whether numerical results in 35 articles from the psychology journal *Cognition* could be reproduced [@hardwicke2018]. Recalculating the article-level proportions gives {{unaided_rate}} without author assistance and {{assisted_rate}} when assistance is included. These percentages reuse the original investigators’ classifications, rather than repeat their audit. Python, R and Julia cells read the same input file to produce a table, a figure and named values embedded in the manuscript. These links let co-authors and reviewers inspect how a reported result was obtained and rerun its calculation in a configured desktop environment. Through a connected Zenodo account, authors can deposit HTML and PDF reading copies alongside selected project files as a preprint with a DOI. Sharing the inputs, code and environment information with a citable preprint extends this access beyond the author team. DraftMatter supports open-science practices throughout writing, review and dissemination.
 
 ## Introduction
 
-A scientific article can remain accessible long after its authors have lost the data behind it. Vines and colleagues contacted the authors of 516 studies of plant and animal morphology, published 2 to 22 years earlier, whose data were unavailable in public archives or supplements. Authors of older papers more often reported that their data had been lost or were stored on media they could no longer access. Among papers for which the authors reported the status of their data, the estimated odds that the dataset still existed fell by 17% for each additional year since publication [@vines2014]. Even when the data survive, the paper may leave a reader unable to tell which observations entered a particular figure or which calculation produced a reported estimate. Computational reproducibility concerns obtaining consistent results with the original inputs and analytical procedures. Replication asks whether a new study obtains consistent results with independently collected data [@nasem2019].
+Scientific articles are intended to remain accessible for generations. Access to an article, however, does not guarantee access to the data or the calculations that produced its reported results. Vines and colleagues contacted the authors of 516 studies of plant and animal morphology, published 2 to 22 years earlier, whose data were unavailable in public archives or supplements. Authors of older papers more often reported that their data had been lost or were stored on media they could no longer access. Among papers for which the authors reported the status of their data, the estimated odds that the dataset still existed fell by 17% for each additional year since publication [@vines2014]. Even when the data survive, the paper may leave a reader unable to tell which observations entered the analysis and how they were used to compute the results. A reader returning to a published result years later may want to recover it from the original data and analysis, or assess whether an independent study reaches a similar conclusion with new data. The first question concerns computational reproducibility and the second concerns replication [@zotero-ci4niv67]. Recomputing a result requires the original inputs and analysis. For a team collecting new observations, access to the original analysis also clarifies how measurements were encoded, data were cleaned, exclusions were applied and results were calculated. This information can help the team design a replication and interpret differences between studies.
 
-Recovering an analytical decision can take longer than rerunning the analysis. In an audit of published work in *Cognition*, analysts described having to clarify which participants had been excluded and which version of a statistical test had been used [@hardwicke2018]. There is little reason to assume that a referee can resolve such questions through correspondence before submitting a review. Across six journals in ecology and evolution, the proportion of invitations that yielded a review declined in four over the period examined [@fox2017]. Language models are also changing how authors prepare scientific prose [@liang2025]. An editor may receive a more polished description of an analysis without receiving any additional information about how its results were computed.
+When [@hardwicke2018]{.narrative-citation} tried to reproduce results from articles in *Cognition*, they needed clarification on exclusions and the statistical tests used. Such choices can affect the conclusions, yet reviewers cannot assess them fully when they remain implicit. Research compendia bring manuscript text, data and executable analyses together [@gentleman2007]. Related approaches link an article to a repository containing its data and code [see, e.g. @zotero-7tsy7vwe; @zotero-gsbchv8m]. These arrangements help readers locate the analysis, but they may still need to identify the calculation behind a particular value in the text. Authors must also keep the manuscript consistent with the analysis: updating a figure can leave an earlier estimate in a sentence. Maintaining a separate repository adds work, particularly for teams unfamiliar with version control.
 
-One approach is to write a paper as a research compendium, distributing its text, data and executable analyses together [@gentleman2007]. We use *inspectable* to describe a specific property of such a paper. Starting from a result in a sentence, a reader can identify its source observations, inspect the code that transforms them and determine which version of the analysis the authors reported. A reader can inspect a calculation before deciding whether running it is appropriate. Reproduction requires the additional step of executing it with the specified inputs and comparing the result.
+A direct link from a reported result to its inputs and calculation addresses a more specific need. We call a result *inspectable* when a reader can identify its input observations and follow the operations that produced it. During writing, this lets co-authors examine parts of the analysis they did not perform themselves. For example, the colleague who collected the data can compare an exclusion rule with the field notes before the team approves a figure. The same links can support peer review and later reuse. Inspection makes the analytical choices visible; computational reproduction additionally requires executing the calculation with the specified inputs and comparing the result.
 
-We asked how much the reported rate in one audit changes when author assistance counts toward success, and whether a co-author can follow that difference from the abstract back to the data. We reconstructed two descriptive proportions from the published audit and used them to build a worked example in DraftMatter. The example joins manuscript editing and computational review in a single project. It also exposes a separate publication question: which parts of that project actually reach the reader when a preprint is deposited?
+Across six journals in ecology and evolution, the proportion of invitations that yielded a review declined in four over the period examined [@fox2017], a decline that preceded widespread use of language models in manuscript preparation. Large language models (LLMs) have since become common enough in scientific writing for their use to be detectable across large collections of manuscripts [@liang2025]. An analysis of preprint repositories reported higher output after authors’ first detected use of LLM-assisted writing [@kusumegi2025scientific]. Although this association does not establish causality, a higher volume of preprints could nevertheless translate into more journal submissions, without necessarily increasing the number of accepted papers. Without a corresponding increase in reviewer capacity, this growth in submissions would place greater demands on researchers’ time. Making the evidence behind a result easier to examine could reduce the clarification needed from its authors. DraftMatter supports this checking process by linking the manuscript to the data and code used in the analysis. Whether these links shorten reviews or improve their quality requires empirical evaluation.
+
+Open science requires research materials that others can examine and reuse, as well as access to the article itself. We present DraftMatter, an authoring environment designed to maintain the connections among manuscript text, data and calculations during collaborative writing, review and preprint preparation. This article describes that design and demonstrates it through a portable project with reproducible tables, figures and in-text values. We use published results from the *Cognition* audit to provide a small  working example; although the contribution examined here is more on the workflow itself for creating, discussing and sharing the paper.
 
 ## Methods
 
-### Source and unit of analysis
+DraftMatter stores a manuscript as a Markdown or Quarto file within a project folder containing references, data, scripts and environment descriptions. Code is embedded in fenced blocks whose attributes identify the execution language, declared inputs and intended outputs. The editor renders manuscript objects from this source, while retaining labels that connect figures, tables and named values to their calculations. The following subsections describe the data used for the demonstration and how these connections support writing, execution and review.
 
-Hardwicke and colleagues selected 35 articles with data they had already judged reusable in principle. Their analysts attempted to recover 1,324 target values across those articles [@hardwicke2018]. We transcribed the three mutually exclusive article-level outcomes in section 3.2 of their paper into a CSV. One row counts articles with all targeted outcomes reproduced independently, one counts articles that additionally reached that standard after author assistance, and one counts articles for which some outcomes remained unresolved. The original investigators classified the articles. Our analysis uses their aggregate counts and does not repeat the underlying psychological experiments or the 1,324 numerical checks.
+### Example and source data
 
-### Two definitions of success
+The demonstration uses aggregate results from a reproducibility audit of psychology articles in *Cognition*. Hardwicke and colleagues attempted to recover 1,324 target values from 35 articles whose shared data they had judged reusable in principle [@hardwicke2018]. We transcribed their three article-level outcome counts from section 3.2 into `data/outcomes.csv`: 11 articles reproduced without assistance, 11 additional articles reproduced with assistance, and 13 with at least one unresolved target value.
 
-Let $U$ count articles whose target outcomes were reproduced without assistance, $A$ the additional articles reproduced with assistance, and $N$ all assessed articles. In @eq-reproduction, the indicator $h$ is zero for an independent check and one when author assistance is allowed. []{#dm-denominator-start .dm-anchor data-anchor="dm-anchor-denominator" data-edge="start" data-affinity="after"}Each article enters the denominator once.[]{#dm-denominator-end .dm-anchor data-anchor="dm-anchor-denominator" data-edge="end" data-affinity="before"}[^unit]
+### Calculation used in the demonstration
+
+Let $U$ count articles whose target outcomes were reproduced without assistance, $A$ the additional articles reproduced with assistance, and $N$ all assessed articles. In @eq-reproduction, the indicator $h$ is zero for an independent check and one when author assistance is allowed. []{#dm-marker-a23b19f0-124f-401f-8060-7271ea41126f .dm-anchor data-anchor="dm-anchor-15f3068d-d22d-4207-8726-41a7cdcc5b35" data-edge="start" data-affinity="after"}Each article enters the denominator once.[]{#dm-marker-3ac1e780-1ea4-499b-8c2b-1593fa12280a .dm-anchor data-anchor="dm-anchor-15f3068d-d22d-4207-8726-41a7cdcc5b35" data-edge="end" data-affinity="before"}[^unit]
 
 $$
 p(h) = 100\,\frac{U + hA}{N}, \qquad h \in \{0,1\}.
@@ -41,11 +50,35 @@ $$ {#eq-reproduction}
 
 ### Computational workflow
 
-The project contains the three source counts in `data/outcomes.csv`. The table preserves the mutually exclusive categories used in the audit. The figure illustrates the result graphically. The percentages in the abstract refer to named values produced by the Julia calculation. The appendix identifies the calculation for each output. A co-author can open the CSV in the file viewer and inspect a cell from the manuscript. A trusted desktop copy can execute the R, Python and Julia cells against the same input.
+The manuscript is a plain-text Markdown or Quarto file (paper.md or paper.qmd). Its relative paths identify the input CSV and figure in the project folder. Opening the CSV as a table lets a collaborator check the three counts; opening its source exposes the header and delimiters read by the analysis. Citation keys in the manuscript refer to records in the project bibliography. Authors insert a linked reference with Cite and can change its narrative or parenthetical form without retyping the authors. Because the manuscript and bibliography are text files, a team using Git can compare their revisions alongside changes to the code.
+
+### From input table to manuscript table
+
+A reproducible table is defined by a fenced code block in the manuscript. Its attributes identify the language, input files, output type and table label. DraftMatter sends the code to the corresponding kernel and stores the returned table with a link to the producing cell. The editor displays the table in the manuscript while keeping the code available for inspection. The retained result can be read before the code is executed again. In the example presented in this paper, a Python cell reads a CSV file and returns a labelled row for each outcome.
+
+### Drawing a reproducible figure
+
+A figure cell associates its code with a generated graphics file, a caption and a stable reference label. Relative paths identify the input data and output file within the project. The editor renders the retained image and provides access to its generating cell. References elsewhere in the manuscript use the label, so they follow the figure when its displayed number changes. Figure cells can use plotting packages available in their language environment (*e.g.* ggplot2, Matplotlib, Make...). Here an R cell reads the input counts and draws the two percentages using R graphics, with `svglite` producing the SVG file.
+
+### Publishing a number in the text
+
+For a result embedded in text, a cell publishes a named value that the author inserts wherever it is needed in the manuscript. DraftMatter retains the value, its formatting and its computational provenance. Repeated occurrences refer to the same named result and are refreshed when a successful run updates it. A reader working in the project can select an occurrence to inspect the producing cell. Here Julia publishes three percentages from the CSV, including the two rates used in the abstract. An equation defines the calculation, and an attached footnote explains the unit of analysis.
+
+### Setup and execution environments
+
+Setup cells prepare objects reused by later cells in the same language, for example by loading packages or reading data. They remain available for inspection but are omitted from the reading view. DraftMatter Desktop executes Python, R and Julia through their respective Jupyter kernels. Run all cells starts fresh sessions for the languages used, runs setup cells first, then executes the remaining cells in manuscript order. Authors must therefore order dependent calculations accordingly; this command does not infer a dependency graph. The terminal supports interactive inspection during development. In this example, each language reads the same CSV independently. Project environments can be recorded using Python’s `pyproject.toml` and `uv.lock`, R’s `renv.lock`, or Julia’s `Project.toml` and `Manifest.toml`. DraftMatter can prepare or restore these environments, but authors must declare the analysis packages and document additional runtime or system requirements.
+
+### Writing and reviewing together
+
+In a shared project, one collaborator can revise a paragraph while another inspects the figure source or checks a row in the data. A comment anchors a question to the exact passage. A tracked suggestion records proposed wording and its author, leaving the decision to the team. In the example discussion, a reviewer asks why the denominator is 35 when the audit examined 1,324 statistics. A reply records the unit of analysis beside the equation, where a later reader of the working manuscript can find it.
+
+An author can also enable AI assistant access for a local project and connect a compatible client. For example, the author can ask the assistant to trace a percentage to its inputs and propose a clearer sentence. An attributed suggestion lets collaborators inspect and accept the wording while keeping the cited reference and computed value linked. Project access and permission to execute code are separate decisions. The assistant can help inspect or revise an analysis, but scientific interpretation and acceptance of its changes remain the authors’ responsibility.
+
+The publication workflow combines the manuscript with HTML and PDF reading copies and an archive of selected project files. Shareable files are selected by default. The dialogue highlights environment files and paths detected in the manuscript as potentially useful for rerunning it; these hints are heuristic and do not establish that the selection is complete. Authors review the files before publication, including whether the data may be shared. With a connected Zenodo account and a configured service, DraftMatter submits the deposit and obtains a DOI. Comments and unresolved review decisions are handled in the working manuscript before a clean publication copy is prepared.
 
 ## Results
 
-The three rows in @tbl-outcomes account for all 35 articles. Eleven met the independent criterion, eleven more met it after assistance, and thirteen still had at least one unresolved target outcome. In particular, the second group is additional to the first. Treating the two counts of eleven as duplicate descriptions would erase the contribution of author assistance.
+The example project connects one input CSV to three forms of manuscript output: a Python-generated table (@tbl-outcomes), an R-generated figure (@fig-reproduction) and values published by Julia. The numerical inputs come from [@hardwicke2018]{.narrative-citation}; the software demonstration is the connection between each displayed result and its calculation. In the editable project, a co-author can select a percentage to inspect its producing cell, open the CSV as a table, or inspect the code behind a bar in the figure. The retained outputs also make the manuscript readable without starting a kernel. Rerunning the supplied cells in a configured desktop environment provides a separate check of computational reproduction.
 
 ```python {#cell-python-table .execute caption="Articles in the Cognition audit classified by the assistance needed to reproduce all target outcomes. The categories are mutually exclusive." inputs="data/outcomes.csv" output="table" reference="tbl-outcomes" role="table"}
 from csv import DictReader
@@ -73,7 +106,9 @@ display({"application/json": rows}, raw=True)
 : Articles in the Cognition audit classified by the assistance needed to reproduce all target outcomes. The categories are mutually exclusive. {#tbl-outcomes}
 <!-- dm-output:end -->
 
-Under the independent definition, 11 of 35 articles qualified ({{unaided_rate}}). Counting both successful groups gave 22 of 35 ({{assisted_rate}}). The increase was 31.4 percentage points, calculated from the counts before rounding. Both rates describe the same articles (@fig-reproduction). The audit did not establish that the thirteen unresolved cases overturned the conclusions of the original studies.
+The recalculation gave {{unaided_rate}} for 11 of 35 articles reproduced without assistance and {{assisted_rate}} for 22 of 35 []{#dm-marker-ca2bc8e5-2ff4-4162-b68f-0b1d90ce6f4b .dm-anchor data-anchor="dm-anchor-a9e80c81-088b-49e3-975a-cd295edf75b9" data-edge="start" data-affinity="after"}when assistance was included[]{#dm-marker-ab9e1458-05d5-4f88-b819-c8fd90092eca .dm-anchor data-anchor="dm-anchor-a9e80c81-088b-49e3-975a-cd295edf75b9" data-edge="end" data-affinity="before"}. The remaining {{not_reproduced_rate}} of the articles had at least one unresolved result in the original audit. The two headline percentages reuse the same named outputs in the abstract and Results. This demonstrates how repeated numerical claims remain connected to a single named result rather than being copied manually.
+
+The working manuscript also contains a review exchange beside the equation: a question about the denominator and a reply explaining the unit of analysis. This illustrates how an analytical question can remain attached to the passage it concerns. Attributed suggestions provide a complementary mechanism for proposing wording changes that the author can accept or reject. These editorial records belong to the working project; the publication workflow prepares a clean reading copy.
 
 ```r {#cell-r-figure .execute alt="Two horizontal bars show 11 of 35 articles reproduced independently and 22 of 35 when assistance was included." caption="Articles for which all target outcomes could be reproduced under two definitions of success. Both proportions use all 35 articles as the denominator." inputs="data/outcomes.csv" output="figure" produces="figures/reproduction.svg" reference="fig-reproduction" role="figure"}
 audit <- read.csv("data/outcomes.csv")
@@ -108,27 +143,35 @@ invisible(dev.off())
 
 ### What the reviewer needs to see
 
-“[]{#dm-assistance-start .dm-anchor data-anchor="dm-anchor-assistance" data-edge="start" data-affinity="after"}A majority of articles were reproducible[]{#dm-assistance-end .dm-anchor data-anchor="dm-anchor-assistance" data-edge="end" data-affinity="before"}” is defensible for one of our two definitions. A reader interested in what the archive alone allowed could reasonably draw the opposite conclusion. The appropriate editorial change is to state who provided the information needed to reproduce the result. The source counts can remain exactly as they are. In the example, collaborators can discuss the denominator in a comment, propose a qualification with tracked changes, and decide on the wording while inspecting the calculation. Document history records revisions, and collaborators working on a shared paper can review the same passage together.
+Connecting a claim to its calculation can help co-authors and reviewers distinguish a problem in the text from a problem in the analysis. A misleading sentence may need a wording change; an incorrect exclusion rule requires revising the calculation and checking the affected outputs. Keeping the discussion beside the claim makes that distinction available to everyone working on the manuscript. It also lets a co-author who did not write the code examine a decision before the team approves the paper. These links support scrutiny, but they do not establish that the measurements, model or interpretation are scientifically appropriate.
+
+The manuscript and its analysis code are stored as structured text, which also makes them accessible to connected AI assistants. An assistant can trace a reported result to its available inputs and calculation, examine whether the code matches the description in the manuscript and, with authorisation, rerun the analysis to compare its output with the reported value. It can then propose attributed changes in the same document for the authors to review before integration. This creates an opportunity to use AI-assisted checks throughout writing and peer review, with the evidence and proposed corrections available to the whole author team.
+
+[Jupyter notebooks](https://jupyter.org/) combine narrative text, executable code and computational outputs. [Quarto manuscripts](https://quarto.org/docs/manuscripts/) connect scholarly articles to their underlying computations and provide multiple reading formats. These tools already support important aspects of reproducibility and inspection. DraftMatter brings manuscript editing, linked computational objects that are synced between authors, collaborative revision with comments and tracked changes, and preprint preparation into one working environment. The contribution examined here is their integration around a shared research project. A comparison of the effort needed to carry out the same writing and review tasks in these environments would help establish where this integration is useful.
 
 ### What follows the preprint
 
-An inspectable preprint should preserve the connection between each reported number, its inputs, its code and the version that produced it. A DOI identifies a deposited version. It cannot supply an omitted input file. DraftMatter can prepare a public HTML article and a PDF and, on a configured service, deposit them in the author’s Zenodo account. Readers can use the DOI to find the article. The current deposit contains those two reading formats with embedded figures. Hardwicke and colleagues themselves linked their article to its analysis code and a runnable software container [@hardwicke2018]. To recompute this example, readers also need the accompanying project containing the data and code. Packaging that project with the preprint would preserve the same inspection path for an external reader that a co-author has during review.
+Sharing a preprint allows the research community to access a study while journal evaluation is proceeding. This can make findings available earlier, since delays arise both before acceptance and between acceptance and publication [@bjork2013publishing]. Publication costs create a further barrier when article processing charges place a substantial financial burden on authors [@butler2023oligopoly]. Depositing a preprint together with reusable data, code and environment information gives other researchers an opportunity to examine and build on the work while editorial and funding decisions are pending.
+
+A preprint may circulate before formal peer review, so access to its materials must be accompanied by a clear account of its status and limitations. DraftMatter prepares HTML and PDF reading copies and an archive of project files selected by the author. On a configured service, a connected Zenodo account allows these materials to be deposited together with a DOI. The public DraftMatter reader displays the article and links to the PDF and Zenodo record. Readers can view the preprint directly from the DraftMatter website or download the archive from Zenodo, extract it and open the project in DraftMatter Desktop to inspect the calculations or rerun them after preparing the environment. The archive must include the inputs, packages or environment descriptions, and other dependencies needed for the calculations being shared. File selection remains an author decision, but excluding necessary material limits what readers can reproduce. This workflow makes the evidence available for examination and reuse while leaving assessment of the study design and conclusions to scientific judgement.
 
 ### Scope
 
-This worked example concerns one selected set of articles in one journal. It gives no estimate of the prevalence of reproducibility across science or of the effect of using DraftMatter. A direct test of the editorial benefit would give independent reviewers the same task with either the conventional article and supplements or an inspectable project. The outcome of interest would be whether a reviewer identified the correct denominator and the role of assistance, how long that took, and whether they needed to contact the author.
+This article demonstrates an integrated workflow for writing, inspecting and sharing a computational manuscript. Its small dataset and simple calculations make the connections visible, but do not establish performance or usability across disciplines. More demanding analyses can be organised in external scripts or modules linked to the manuscript; their practical feasibility depends on data volume, computational resources, dependencies and the limits of the selected sharing service. Restricted data may also prevent distribution of a fully executable public project. These cases require evaluation beyond the example presented here.
+
+Whether DraftMatter reduces review time, improves error detection or increases reuse remains to be tested. One study could assign reviewers the same manuscript with either a conventional supplement or a linked project, then measure how often they locate a planted discrepancy, how long they take and how often they need help from the authors.
+
+A further possibility is public discussion attached to a versioned preprint. The [Journal of Open Source Software](https://joss.theoj.org/about) already conducts review through public GitHub issues. A comparable discussion attached to a DraftMatter figure could expose the objection, revised analysis and response together, and allow authors and reviewers to work through corrections as they arise. This is a direction for future development, not a claim about the current public reader. It would require explicit editorial responsibility, moderation and a record of which version each review concerned. DraftMatter’s present contribution is to connect the materials and decisions needed for that discussion throughout writing, review and dissemination.
 
 ## Data and code availability {.unnumbered}
 
-The three counts are transcribed from the published results of Hardwicke and colleagues [@hardwicke2018]. Their study materials are available on the [Open Science Framework](https://osf.io/wn8fd/). The example project includes the CSV and the analysis cells. No participant-level data are needed for this calculation.
+The three counts are transcribed from the published results of Hardwicke and colleagues [@hardwicke2018]. Their study materials are available on the [Open Science Framework](https://osf.io/wn8fd/). The example project includes the CSV and the analysis cells. No participant-level data were needed for this calculation. DraftMatter is distributed under the MIT licence, with source code and installation instructions available in its [public repository](https://github.com/VEZY/DraftMatter).
 
 ## Competing interests {.unnumbered}
 
 The author develops DraftMatter. The article illustrates a workflow using published data. It reports no independent evaluation of the software.
 
 ## Appendix: calculations {.unnumbered}
-
-The Python cell associated with @tbl-outcomes reads each outcome and its count. The R cell associated with @fig-reproduction draws the figure from the same observations. To check the abstract independently, the Julia cell below sums the counts for the denominator and evaluates @eq-reproduction twice. The denominator is $11 + 11 + 13 = 35$. The two numerators are $11$ and $11 + 11 = 22$. Their difference corresponds to $100 \times 11/35$, or 31.4 percentage points to one decimal place. Subtracting the already rounded rates would instead give 31.5 points.
 
 ```julia {#cell-julia-values .execute inputs="data/outcomes.csv" output="values" publishes="unaided_rate,assisted_rate" role="values"}
 counts = Dict(
@@ -138,45 +181,26 @@ counts = Dict(
 total = sum(values(counts))
 unaided_rate = 100 * counts["unaided"] / total
 assisted_rate = 100 * (counts["unaided"] + counts["assisted"]) / total
+not_reproduced_rate = 100 * (total - counts["unaided"] - counts["assisted"]) / total
 publish("unaided_rate", unaided_rate; unit="%", digits=1)
 publish("assisted_rate", assisted_rate; unit="%", digits=1)
+publish("not_reproduced_rate", not_reproduced_rate; unit="%", digits=1)
+
 ```
 
-<!-- dm-output:start cell="cell-julia-values" run="sha256:2c7ef4f94113b1ef0738f6dbd8ecab7258f510de889e0918e323713e548ce509" -->
-<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22assisted_rate%22%2C%22value%22%3A62.857142857142854%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%2262.9%20%25%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3A2c7ef4f94113b1ef0738f6dbd8ecab7258f510de889e0918e323713e548ce509%22%2C%22codeHash%22%3A%22sha256%3A13dca45c38d3ecf1448569fe1f2474acd2f1e91b316132b8b607a2e9bd081ac5%22%2C%22environmentFingerprint%22%3A%22sha256%3Af1d86bbcf488b5fba4f4adf063b82b1dd569ee8fd1adb4c21b26ef91e191bcb5%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A1%2C%22retainedOutputHashes%22%3A%5B%22sha256%3A2c7ef4f94113b1ef0738f6dbd8ecab7258f510de889e0918e323713e548ce509%22%5D%7D%7D" -->
+<!-- dm-output:start cell="cell-julia-values" run="sha256:dabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1" -->
+<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22assisted_rate%22%2C%22value%22%3A62.857142857142854%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%2262.9%20%25%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3Adabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1%22%2C%22codeHash%22%3A%22sha256%3Acce9ee1c198717ebca513dd835f0cff8d057b3e44bfd45739f1c343e72a2aa72%22%2C%22environmentFingerprint%22%3A%22sha256%3A289a42b7d8bc834954dc8c218ac3a0bfa5cc110e0586634eca06919860ac0071%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A2%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Adabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1%22%5D%7D%7D" -->
 
-<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22unaided_rate%22%2C%22value%22%3A31.428571428571427%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%2231.4%20%25%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3A2c7ef4f94113b1ef0738f6dbd8ecab7258f510de889e0918e323713e548ce509%22%2C%22codeHash%22%3A%22sha256%3A13dca45c38d3ecf1448569fe1f2474acd2f1e91b316132b8b607a2e9bd081ac5%22%2C%22environmentFingerprint%22%3A%22sha256%3Af1d86bbcf488b5fba4f4adf063b82b1dd569ee8fd1adb4c21b26ef91e191bcb5%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A1%2C%22retainedOutputHashes%22%3A%5B%22sha256%3A2c7ef4f94113b1ef0738f6dbd8ecab7258f510de889e0918e323713e548ce509%22%5D%7D%7D" -->
+<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22not_reproduced_rate%22%2C%22value%22%3A37.142857142857146%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%2237.1%20%25%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3Adabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1%22%2C%22codeHash%22%3A%22sha256%3Acce9ee1c198717ebca513dd835f0cff8d057b3e44bfd45739f1c343e72a2aa72%22%2C%22environmentFingerprint%22%3A%22sha256%3A289a42b7d8bc834954dc8c218ac3a0bfa5cc110e0586634eca06919860ac0071%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A2%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Adabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1%22%5D%7D%7D" -->
+
+<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22unaided_rate%22%2C%22value%22%3A31.428571428571427%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%2231.4%20%25%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3Adabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1%22%2C%22codeHash%22%3A%22sha256%3Acce9ee1c198717ebca513dd835f0cff8d057b3e44bfd45739f1c343e72a2aa72%22%2C%22environmentFingerprint%22%3A%22sha256%3A289a42b7d8bc834954dc8c218ac3a0bfa5cc110e0586634eca06919860ac0071%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A2%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Adabadf8737233fd91167f2a7aec64fa178f785e9be46f4e1b1a6cd7e5dd848a1%22%5D%7D%7D" -->
+
 <!-- dm-output:end -->
 
 ::::: {.draftmatter-reviews .hidden data-schema="1"}
-:::: {#dm-review-editor .dm-author data-name="Scientific editor (example)" data-created="2026-12-05T12:00:00.000Z"}
-::::
-:::: {#dm-change-assistance .dm-change data-anchor="dm-anchor-assistance" data-kind="replace" data-author="dm-review-editor" data-status="open" data-created="2026-12-05T12:00:00.000Z"}
-~~~{.dm-anchor-quote}
-A majority of articles were reproducible
-~~~
-~~~{.dm-anchor-prefix}
-ut:end -->
-
-## Discussion
-
-### What the reviewer needs to see
-
-“
-~~~
-~~~{.dm-anchor-suffix}
-” is defensible for one of our two definitions. A reader interes
-~~~
-~~~{.dm-proposal}
-A majority of articles met the criterion when author assistance counted
-~~~
-~~~{.dm-rationale}
-Qualify the claim so a reader can tell what was achieved independently.
-~~~
-::::
 :::: {#dm-review-methods .dm-author data-name="Methods reviewer (example)" data-created="2026-12-05T12:00:00.000Z"}
 ::::
-:::: {#dm-thread-denominator .dm-thread data-anchor="dm-anchor-denominator" data-author="dm-review-methods" data-status="open" data-created="2026-12-05T12:00:00.000Z" data-updated="2026-12-05T12:15:00.000Z"}
+:::: {#dm-thread-denominator .dm-thread data-anchor="dm-anchor-15f3068d-d22d-4207-8726-41a7cdcc5b35" data-author="dm-review-methods" data-status="open" data-created="2026-12-05T12:00:00.000Z" data-updated="2026-12-05T12:15:00.000Z"}
 ~~~{.dm-anchor-quote}
 Each article enters the denominator once.
 ~~~
@@ -195,6 +219,25 @@ Why is the denominator 35 when the audit examined 1,324 target values?
 ~~~
 ~~~{.dm-message data-author="dm-review-editor" data-at="2026-12-05T12:15:00.000Z" data-index="1"}
 Each outcome classifies one article. The 1,324 statistics are nested within the 35 articles, and cannot be the denominator for these article counts.
+~~~
+::::
+:::: {#dm-review-editor .dm-author data-name="Scientific editor (example)" data-created="2026-12-11T06:50:05.644Z"}
+::::
+:::: {#dm-change-assistance .dm-change data-anchor="dm-anchor-a9e80c81-088b-49e3-975a-cd295edf75b9" data-kind="replace" data-author="dm-review-editor" data-status="open" data-created="2026-12-05T12:00:00.000Z"}
+~~~{.dm-anchor-quote}
+when assistance was included
+~~~
+~~~{.dm-anchor-prefix}
+eproduced without assistance and {{assisted_rate}} for 22 of 35
+~~~
+~~~{.dm-anchor-suffix}
+. The remaining {{not_reproduced_rate}} of the articles had at l
+~~~
+~~~{.dm-proposal}
+when cases that required help from the original authors were included
+~~~
+~~~{.dm-rationale}
+Make clear whose assistance was needed.
 ~~~
 ::::
 :::::

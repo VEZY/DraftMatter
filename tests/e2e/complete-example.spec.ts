@@ -85,7 +85,7 @@ test.describe('built-in complete example', () => {
     await expect(manuscript.getByRole('heading', { level: 1 })).toHaveText('DraftMatter: make science reproducible and inspectable')
     await expect(page.getByRole('button', { name: 'Manage manuscript authors, 1 listed' })).toBeVisible()
     await expect(manuscript.getByText(/Hardwicke et al., 2018/).first()).toBeVisible()
-    await expect(manuscript.locator('.structured-cross-reference[data-reference-status="valid"]')).toHaveCount(6)
+    await expect(manuscript.locator('.structured-cross-reference[data-reference-status="valid"]')).toHaveCount(3)
     const inlineReferenceWidths = await manuscript.locator('.structured-cross-reference[data-reference-status="valid"]').evaluateAll((references) =>
       references.map((reference) => ({
         reference: reference.getBoundingClientRect().width,
@@ -105,14 +105,14 @@ test.describe('built-in complete example', () => {
     await expect(manuscript.locator('.structured-output-image img').first()).toHaveAttribute('src', /^data:image\/svg\+xml/)
 
     const review = page.getByRole('complementary', { name: 'Manuscript comments' })
-    await expect(review.locator('.portable-review-card').filter({ hasText: 'majority' }).first()).toBeVisible()
+    await expect(review.locator('.portable-review-card').filter({ hasText: 'help from the original authors' }).first()).toBeVisible()
     await expect(review.getByText(/denominator/i).first()).toBeVisible()
 
     await page.reload()
     await expect(page.locator('.project-switcher-name')).toHaveText('Complete example paper')
     await expect(manuscript.locator('.structured-output-image img')).toHaveCount(1)
     await expect(manuscript.locator('.structured-output-image img').first()).toHaveAttribute('src', /^data:image\/svg\+xml/)
-    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]').length)).toBe(6)
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]').length)).toBe(12)
 
     await page.locator('.project-switcher').click()
     await expect(page.locator('.project-menu-current')).toContainText('Built-in example · copy before execution')

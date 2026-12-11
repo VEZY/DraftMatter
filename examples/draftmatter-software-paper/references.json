@@ -1,30 +1,133 @@
 [
   {
-    "id": "nasem2019",
-    "type": "book",
-    "title": "Reproducibility and Replicability in Science",
+    "title": "The publishing delay in scholarly peer-reviewed journals",
     "author": [
       {
-        "literal": "National Academies of Sciences, Engineering, and Medicine"
+        "family": "Björk",
+        "given": "Bo-Christer"
+      },
+      {
+        "family": "Solomon",
+        "given": "David"
       }
     ],
     "issued": {
       "date-parts": [
         [
-          2019,
-          9,
-          20
+          2013
         ]
       ]
     },
-    "DOI": "10.17226/25303",
-    "URL": "https://doi.org/10.17226/25303",
-    "publisher": "National Academies Press"
+    "container-title": "Journal of Informetrics",
+    "DOI": "10.1016/j.joi.2013.09.001",
+    "URL": "https://doi.org/10.1016/j.joi.2013.09.001",
+    "id": "bjork2013publishing",
+    "type": "article-journal"
   },
   {
-    "id": "hardwicke2018",
+    "title": "The oligopoly’s shift to open access: How the big five academic publishers profit from article processing charges",
+    "author": [
+      {
+        "family": "Butler",
+        "given": "Leigh-Ann"
+      },
+      {
+        "family": "Matthias",
+        "given": "Lisa"
+      },
+      {
+        "family": "Simard",
+        "given": "Marc-André"
+      },
+      {
+        "family": "Mongeon",
+        "given": "Philippe"
+      },
+      {
+        "family": "Haustein",
+        "given": "Stefanie"
+      }
+    ],
+    "issued": {
+      "date-parts": [
+        [
+          2023
+        ]
+      ]
+    },
+    "container-title": "Quantitative Science Studies",
+    "DOI": "10.1162/qss_a_00272",
+    "URL": "https://doi.org/10.1162/qss_a_00272",
+    "id": "butler2023oligopoly",
+    "type": "article-journal"
+  },
+  {
+    "DOI": "10.1186/s41073-017-0027-x",
+    "URL": "https://doi.org/10.1186/s41073-017-0027-x",
+    "author": [
+      {
+        "family": "Fox",
+        "given": "Charles W."
+      },
+      {
+        "family": "Albert",
+        "given": "Arianne Y. K."
+      },
+      {
+        "family": "Vines",
+        "given": "Timothy H."
+      }
+    ],
+    "container-title": "Research Integrity and Peer Review",
+    "id": "fox2017",
+    "issue": "1",
+    "issued": {
+      "date-parts": [
+        [
+          2017,
+          3,
+          8
+        ]
+      ]
+    },
+    "publisher": "Springer Science and Business Media LLC",
+    "title": "Recruitment of reviewers is becoming harder at some journals: a test of the influence of reviewer fatigue at six journals in ecology and evolution",
     "type": "article-journal",
-    "title": "Data availability, reusability, and analytic reproducibility: evaluating the impact of a mandatory open data policy at the journal Cognition",
+    "volume": "2"
+  },
+  {
+    "DOI": "10.1198/106186007x178663",
+    "URL": "https://doi.org/10.1198/106186007x178663",
+    "author": [
+      {
+        "family": "Gentleman",
+        "given": "Robert"
+      },
+      {
+        "family": "Temple Lang",
+        "given": "Duncan"
+      }
+    ],
+    "container-title": "Journal of Computational and Graphical Statistics",
+    "id": "gentleman2007",
+    "issue": "1",
+    "issued": {
+      "date-parts": [
+        [
+          2007,
+          3
+        ]
+      ]
+    },
+    "page": "1-23",
+    "publisher": "Informa UK Limited",
+    "title": "Statistical Analyses and Reproducible Research",
+    "type": "article-journal",
+    "volume": "16"
+  },
+  {
+    "DOI": "10.1098/rsos.180448",
+    "URL": "https://doi.org/10.1098/rsos.180448",
     "author": [
       {
         "family": "Hardwicke",
@@ -83,6 +186,9 @@
         "given": "Michael C."
       }
     ],
+    "container-title": "Royal Society Open Science",
+    "id": "hardwicke2018",
+    "issue": "8",
     "issued": {
       "date-parts": [
         [
@@ -91,52 +197,56 @@
         ]
       ]
     },
-    "DOI": "10.1098/rsos.180448",
-    "URL": "https://doi.org/10.1098/rsos.180448",
-    "container-title": "Royal Society Open Science",
-    "volume": "5",
-    "issue": "8",
     "page": "180448",
-    "publisher": "The Royal Society"
+    "publisher": "The Royal Society",
+    "title": "Data availability, reusability, and analytic reproducibility: evaluating the impact of a mandatory open data policy at the journal Cognition",
+    "type": "article-journal",
+    "volume": "5"
   },
   {
-    "id": "fox2017",
-    "type": "article-journal",
-    "title": "Recruitment of reviewers is becoming harder at some journals: a test of the influence of reviewer fatigue at six journals in ecology and evolution",
+    "DOI": "10.1126/science.adw3000",
+    "URL": "https://doi.org/10.1126/science.adw3000",
     "author": [
       {
-        "family": "Fox",
-        "given": "Charles W."
+        "family": "Kusumegi",
+        "given": "Keigo"
       },
       {
-        "family": "Albert",
-        "given": "Arianne Y. K."
+        "family": "Yang",
+        "given": "Xinyu"
       },
       {
-        "family": "Vines",
-        "given": "Timothy H."
+        "family": "Ginsparg",
+        "given": "Paul"
+      },
+      {
+        "family": "Vaan",
+        "given": "Mathijs de"
+      },
+      {
+        "family": "Stuart",
+        "given": "Toby"
+      },
+      {
+        "family": "Yin",
+        "given": "Yian"
       }
     ],
+    "container-title": "Science",
+    "id": "kusumegi2025scientific",
     "issued": {
       "date-parts": [
         [
-          2017,
-          3,
-          8
+          2025
         ]
       ]
     },
-    "DOI": "10.1186/s41073-017-0027-x",
-    "URL": "https://doi.org/10.1186/s41073-017-0027-x",
-    "container-title": "Research Integrity and Peer Review",
-    "volume": "2",
-    "issue": "1",
-    "publisher": "Springer Science and Business Media LLC"
+    "title": "Scientific production in the era of large language models",
+    "type": "article-journal"
   },
   {
-    "id": "liang2025",
-    "type": "article-journal",
-    "title": "Quantifying large language model usage in scientific papers",
+    "DOI": "10.1038/s41562-025-02273-8",
+    "URL": "https://doi.org/10.1038/s41562-025-02273-8",
     "author": [
       {
         "family": "Liang",
@@ -195,6 +305,9 @@
         "given": "James"
       }
     ],
+    "container-title": "Nature Human Behaviour",
+    "id": "liang2025",
+    "issue": "12",
     "issued": {
       "date-parts": [
         [
@@ -204,48 +317,37 @@
         ]
       ]
     },
-    "DOI": "10.1038/s41562-025-02273-8",
-    "URL": "https://doi.org/10.1038/s41562-025-02273-8",
-    "container-title": "Nature Human Behaviour",
-    "volume": "9",
-    "issue": "12",
     "page": "2599-2609",
-    "publisher": "Springer Science and Business Media LLC"
+    "publisher": "Springer Science and Business Media LLC",
+    "title": "Quantifying large language model usage in scientific papers",
+    "type": "article-journal",
+    "volume": "9"
   },
   {
-    "id": "gentleman2007",
-    "type": "article-journal",
-    "title": "Statistical Analyses and Reproducible Research",
+    "DOI": "10.17226/25303",
+    "URL": "https://doi.org/10.17226/25303",
     "author": [
       {
-        "family": "Gentleman",
-        "given": "Robert"
-      },
-      {
-        "family": "Temple Lang",
-        "given": "Duncan"
+        "literal": "National Academies of Sciences, Engineering, and Medicine"
       }
     ],
+    "id": "nasem2019",
     "issued": {
       "date-parts": [
         [
-          2007,
-          3
+          2019,
+          9,
+          20
         ]
       ]
     },
-    "DOI": "10.1198/106186007x178663",
-    "URL": "https://doi.org/10.1198/106186007x178663",
-    "container-title": "Journal of Computational and Graphical Statistics",
-    "volume": "16",
-    "issue": "1",
-    "page": "1-23",
-    "publisher": "Informa UK Limited"
+    "publisher": "National Academies Press",
+    "title": "Reproducibility and Replicability in Science",
+    "type": "book"
   },
   {
-    "id": "vines2014",
-    "type": "article-journal",
-    "title": "The Availability of Research Data Declines Rapidly with Article Age",
+    "DOI": "10.1016/j.cub.2013.11.014",
+    "URL": "https://doi.org/10.1016/j.cub.2013.11.014",
     "author": [
       {
         "family": "Vines",
@@ -288,6 +390,9 @@
         "given": "Diana J."
       }
     ],
+    "container-title": "Current Biology",
+    "id": "vines2014",
+    "issue": "1",
     "issued": {
       "date-parts": [
         [
@@ -296,11 +401,128 @@
         ]
       ]
     },
-    "DOI": "10.1016/j.cub.2013.11.014",
-    "URL": "https://doi.org/10.1016/j.cub.2013.11.014",
-    "container-title": "Current Biology",
-    "volume": "24",
-    "issue": "1",
-    "page": "94-97"
+    "page": "94-97",
+    "title": "The Availability of Research Data Declines Rapidly with Article Age",
+    "type": "article-journal",
+    "volume": "24"
+  },
+  {
+    "DOI": "10.5194/hess-21-685-2017",
+    "ISSN": "1607-7938",
+    "URL": "http://dx.doi.org/10.5194/hess-21-685-2017",
+    "author": [
+      {
+        "family": "Schymanski",
+        "given": "Stanislaus J."
+      },
+      {
+        "family": "Or",
+        "given": "Dani"
+      }
+    ],
+    "container-title": "Hydrology and Earth System Sciences",
+    "container-title-short": "Hydrol. Earth Syst. Sci.",
+    "id": "zotero-7tsy7vwe",
+    "issue": "2",
+    "issued": {
+      "date-parts": [
+        [
+          2017
+        ]
+      ]
+    },
+    "language": "en",
+    "page": "685-706",
+    "publisher": "Copernicus GmbH",
+    "source": "Crossref",
+    "title": "Leaf-scale experiments reveal an important omission in the Penman–Monteith equation",
+    "type": "article-journal",
+    "volume": "21"
+  },
+  {
+    "DOI": "10.1126/science.1213847",
+    "ISSN": "0036-8075",
+    "URL": "http://dx.doi.org/10.1126/science.1213847",
+    "author": [
+      {
+        "family": "Peng",
+        "given": "Roger D."
+      }
+    ],
+    "container-title": "Science",
+    "container-title-short": "Science",
+    "id": "zotero-ci4niv67",
+    "issue": "6060",
+    "issued": {
+      "date-parts": [
+        [
+          2011
+        ]
+      ]
+    },
+    "language": "en",
+    "page": "1226-1227",
+    "publisher": "American Association for the Advancement of Science (AAAS)",
+    "source": "Crossref",
+    "title": "Reproducible Research in Computational Science",
+    "type": "article-journal",
+    "volume": "334"
+  },
+  {
+    "DOI": "10.1093/insilicoplants/diaf021",
+    "ISSN": "2517-5025",
+    "URL": "http://dx.doi.org/10.1093/insilicoplants/diaf021",
+    "author": [
+      {
+        "family": "Vezy",
+        "given": "Rémi"
+      },
+      {
+        "family": "Treillou",
+        "given": "Simon"
+      },
+      {
+        "family": "Mackeown",
+        "given": "Samuel"
+      },
+      {
+        "family": "Peynaud",
+        "given": "Emilie"
+      },
+      {
+        "family": "Perez",
+        "given": "Raphaël P A"
+      },
+      {
+        "family": "Arsouze",
+        "given": "Thomas"
+      },
+      {
+        "family": "Dauzat",
+        "given": "Jean"
+      }
+    ],
+    "container-title": "in silico Plants",
+    "editor": [
+      {
+        "family": "Long",
+        "given": "Steve"
+      }
+    ],
+    "id": "zotero-gsbchv8m",
+    "issue": "2",
+    "issued": {
+      "date-parts": [
+        [
+          2025
+        ]
+      ]
+    },
+    "language": "en",
+    "publisher": "Oxford University Press (OUP)",
+    "source": "Crossref",
+    "title": "PlantBiophysics.jl: a high-performance, modular software for prototyping and scaling biophysical models from leaf to canopy",
+    "type": "article-journal",
+    "volume": "7"
   }
 ]
