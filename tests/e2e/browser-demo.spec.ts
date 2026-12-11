@@ -17,7 +17,7 @@ test('accepting a tracked edit in the example abstract leaves ordinary editable 
   await page.goto('/demo')
   const abstract = page.locator('.ProseMirror p').filter({ hasText: 'Reproducing a published result' })
   await setTrackChanges(page)
-  await selectRenderedTextWithMouse(page, abstract, 'editable')
+  await selectRenderedTextWithMouse(page, abstract, 'authoring')
   await page.keyboard.type('simulated')
   const scroller = page.locator('.editor-area')
   const typingScroll = await scroller.evaluate(element => element.scrollTop)
@@ -27,15 +27,15 @@ test('accepting a tracked edit in the example abstract leaves ordinary editable 
   expect(Math.abs(await scroller.evaluate(element => element.scrollTop) - typingScroll)).toBeLessThan(5)
   await card.locator('.proposal-option').click()
   await card.getByRole('button', { name: 'Accept', exact: true }).click()
-  await expect(abstract).toContainText('an simulated DraftMatter manuscript')
+  await expect(abstract).toContainText('an simulated environment')
   await expect(abstract.locator('.dm-review-change, .dm-review-proposal, .dm-review-wording')).toHaveCount(0)
   await expect(card).toHaveCount(0)
   await page.keyboard.press('ControlOrMeta+z')
   await expect(card).toHaveCount(1)
-  await expect(abstract).toContainText('editable')
+  await expect(abstract).toContainText('authoring')
   await page.keyboard.press('ControlOrMeta+Shift+z')
   await expect(card).toHaveCount(0)
-  await expect(abstract).toContainText('an simulated DraftMatter manuscript')
+  await expect(abstract).toContainText('an simulated environment')
 })
 
 test('choosing an accented input-method candidate after a pause records only the committed word', async ({ page, context, browserName }) => {
@@ -43,7 +43,7 @@ test('choosing an accented input-method candidate after a pause records only the
   await page.goto('/demo')
   const paragraph = page.locator('.ProseMirror p').filter({ hasText: 'Reproducing a published result' })
   await setTrackChanges(page)
-  await selectRenderedTextWithMouse(page, paragraph, 'editable')
+  await selectRenderedTextWithMouse(page, paragraph, 'authoring')
   const ime = await context.newCDPSession(page)
   try {
     await ime.send('Input.imeSetComposition', { text: 'modele', selectionStart: 6, selectionEnd: 6 })
@@ -57,7 +57,7 @@ test('choosing an accented input-method candidate after a pause records only the
     await expect(card).toHaveCount(1)
     await card.locator('.proposal-option').click()
     await card.getByRole('button', { name: 'Accept', exact: true }).click()
-    await expect(paragraph).toContainText('an modélisé DraftMatter manuscript')
+    await expect(paragraph).toContainText('an modélisé environment')
     await expect(paragraph.locator('.dm-review-wording')).toHaveCount(0)
   } finally {
     await ime.detach()
@@ -69,7 +69,7 @@ test('capturing a tracked edit near the end keeps the paper in place and lets th
   const editor = page.getByRole('textbox', { name: 'Rendered manuscript editor', exact: true })
   const scroller = page.locator('.editor-area')
   const finalParagraph = editor.locator('p').filter({ hasText: 'It reports no independent evaluation' })
-  const earlierParagraph = editor.locator('p').filter({ hasText: 'This worked example concerns' })
+  const earlierParagraph = editor.locator('p').filter({ hasText: 'The demonstration uses aggregate results' })
   const figures = editor.locator('.structured-output-content > img')
   await expect(figures).toHaveCount(1)
   await expect.poll(() => figures.evaluateAll(images => images.every(image =>
@@ -213,8 +213,12 @@ test('the anonymous example supports editing and citations without reading, repl
 })
 
 test('Enter after the introduction’s first paragraph works when it ends in a citation', async ({ page }) => {
-  await page.goto('/demo')
-  const first = page.locator('.structured-editor-content > p').filter({ hasText: 'A scientific article can remain accessible' })
+  await page.addInitScript(() => {
+    localStorage.setItem('draftmatter.structured-source.v1', '# Study\n\n## Introduction\n\nArchiving data supports reproducibility [@vines2014]\n\nThe next paragraph stays unchanged.\n')
+    localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+  })
+  await page.goto('/draft')
+  const first = page.locator('.structured-editor-content > p').filter({ hasText: 'Archiving data supports reproducibility' })
   await setTrackChanges(page)
   await first.scrollIntoViewIfNeeded()
   await first.evaluate((paragraph) => {
@@ -306,14 +310,14 @@ async function renderedGlyph(target: Locator, text: string, last = false) {
 }
 
 for (const decision of ['Accept', 'Reject'] as const) {
-  test(`Backspace before We asked joins three nonempty suggested lines to the original paragraph, then ${decision.toLowerCase()} the join`, async ({ page }) => {
+  test(`Backspace before When joins three nonempty suggested lines to the original paragraph, then ${decision.toLowerCase()} the join`, async ({ page }) => {
     await page.goto('/demo')
     await setTrackChanges(page)
     const paragraphs = page.locator('.structured-editor-content > p')
-    const previous = paragraphs.filter({ hasText: 'One approach is to write a paper' })
-    const following = paragraphs.filter({ hasText: 'We asked how much' })
+    const previous = paragraphs.filter({ hasText: 'Scientific articles are intended to remain accessible' })
+    const following = paragraphs.filter({ hasText: 'they needed clarification on exclusions' })
     const wording = previous.locator('.dm-review-wording')
-    await selectRenderedTextWithMouse(page, previous, 'comparing the result.')
+    await selectRenderedTextWithMouse(page, previous, 'interpret differences between studies.')
     await page.keyboard.press('ArrowRight')
     for (const line of ['First line', 'Second line', 'Third line']) {
       await page.keyboard.press('Enter')
@@ -326,26 +330,26 @@ for (const decision of ['Accept', 'Reject'] as const) {
     // Click the leading half of the W. Entering the suggestion or clicking a
     // trailing blank line exercises a different Backspace command.
     await following.scrollIntoViewIfNeeded()
-    const w = await renderedGlyph(following, 'We asked')
+    const w = await renderedGlyph(following, 'When')
     await page.mouse.click(w.x, w.y)
     await expect.poll(() => following.evaluate(p => {
       const selection = getSelection()
       return selection?.isCollapsed && p.contains(selection.focusNode)
-        && selection.focusOffset === 0 && selection.focusNode?.textContent?.startsWith('We asked')
+        && selection.focusOffset === 0 && selection.focusNode?.textContent?.startsWith('When')
     })).toBe(true)
     await page.keyboard.press('Backspace')
     const boundary = page.locator('[data-review-balloon]').filter({ hasText: 'Paragraph break' })
     await expect(boundary).toHaveCount(1)
     await expect.poll(async () => {
       const last = await renderedGlyph(wording, 'Third line', true)
-      const first = await renderedGlyph(following, 'We asked')
+      const first = await renderedGlyph(following, 'When')
       return Math.abs(first.y - last.y)
     }).toBeLessThan(3)
     // The pending join still has two paragraphs in the editor model. Its
     // single visible line must have just one manuscript line number.
     const lineNumbers = page.locator('.manuscript-line-gutter > span')
     await expect.poll(async () => {
-      const { y } = await renderedGlyph(following, 'We asked')
+      const { y } = await renderedGlyph(following, 'When')
       return lineNumbers.evaluateAll((markers, row) => markers.filter(marker => {
         const { top, height } = marker.getBoundingClientRect()
         return Math.abs(top + height / 2 - row) < 3
@@ -359,7 +363,7 @@ for (const decision of ['Accept', 'Reject'] as const) {
     await expect(wording).toHaveText('First lineSecond lineThird line')
     await page.keyboard.press('ControlOrMeta+Shift+z')
     await expect(wording).toHaveText('First lineSecond lineThird lin')
-    await expect(following).toContainText('We asked how much')
+    await expect(following).toContainText('When')
 
     await boundary.locator('.proposal-option').click()
     await boundary.getByRole('button', { name: decision, exact: true }).click()
@@ -376,7 +380,7 @@ for (const decision of ['Accept', 'Reject'] as const) {
     await viewSource.click()
     const source = page.getByRole('dialog', { name: 'Portable source inspector' }).locator('pre')
     await expect.poll(() => source.textContent()).toContain(decision === 'Accept'
-      ? 'Third linWe asked how much' : 'Third lin\n\nWe asked how much')
+      ? 'Third linWhen' : 'Third lin\n\nWhen')
   })
 }
 
@@ -384,10 +388,10 @@ async function joinSuggestedIntroLines(page: Page) {
   await page.goto('/demo')
   await setTrackChanges(page)
   const paragraphs = page.locator('.structured-editor-content > p')
-  const previous = paragraphs.filter({ hasText: 'One approach is to write a paper' })
-  const following = paragraphs.filter({ hasText: 'how much the reported rate in one audit' })
+  const previous = paragraphs.filter({ hasText: 'Scientific articles are intended to remain accessible' })
+  const following = paragraphs.filter({ hasText: 'they needed clarification on exclusions' })
   const wording = previous.locator('.dm-review-wording')
-  await selectRenderedTextWithMouse(page, previous, 'comparing the result.')
+  await selectRenderedTextWithMouse(page, previous, 'interpret differences between studies.')
   await page.keyboard.press('ArrowRight')
   for (const line of ['Uno', 'Two', 'End']) {
     await page.keyboard.press('Enter')
@@ -396,7 +400,7 @@ async function joinSuggestedIntroLines(page: Page) {
   await expect(wording).toHaveText('UnoTwoEnd')
   const clickBeforeW = async () => {
     await following.scrollIntoViewIfNeeded()
-    const glyph = await renderedGlyph(following, 'We asked')
+    const glyph = await renderedGlyph(following, 'When')
     await page.mouse.click(glyph.x, glyph.y)
   }
   // The caret must really be just before W, including when a margin card has
@@ -406,7 +410,7 @@ async function joinSuggestedIntroLines(page: Page) {
     expect(await following.evaluate(p => {
       const selection = getSelection()
       return selection?.isCollapsed && p.contains(selection.focusNode)
-        && selection.focusOffset === 0 && selection.focusNode?.textContent?.startsWith('We asked')
+        && selection.focusOffset === 0 && selection.focusNode?.textContent?.startsWith('When')
     })).toBe(true)
   }).toPass({ timeout: 4000 })
   const originalFollowing = await following.innerText()
@@ -425,7 +429,7 @@ for (const finish of ['last suggested letter', 'start of the following paragraph
     const from = await renderedGlyph(wording, 'Uno')
     const to = finish === 'last suggested letter'
       ? await renderedGlyph(wording, 'End', true)
-      : await renderedGlyph(following, 'We asked')
+      : await renderedGlyph(following, 'When')
     await page.mouse.move(from.x, from.y)
     await page.mouse.down()
     await page.mouse.move(to.x, to.y, { steps: 10 })
@@ -472,7 +476,7 @@ for (const returnToJoin of ['immediately', 'after clicking the W again', 'after 
     }
     await page.keyboard.press('Backspace')
     await expect.poll(async () => Math.abs(
-      (await renderedGlyph(wording, 'End', true)).y - (await renderedGlyph(following, 'We asked')).y,
+      (await renderedGlyph(wording, 'End', true)).y - (await renderedGlyph(following, 'When')).y,
     )).toBeLessThan(3)
     for (const remaining of ['Uno\nTwo\nEn', 'Uno\nTwo\nE', 'Uno\nTwo\n', 'Uno\nTwo', 'Uno\nTw', 'Uno\nT', 'Uno\n', 'Uno', 'Un', 'U']) {
       await page.keyboard.press('Backspace')
@@ -495,7 +499,7 @@ for (const returnToJoin of ['immediately', 'after clicking the W again', 'after 
     await page.keyboard.press('Backspace')
     await expect(wording).toHaveCount(0)
     await expect.poll(async () => Math.abs(
-      (await renderedGlyph(previous, 'comparing the result.', true)).y - (await renderedGlyph(following, 'We asked')).y,
+      (await renderedGlyph(previous, 'interpret differences between studies.', true)).y - (await renderedGlyph(following, 'When')).y,
     )).toBeLessThan(3)
     await expect(following).toHaveText(originalFollowing)
   })
@@ -510,7 +514,7 @@ test('one arrow crosses a character at a tracked join between a suggestion and o
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.type('?')
-  await expect(following).toContainText('W?e asked')
+  await expect(following).toContainText('W?hen')
   await expectManuscriptCaretIn(following)
 })
 
@@ -518,14 +522,14 @@ test('types at the joined W and keeps deleting there after the typing pause', as
   const { previous, following } = await joinSuggestedIntroLines(page)
   const seam = async () => (await previous.textContent())! + await following.textContent()
   await page.keyboard.type('XYZ')
-  await expect.poll(seam).toContain('EndXYZWe asked')
+  await expect.poll(seam).toContain('EndXYZWhen')
   await expect(page.locator('.dm-review-pending')).toHaveCount(0)
   for (const remaining of ['EndXY', 'EndX', 'End', 'En']) {
     await page.keyboard.press('Backspace')
-    await expect.poll(seam).toContain(remaining + 'We asked')
+    await expect.poll(seam).toContain(remaining + 'When')
   }
   await page.keyboard.type('!')
-  await expect.poll(seam).toContain('En!We asked')
+  await expect.poll(seam).toContain('En!When')
   await expect(page.getByText(/captured as one portable suggestion/i)).toHaveCount(0)
 })
 
@@ -653,8 +657,8 @@ for (const timing of ['immediately', 'after the suggestion is saved'] as const) 
 test('keeps a tracked paragraph break inserted before existing text', async ({ page }) => {
   await page.goto('/demo')
   await setTrackChanges(page)
-  const paragraph = page.locator('.ProseMirror p').filter({ hasText: /^We asked how much/ })
-  await selectRenderedTextWithMouse(page, paragraph, 'We asked')
+  const paragraph = page.locator('.ProseMirror p').filter({ hasText: /^When Hardwicke/ })
+  await selectRenderedTextWithMouse(page, paragraph, 'When')
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('Enter')
   const breakWording = paragraph.locator('.dm-review-paragraph')
