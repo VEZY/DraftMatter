@@ -37,10 +37,14 @@
 .floating-toolbar-position-menu > button { align-items: center; border-radius: 4px; color: #41574a; display: flex; font-size: 11px; gap: 8px; min-height: 32px; padding: 5px 8px; text-align: left; width: 100%; }
 .floating-toolbar-position-menu > button:hover,
 .floating-toolbar-position-menu > button:focus-visible { background: #eef3ee; }
-.floating-writing-toolbar-shell .toolbar-insert-wrap { position: static; }
-.floating-writing-toolbar-shell .toolbar-insert-menu { left: 4px; max-height: min(440px, 45vh); max-width: calc(100vw - 32px); overflow-y: auto; right: auto; top: calc(100% + 6px); }
+.floating-writing-toolbar-shell .toolbar-insert-wrap { position: relative; }
+.floating-writing-toolbar-shell .toolbar-insert-menu { left: 0; max-height: min(440px, 45vh); max-width: calc(100vw - 32px); overflow-y: auto; right: auto; top: calc(100% + 6px); }
 .floating-writing-toolbar-shell[data-open-up="true"] :is(.floating-toolbar-position-menu, .toolbar-insert-menu) { bottom: calc(100% + 6px); top: auto; }
 @media (max-width: 700px) {
   .floating-writing-toolbar-shell .floating-toolbar-content { max-width: calc(100vw - 106px); }
   .floating-writing-toolbar-shell .format-toolbar .style-select { min-width: 98px; }
+}
+
+@media (max-width: 700px) {
+  .floating-writing-toolbar-shell .toolbar-insert-menu { left: auto; right: 0; }
 }

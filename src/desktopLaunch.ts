@@ -1,6 +1,7 @@
 import { parseApplicationRoute } from './applicationRoute'
 
 const DESKTOP_LAUNCH_PROTOCOL = 'draftmatter:'
+export const exampleDesktopUrl = 'draftmatter://open?example=inspectable-paper'
 const DESKTOP_LAUNCH_HOST = 'open'
 
 function localProjectPath(value: string) {
@@ -38,6 +39,7 @@ export function desktopLaunchTarget(launchUrl: string) {
   try {
     const launch = new URL(launchUrl)
     if (launch.protocol !== DESKTOP_LAUNCH_PROTOCOL || launch.hostname !== DESKTOP_LAUNCH_HOST) return null
+    if (launch.href === exampleDesktopUrl) return '/?example=complete&copy=1'
     const sourceValue = launch.searchParams.get('source')
     const projectValue = launch.searchParams.get('project')
     if (sourceValue && projectValue) return null

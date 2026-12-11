@@ -6,7 +6,13 @@ import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 
 export interface ManuscriptSearchSettings { regex: boolean; wholeWord: boolean; matchCase: boolean }
 export const DEFAULT_MANUSCRIPT_SEARCH_SETTINGS: Readonly<ManuscriptSearchSettings> = { regex: false, wholeWord: false, matchCase: false }
+export interface MatchExcerpt { before: string; hit: string; after: string }
+function excerpt(text: string, start: number, hit: string): MatchExcerpt {
+  const end = start + hit.length
+  return { before: text.slice(Math.max(0, start - 34), start), hit: hit.slice(0, 100), after: text.slice(end, end + 45) }
+}
 export interface ManuscriptSearchState {
+  occurrences?: MatchExcerpt[]
   query: string; total: number; current: number
   error?: string
   replaceable?: number
@@ -23,8 +29,8 @@ export interface ManuscriptSearchOptions {
   /** Undefined means the editor DOM is still updating; retain mapped hits until the next refresh. */
   inlineRegions?: (document: ProseMirrorNode) => readonly ManuscriptInlineSearchRegion[] | undefined
 }
-export interface ManuscriptTextMatch { from: number; to: number; atom?: boolean; replaceable?: boolean; text?: string; captures?: Array<string | undefined>; groups?: Record<string, string | undefined> }
-interface ExternalMatch { range: Range; element: HTMLElement }
+export interface ManuscriptTextMatch { excerpt?: MatchExcerpt; from: number; to: number; atom?: boolean; replaceable?: boolean; text?: string; captures?: Array<string | undefined>; groups?: Record<string, string | undefined> }
+interface ExternalMatch { excerpt: MatchExcerpt; range: Range; element: HTMLElement }
 interface InlineMatch { position: number; external: ExternalMatch }
 type SearchMatch = { prose: ManuscriptTextMatch } | { external: ExternalMatch }
 interface SearchData {
@@ -103,7 +109,7 @@ export function findManuscriptText(document: ProseMirrorNode, query: string, set
   const matchAtom = (text: string, position: number, size: number) => {
     for (const _match of matchesIn(text, query, settings)) {
       if (matches.length >= MAX_SEARCH_MATCHES) break
-      matches.push({ from: position, to: position + size, atom: true, replaceable: false })
+      matches.push({ from: position, to: position + size, excerpt: excerpt(text, _match.index!, _match[0]), atom: true, replaceable: false })
     }
   }
   document.descendants((node, position) => {
@@ -134,7 +140,7 @@ export function findManuscriptText(document: ProseMirrorNode, query: string, set
       const first = slice[0], last = slice.at(-1)
       if (first && last) {
         const replaceable = slice.every((location, index) => location.editable && (!index || slice[index - 1].to === location.from))
-        matches.push({ from: first.from, to: last.to, replaceable, text: match[0], captures: [...match].slice(1), groups: match.groups })
+        matches.push({ from: first.from, to: last.to, excerpt: excerpt(text, start, match[0]), replaceable, text: match[0], captures: [...match].slice(1), groups: match.groups })
       }
       if (matches.length >= MAX_SEARCH_MATCHES) break
     }
@@ -169,7 +175,7 @@ function externalMatches(regions: readonly HTMLElement[] = [], query: string, se
         const range = region.ownerDocument.createRange()
         range.setStart(first.node, start - first.offset)
         range.setEnd(last.node, end - last.offset)
-        matches.push({ range, element })
+        matches.push({ range, element, excerpt: excerpt(text, start, match[0]) })
         if (matches.length >= MAX_SEARCH_MATCHES) return matches
       }
     }
@@ -185,6 +191,7 @@ function resultFor(data?: SearchData): ManuscriptSearchState {
   if (!data) return EMPTY_MANUSCRIPT_SEARCH
   const active = data.matches[data.active]
   return { query: data.query, total: data.matches.length, current: data.matches.length ? data.active + 1 : 0,
+    ...(data.matches.length ? { occurrences: data.matches.map(m => ('prose' in m ? m.prose.excerpt : m.external.excerpt) ?? {before: '', hit: data.query, after: ''}) } : {}),
     replaceable: data.matches.filter((match) => 'prose' in match && match.prose.replaceable).length,
     currentReplaceable: Boolean(active && 'prose' in active && active.prose.replaceable),
     ...(data.error ? { error: data.error } : {}),

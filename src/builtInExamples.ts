@@ -12,7 +12,7 @@ function exampleFiles(modules: Record<string, string>, root: string, references:
     file.path, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.content)}`,
   ]))
   const bibliography = parseBibliographyFile('references.json', references, 'project-file')
-  const citations = bibliography.records.map(record => ({ ...record, availability: 'cached' as const }))
+  const citations = bibliography.records
   return { files, urls, bibliography, citations, references }
 }
 

@@ -58,7 +58,7 @@ for (const width of [1440, 1080, 390]) {
     await signIn.scrollIntoViewIfNeeded()
     await expect(signIn).toBeEnabled()
     await expect(signIn).toBeInViewport()
-    if (width === 390) {
+    if (width === 390 || width === 1440) {
       const requestCount = serviceRequests.length
       await demo.click()
       await expect(page).toHaveURL(/\/demo$/)
@@ -72,22 +72,70 @@ for (const width of [1440, 1080, 390]) {
         'Write a section',
         'Add an author',
         'Add a citation',
+        'Find Insert in the writing tools',
         'Add figures, tables, and equations',
         'Find your project files',
         'Find text in the manuscript',
+        'Find focus mode',
         'Write in focus mode',
+        'Leave focus mode',
         'Review changes and comments',
+        'Turn on Track changes',
+        'Read a suggested edit',
+        'Accept or reject a suggestion',
+        'Find manuscript history',
         'Revisit an earlier version',
-        'Set up a language',
+        'Preview an earlier draft',
+        'Compare the two versions',
+        'Open Code & computation',
+        'Make a local project copy',
         'Reuse code with a setup cell',
         'Insert a reproducible result',
-        'Edit and rerun a calculation',
-        'Invite a collaborator',
+        'Find the manuscript code blocks',
+        'Inspect the Python source',
+        'Find the same table in the paper',
+        'Edit the table details',
+        'Open the code from the table',
+        'Reference the table',
+        'Sync online',
+        'Create an invitation',
         'Export your manuscript',
+        'Connect to Zenodo',
+        'Choose the files to publish',
       ]) {
         await tour.getByRole('button', { name: 'Next' }).click()
         await expect(tour.getByRole('heading')).toHaveText(title)
-        await expect(page.locator('.example-tour-target')).toHaveCount(1)
+        const highlighted = page.locator('.example-tour-target')
+        await expect(highlighted).toHaveCount(1)
+        if (title === 'Find Insert in the writing tools') await expect(highlighted).toHaveAttribute('aria-expanded', 'false')
+        if (title === 'Add figures, tables, and equations') {
+          const menu = (await highlighted.boundingBox())!
+          const trigger = (await page.getByRole('button', {name:'Insert', exact:true}).boundingBox())!
+          expect(menu.y).toBeGreaterThanOrEqual(trigger.y + trigger.height - 1)
+          expect(menu.x).toBeLessThan(trigger.x + trigger.width)
+          expect(menu.x + menu.width).toBeGreaterThan(trigger.x)
+        }
+        if (title === 'Compare the two versions') await expect(page.getByRole('tab', {name:'Changes'})).toHaveAttribute('aria-selected', 'true')
+        if (title === 'Find text in the manuscript') await expect(page.locator('#project-navigation-panel .find-occurrences')).toBeVisible()
+        if (title === 'Reference the table') expect(await highlighted.evaluate(el => getComputedStyle(el).position)).toBe('fixed')
+        if (title === 'Create an invitation') {
+          await highlighted.getByRole('button').click()
+          await expect(highlighted.getByRole('status')).toContainText('camille@example.org')
+        }
+        if (title === 'Choose the files to publish') {
+          const manuscript = highlighted.getByRole('checkbox', {name:'paper.qmd'})
+          await expect(manuscript).toBeChecked()
+          await manuscript.uncheck()
+          await highlighted.getByRole('button', {name:'Preview publication'}).click()
+          await expect(page.frameLocator('iframe[title="Practice preprint preview"]').getByRole('heading', {name:/DraftMatter: make science/i}).first()).toBeVisible()
+          await expect(page.frameLocator('iframe[title="Practice preprint preview"]').getByText('Preprint · Version 1')).toBeVisible()
+          await page.getByRole('button', {name:'Close preview'}).click()
+          await expect(manuscript).not.toBeChecked()
+          await expect(highlighted.getByRole('status').last()).toContainText('Practice complete')
+        }
+        if (title === 'Make a local project copy') await expect(highlighted.getByRole('link', {name:'Open example in desktop app'})).toHaveAttribute('href', 'draftmatter://open?example=inspectable-paper')
+        if (title === 'Inspect the Python source') await expect(highlighted).toHaveAttribute('open', '')
+        if (title === 'Find the same table in the paper') await expect(highlighted.locator('.generated-source-note a')).toHaveAttribute('href', 'draftmatter://open?example=inspectable-paper')
       }
       await tour.getByRole('button', { name: 'Finish' }).click()
       await expect(tour).toHaveCount(0)

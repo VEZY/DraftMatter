@@ -41,6 +41,7 @@ interface ManagedCodeCellEditorProps {
   initiallyOpen?: boolean
   inline?: boolean
   focusOnOpen?: boolean
+  sourceNoteHref?: string
   sourceNote?: string
   formatOnSave?: boolean
   runDisabled?: boolean
@@ -238,7 +239,7 @@ export function ManagedCodeCellEditor(props: ManagedCodeCellEditorProps) {
     {problem && !conflict && <p className="managed-source-note" role="alert">{problem}{' '}
       {inline && dirty && !readOnly && <button type="button" onClick={() => void apply('save')}>Retry</button>}
     </p>}
-    {sourceNote && <p className="managed-source-note">{sourceNote}</p>}
+    {sourceNote && <p className="managed-source-note">{props.sourceNoteHref ? <a href={props.sourceNoteHref}>{sourceNote}</a> : sourceNote}</p>}
   </>
   if (inline) return <div className="managed-code-source managed-source-inline">{contents}</div>
   return <details className="managed-code-source" open={open} onToggle={(event) => {

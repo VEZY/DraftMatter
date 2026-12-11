@@ -12,6 +12,8 @@ export interface RecoveryHistoryProps {
   snapshots: readonly RecoveryHistoryVersion[]
   documentPath: string
   currentSource: string
+  initialSelection?: RecoveryHistoryVersion
+  initialView?: HistoryView
   currentTitle?: string
   loading?: boolean
   problem?: string
@@ -110,14 +112,14 @@ export function RecoveryManuscriptPreview({ source, title }: { source: string; t
 /** Browsing is local UI state only; restoration is an explicit, separate action. */
 export function RecoveryHistory({ snapshots, documentPath, currentSource, currentTitle, loading = false,
   problem, legacyNotice, busy = false, onClose, onRestore, onSaveVersion, renderPreview,
-  renderChanges, versionLabel, loadSnapshot, onTagVersion, onSaveNamedVersion,
+  renderChanges, versionLabel, loadSnapshot, onTagVersion, onSaveNamedVersion, initialView, initialSelection,
 }: RecoveryHistoryProps) {
-  const [selected, setSelected] = useState<RecoveryHistoryVersion | null>(null)
+  const [selected, setSelected] = useState<RecoveryHistoryVersion | null>(initialSelection ?? null)
   const [hydrated, setHydrated] = useState<RecoverySnapshot | null>(null)
   const [loadingVersion, setLoadingVersion] = useState(false)
   const [loadProblem, setLoadProblem] = useState('')
   const [loadRequest, setLoadRequest] = useState(0)
-  const [view, setView] = useState<HistoryView>('preview')
+  const [view, setView] = useState<HistoryView>(initialView ?? 'preview')
   const [namingTarget, setNamingTarget] = useState<'current' | 'selected' | null>(null)
   const [versionName, setVersionName] = useState('')
   const [namingProblem, setNamingProblem] = useState('')
@@ -145,6 +147,9 @@ export function RecoveryHistory({ snapshots, documentPath, currentSource, curren
     setNamingStatus('')
     namingTrigger.current = null
   }
+  useEffect(() => {
+    if (initialView) { selectVersion(initialSelection ?? null); setView(initialView) }
+  }, [initialSelection, initialView])
   const startNaming = (target: 'current' | 'selected', trigger: HTMLElement) => {
     if (controlsBusy || target === 'selected' && (!selectedSnapshot || loadingVersion)) return
     namingTrigger.current = trigger

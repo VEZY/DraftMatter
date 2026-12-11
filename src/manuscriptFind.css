@@ -1,4 +1,8 @@
-.manuscript-find { background: #fff; border: 1px solid #d7dfd8; border-radius: 8px; box-shadow: 0 5px 20px #20382b18; color: #52665a; padding: 6px 7px; position: fixed; right: 22px; top: 70px; width: min(470px, calc(100vw - 24px)); z-index: 75; }
+.find-sidebar { overflow: auto; }
+.find-sidebar h2 { font-size: 15px; margin: 16px 14px 8px; }
+.manuscript-find { min-width: 0; padding: 8px; color: #52665a; }
+.manuscript-find-row { flex-wrap: wrap; }
+.manuscript-find input[type=search] { flex-basis: 65%; }
 .manuscript-find-row { align-items: center; display: flex; gap: 5px; }
 .manuscript-find input { background: transparent; border: 0; color: #304c3d; flex: 1; font: inherit; font-size: 12px; min-width: 0; outline-offset: 2px; padding: 5px; }
 .manuscript-find input[aria-invalid="true"] { outline: 1px solid #b14735; border-radius: 3px; }
@@ -25,4 +29,9 @@
 ::highlight(draftmatter-find-current) { background: #ffc86b; color: #172d20; }
 .manuscript-find-external-match { background: #fff6cc; outline: 1px solid #d9c470; }
 .manuscript-find-external-active { background: #ffdf9d; outline-color: #a46d28; }
-@media (max-width: 700px) { .manuscript-find { right: 12px; } }
+.find-occurrences { margin-top: 6px; border-top: 1px solid #d7dfd8; }
+.find-occurrences button { display: flex; width: 100%; height: auto; min-height: 34px; padding: 6px; gap: 8px; justify-content: flex-start; text-align: left; }
+.find-occurrences button[aria-current] { background: #e5eee7; }
+.find-occurrences small { color: #647568; min-width: 2ch; }
+.find-occurrences span { overflow-wrap: anywhere; font: 400 13px/1.4 Georgia, "Times New Roman", serif; }
+.find-occurrences mark { color: inherit; background: #ffeda6; }

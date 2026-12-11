@@ -1147,9 +1147,10 @@ fn seed_project_files_impl(
                 | "eps"
                 | "webp"
         );
-        if !is_readme && !supported_asset {
+        let is_environment_file = safe == Path::new("Project.toml");
+        if !is_readme && !supported_asset && !is_environment_file {
             return Err(HostError::UnsupportedFile(format!(
-                "Project copies accept README.md files and supported data, bibliography, or figure formats: {}",
+                "Project copies accept README.md, Project.toml, and supported data, bibliography, or figure formats: {}",
                 file.path
             )));
         }
@@ -5191,6 +5192,10 @@ mod tests {
             root.to_str().unwrap(),
             &[
                 ProjectSeedFile {
+                    path: "Project.toml".into(),
+                    bytes: Vec::new(),
+                },
+                ProjectSeedFile {
                     path: "data/canopy.csv".into(),
                     bytes: b"week,value\n1,2\n".to_vec(),
                 },
@@ -5207,7 +5212,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             written,
-            vec!["data/canopy.csv", "data/README.md", "figures/canopy.svg"]
+            vec!["Project.toml", "data/canopy.csv", "data/README.md", "figures/canopy.svg"]
         );
         assert_eq!(
             fs::read(root.join("data/canopy.csv")).unwrap(),

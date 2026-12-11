@@ -11,7 +11,7 @@ test.describe('built-in complete example', () => {
     await expect(tour).toContainText('Find any tool in seconds')
     await expect(tour).toContainText('Press ⌘P (Ctrl+P on Windows and Linux)')
     await expect(page.locator('.command-button')).toHaveClass(/example-tour-target/)
-    await expect(tour.locator('.example-tour-progress > span')).toHaveCount(17)
+    await expect(tour.locator('.example-tour-progress > span')).toHaveCount(35)
   })
 
   test('prioritizes action search and keeps compact tools accessible across header breakpoints', async ({ page }) => {
@@ -118,4 +118,21 @@ test.describe('built-in complete example', () => {
     await expect(page.locator('.project-menu-current')).toContainText('Built-in example · copy before execution')
     await expect(page.getByRole('button', { name: /Open complete example/ })).toBeVisible()
   })
+})
+
+test('keeps the reviewed Results sentence in the correct demo projection', async ({page}) => {
+  await page.goto('/demo')
+  await page.getByRole('button', {name:'Review options', exact:true}).click()
+  const views = page.getByRole('group', {name:'Manuscript view'})
+  const editor = page.locator('.structured-manuscript-editor')
+  for (const mode of ['In text', 'Margin notes', 'Original text', 'Final preview', 'In text']) {
+    await views.getByRole('button', {name:mode, exact:true}).click()
+    if (mode === 'Original text' || mode === 'Final preview') {
+      await expect(editor.locator('.dm-review-proposal')).toHaveCount(0)
+      await expect(editor).toContainText(mode === 'Original text' ? 'when assistance was included' : 'when cases that required help from the original authors were included')
+      await expect(page.getByRole('complementary', {name:'Manuscript comments'})).toBeHidden()
+    } else {
+      await expect(editor.locator('.dm-review-proposal').first()).toContainText('required help')
+    }
+  }
 })

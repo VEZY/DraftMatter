@@ -1,19 +1,12 @@
+import { renderPreprintHeader } from '../../src/preprintHeader.ts'
 import { numberPublicationLines } from '../../src/publicationPrintLines.ts'
 import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 
 const logo = readFileSync(new URL('../../public/draftmatter-pencil-lockup.svg', import.meta.url)).toString('base64')
 
-export function stampPreprint(html, { reader, doi }, version) {
-  const masthead = `<div class="preprint-masthead">
-    <a class="preprint-brand" href="${reader}"><img alt="Read this paper on DraftMatter" src="data:image/svg+xml;base64,${logo}"></a>
-    <div class="preprint-details"><span>Preprint · Version ${version}</span><a href="${reader}">DOI ${doi}</a></div>
-  </div>`
-  const styles = `.preprint-masthead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1.5rem;padding-bottom:.8rem;margin-bottom:1.6rem;border-bottom:1px solid var(--line);break-inside:avoid;break-after:avoid}
-    .preprint-brand img{display:block;width:9rem;height:auto}
-    .preprint-details{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem 1rem;font: .8rem/1.5 system-ui,sans-serif;color:var(--muted)}
-    .preprint-details a{color:var(--accent);text-decoration:underline;text-underline-offset:.18em}`
-  return html.replace('</style>', styles + '</style>').replace('<header>', '<header>' + masthead)
+export function stampPreprint(html, record, version) {
+  return renderPreprintHeader(html, logo, version, record)
 }
 
 export async function renderPdf(html, { reader, doi }, authors) {

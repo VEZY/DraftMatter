@@ -24,6 +24,7 @@ import {
 import { desktopHost, normaliseHostFailure, type ProjectSnapshot } from './desktopHost'
 import {
   forgetLocalProject,
+  findLocalManuscript,
   readLocalProjectRecents,
   type LocalProjectRecent,
 } from './localProjectCatalogue'
@@ -218,7 +219,16 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
     }
     if (route.destination !== 'collaborative-editor' || launch || session.state !== 'ready') return
     const nextLaunch = session.launchFor(route.workspaceId, route.projectId, { canBootstrap: false })
-    if (nextLaunch) setLaunch(nextLaunch)
+    if (!nextLaunch) return
+    if (!desktopHost.available) { setLaunch(nextLaunch); return }
+    let cancelled = false
+    void findLocalManuscript(localStorage, { schemaVersion: 1, serviceUrl: nextLaunch.serviceUrl,
+      workspaceId: route.workspaceId, projectId: route.projectId }).then(found => {
+      if (cancelled) return
+      if (found) openLocalDraft(found.project, false, found.selectedPath)
+      else setLaunch(nextLaunch)
+    })
+    return () => { cancelled = true }
   }, [launch, route, session])
 
   useEffect(() => {
@@ -325,16 +335,16 @@ export function DraftMatterApplication({ collaboration }: DraftMatterApplication
     if (!desktop) return
     let active = true
     let unlisten: (() => void) | undefined
-    const open = async (urls: string[] | null) => {
+    const open = async (urls: string[] | null, startup = false) => {
       const target = urls?.map(desktopLaunchTarget).find((candidate): candidate is string => Boolean(candidate))
-      if (!target || target === lastDesktopTargetRef.current) return
+      if (!target || (startup && target === lastDesktopTargetRef.current)) return
       if (await saveBeforeLeaveRef.current?.() === false || !active) return
       lastDesktopTargetRef.current = target
       window.history.replaceState({}, '', target)
       setSessionGeneration((current) => current + 1)
     }
     void import('@tauri-apps/plugin-deep-link').then(async ({ getCurrent, onOpenUrl }) => {
-      await open(await getCurrent())
+      await open(await getCurrent(), true)
       if (!active) return
       unlisten = await onOpenUrl(open)
     }).finally(() => {

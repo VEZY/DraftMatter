@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  findLocalManuscript,
   forgetLocalProject,
   readLocalProjectRecents,
   rememberLocalProject,
 } from './localProjectCatalogue'
-import type { ProjectSnapshot } from './desktopHost'
+import { desktopHost, type ProjectSnapshot } from './desktopHost'
 
 function project(root: string, name: string): ProjectSnapshot {
   return {
@@ -56,4 +57,23 @@ describe('desktop Home project catalogue', () => {
     storage.setItem('draftmatter.local-project-catalogue.v1', '{"not":"a list"}')
     expect(readLocalProjectRecents(storage)).toEqual([])
   })
+})
+
+it('reopens the linked manuscript and ignores a different project at the remembered path', async () => {
+  const storage = memoryStorage()
+  const local = project('/projects/article', 'Article')
+  const link = { schemaVersion: 1 as const, serviceUrl: 'https://app.example.org', workspaceId: 'team', projectId: 'paper-id' }
+  const path = 'second.qmd'
+  local.config.otherManuscriptLinks = { [path]: link }
+  local.documents = [{ path, kind: 'manuscript', bytes: 42, modifiedMs: 1, hash: 'changed-on-desktop' }]
+  rememberLocalProject(storage, local)
+  const open = vi.spyOn(desktopHost, 'openProject').mockResolvedValue(local)
+  try {
+    expect(await findLocalManuscript(storage, link)).toEqual({ project: local, selectedPath: path })
+    expect(await findLocalManuscript(storage, { ...link, workspaceId: 'another-team' })).toBeNull()
+    open.mockResolvedValue(project(local.root, local.config.name))
+    expect(await findLocalManuscript(storage, link)).toBeNull()
+  } finally {
+    open.mockRestore()
+  }
 })

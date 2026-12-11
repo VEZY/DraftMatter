@@ -18,6 +18,7 @@ export interface ProjectConfig {
   citationBibliography?: string
   execution?: ProjectExecutionPreferences
   collaboration?: ProjectCollaborationLink
+  otherManuscriptLinks?: Record<string, ProjectCollaborationLink>
 }
 
 export interface ProjectCollaborationLink {

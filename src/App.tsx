@@ -36,7 +36,7 @@ import { RecoveryHistory, type RecoveryHistoryVersion } from './RecoveryHistory'
 import { selectAutomaticRecoveryIds } from './recoveryRetention'
 import { useRecoveryAutosave } from './useRecoveryAutosave'
 import { DEFAULT_MANUSCRIPT_SEARCH_SETTINGS, type ManuscriptSearchSettings, type ManuscriptSearchState } from './manuscriptSearch'
-import { ExampleTour } from './ExampleTour'
+import { ExampleTour, type TourPanel } from './ExampleTour'
 import { ManuscriptTextEditor } from './ManuscriptTextEditor'
 import { ReviewableManuscriptEditor } from './ReviewableManuscriptEditor'
 import { type StructuredManuscriptEditorHandle, type StructuredOutlineItem, type StructuredReviewSelection } from './StructuredManuscriptEditor'
@@ -124,7 +124,7 @@ import { citationLinkUrl, type CitationLinkRequest } from './citationLinks'
 import { workspaceRoleCapabilities, type WorkspaceRole } from './collaboration/workspaceService'
 import { useOptionalCollaborationSession, type CollaborationProjectLaunch } from './collaboration/sessionContext'
 import { rememberLocalProject } from './localProjectCatalogue'
-import { desktopLaunchUrl } from './desktopLaunch'
+import { desktopLaunchUrl, exampleDesktopUrl } from './desktopLaunch'
 import { StartCollaborationDialog, type StartCollaborationResult } from './StartCollaborationDialog'
 import { KernelConsole, type KernelCellFailure, type KernelConsoleRestartEpochs, type KernelConsoleStatus, type KernelConsoleStatuses } from './KernelConsole'
 import { DESKTOP_RESULT_NOTE } from './retainedOutputPresentation'
@@ -830,6 +830,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const browserProjectImagesRef = useRef<SharedProjectImage[]>([])
   const browserAssetScopeRef = useRef(browserAssetScope)
   browserAssetScopeRef.current = browserAssetScope
+  const tourFilePanel = useRef<{ open: boolean; files: boolean; git: boolean } | null>(null)
   const [exampleTourOpen, setExampleTourOpen] = useState(startExampleTour)
   const [builtInProject, setBuiltInProject] = useState<BuiltInExampleId | null>(() =>
     initialExperience === 'browser-new' ? null : savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
@@ -852,6 +853,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [publicationAuthorNames, setPublicationAuthorNames] = useState<PublicationAuthorDraft[]>(() => [publicationAuthorDraft()])
   const [publicationAuthorsProblem, setPublicationAuthorsProblem] = useState('')
   const [authorBank, setAuthorBank] = useState(() => readAuthorBank(localStorage))
+  const [tourHistory, setTourHistory] = useState<TourPanel>()
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   const [findOpen, setFindOpen] = useState(false)
   const [findFocusRequest, setFindFocusRequest] = useState(0)
@@ -1031,6 +1033,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const commentRangeRef = useRef<Range | null>(null)
   const outlineTreeRef = useRef<HTMLDivElement>(null)
   const draftRef = useRef(draft)
+  const tourVersion = useMemo(() => {
+    if (!tourHistory) return undefined
+    const source = manuscriptSource.replace('Reproducing a published result can be difficult, even for its own authors,', 'Reproducing a result can be difficult')
+    return { id: 'guided-tour-example', source, draft, title: draft.title, filename, label: 'Example · earlier abstract',
+      sourceHash: sourceHash(source), savedAt: '2026-12-01T10:00:00Z' }
+  }, [tourHistory, manuscriptSource, draft, filename])
   const manuscriptSourceRef = useRef(manuscriptSource)
   const desktopSessionRef = useRef<DesktopSession | null>(null)
   const draftRevisionRef = useRef(0)
@@ -1377,6 +1385,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   useEffect(() => {
     if (findOpen) structuredEditorRef.current?.setSearch(findQuery, findSettings)
   }, [findOpen, findQuery, findSettings, manuscriptSource, renderedBibliography])
+  useEffect(() => {
+    if (!findOpen) structuredEditorRef.current?.setSearch('')
+  }, [findOpen])
 
   const detailCitationItems = structuredMode && structuredCitationSelection ? structuredCitationSelection.items : draftCitationItems
   const citationLabel = renderedCitations.introduction ?? formatCitationCluster(citations, draftCitationItems)
@@ -1510,6 +1521,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     fileWorkspaceRef.current?.showManuscript()
     setInsertMenuOpen(false)
     setReviewOptionsOpen(false)
+    setLeftPanelOpen(true)
     setFindOpen(true)
     setFindFocusRequest((current) => current + 1)
   }
@@ -1735,7 +1747,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   useEffect(() => { setValueSelection(undefined); setDrawerSourceId(undefined) }, [filename, desktopSession?.root, activeCollaborationLaunch, manuscriptFileActive])
 
-  const outlineVisible = leftPanelOpen && !projectFilesOpen && !(gitPanelOpen && desktopSession)
+  const outlineVisible = leftPanelOpen && !findOpen && !projectFilesOpen && !(gitPanelOpen && desktopSession)
   useEffect(() => {
     const boundary = editorAreaRef.current
     const outline = structuredMode ? structuredOutline : legacyOutlineItems
@@ -2378,6 +2390,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const openInDesktopHref = executionBoundaryKind === 'shared-browser'
     ? desktopLaunchUrl(new URL(window.location.pathname, window.location.origin).href)
     : null
+  const resultDesktopHref = !desktopHost.available && builtInProject ? exampleDesktopUrl : openInDesktopHref
   const [desktopHandoffRequested, setDesktopHandoffRequested] = useState(false)
   const setupCells = executableCells.filter(isSetupCell)
   const setupCell = setupCells[0]
@@ -4689,7 +4702,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   const toggleNavigationPanel = (files: boolean) => {
     if (!files) fileWorkspaceRef.current?.showManuscript()
-    setLeftPanelOpen(!leftPanelOpen || gitPanelOpen || projectFilesOpen !== files)
+    setLeftPanelOpen(findOpen || !leftPanelOpen || gitPanelOpen || projectFilesOpen !== files)
+    setFindOpen(false)
     setGitPanelOpen(false)
     setProjectFilesOpen(files)
   }
@@ -4701,9 +4715,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const setTrackedChangesDisplay = (display: MarkupView) => {
-    if (display === markupView) return
     setMarkupView(display)
     if (display === 'simple') showReviewPanel()
+    const change = pendingReviewChanges.find(item => item.id === activeReviewId) ?? pendingReviewChanges[0]
+    if (change && (display === 'all' || display === 'simple')) {
+      setActiveReviewId(change.id)
+      requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(change.anchorId))
+    }
   }
 
   const toggleTrackChanges = () => {
@@ -5464,8 +5482,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return desktopHost.openProject(project.root)
   }
 
-  const createLocalExecutionCopy = async (temporary: boolean) => {
-    const name = localExecutionCopyName.trim()
+  const createLocalExecutionCopy = async (temporary: boolean, requestedName = localExecutionCopyName) => {
+    const name = requestedName.trim()
     if (!desktopHost.available || !name || projectBusy) return
     setProjectBusy(true)
     setLocalExecutionCopyProblem('')
@@ -5479,6 +5497,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         })()
       if (!project) return
       const populated = await populateLocalExecutionCopy(project)
+      if (builtInProject && !temporary) {
+        const marker = crypto.randomUUID()
+        await desktopHost.seedProjectFiles(project.root, [{path: '.draftmatter-example-origin.json', bytes: [...new TextEncoder().encode(JSON.stringify({example: builtInProject, marker}))]}])
+        localStorage.setItem('draftmatter.example-copy.' + builtInProject, JSON.stringify({root: project.root, marker}))
+      }
       if (!await applyDesktopProject(populated, false, undefined, !temporary)) return
       setLocalExecutionCopyOpen(false)
       setToast(temporary
@@ -5491,6 +5514,37 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setProjectBusy(false)
     }
   }
+
+  const exampleCopyStarted = useRef(false)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (!desktopHost.available || initialExperience !== 'complete-example' || params.get('copy') !== '1' ||
+        !builtInProject || !initialExperienceOpenedRef.current || projectBusy || exampleCopyStarted.current ||
+        manuscriptSource !== workingReviewSource(inspectableExample.source)) return
+    exampleCopyStarted.current = true
+    params.delete('copy')
+    history.replaceState(history.state, '', location.pathname + '?' + params)
+    void (async () => {
+      const stored = localStorage.getItem('draftmatter.example-copy.' + builtInProject)
+      if (stored) {
+        let project: ProjectSnapshot | undefined
+        try {
+          const {root, marker} = JSON.parse(stored)
+          const file = await desktopHost.readProjectFilePreview(root, '.draftmatter-example-origin.json', 512)
+          const origin = JSON.parse(new TextDecoder().decode(Uint8Array.from(file.bytes)))
+          if (origin.example === builtInProject && origin.marker === marker) project = await desktopHost.openProject(root)
+        } catch { /* The recorded folder no longer identifies this example. */ }
+        if (project) {
+          try { if (await applyDesktopProject(project)) setLocalExecutionCopyOpen(false) }
+          catch (error) { setLocalExecutionCopyProblem(readableError(error)) }
+          return
+        }
+      }
+      setLocalExecutionCopyName(COMPLETE_EXAMPLE_PROJECT_NAME)
+      setLocalExecutionCopyOpen(true)
+      await createLocalExecutionCopy(false, COMPLETE_EXAMPLE_PROJECT_NAME)
+    })()
+  }, [builtInProject, projectBusy, manuscriptSource, initialExperience])
 
   const closeManuscriptPicker = () => {
     if (projectBusy) return
@@ -6535,7 +6589,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     {currentRunEvidence && <span>{currentRunEvidence.problem ?? 'All results are up to date.'}</span>}
   </div>
   const renderManagedEditor = (cell: ExecutableCell, inline = false, inOutput = false) => (
-    <ManagedCodeCellEditor key={cell.id} cell={cell} inline={inline} focusOnOpen={inline && !inOutput} initiallyOpen={cell.role === 'setup'}
+    <ManagedCodeCellEditor key={cell.id} cell={cell} inline={inline} focusOnOpen={inline && !inOutput} initiallyOpen={cell.role === 'setup' || drawerSourceId === cell.id}
       readOnly={!canEditCellSource}
       readOnlyMessage={!desktopSession ? executionBoundaryKind === 'template' ? 'Template source · make a project copy to edit' : sharedManuscript ? 'Shared source · read only' : 'Portable source · view only in browser' : undefined}
       sourceNote={!inOutput && !desktopSession && (inline || sharedManuscript) ? DESKTOP_RESULT_NOTE : undefined}
@@ -6547,6 +6601,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           return
         }
         await requestExecution({ kind: 'cell', cellId: id, expectedSource: savedSource })
+      sourceNoteHref={resultDesktopHref ?? undefined}
       } : undefined}
       runDisabled={executionPlanBusy}
       formatOnSave={Boolean(desktopSession && (cell.language === 'julia'
@@ -6709,7 +6764,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   <button aria-label="Enter focus mode" onClick={() => { setProjectMenuOpen(false); enterFocusMode() }}><Icon name="focus" size={16} /><span><strong>Enter focus mode</strong><small>Keep only the paper and writing tools</small></span></button>
                   {onOpenLearn && <button aria-label="Learn DraftMatter" onClick={() => { setProjectMenuOpen(false); void leaveEditor(onOpenLearn) }}><Icon name="info" size={16} /><span><strong>Learn DraftMatter</strong><small>Writing, figures, references, and collaboration</small></span></button>}
                   <button className="project-menu-example" onClick={() => void openCompleteExample()} disabled={projectBusy}><Icon name="spark" size={16} /><span><strong>Open complete example</strong><small>Citations, review, figures, tables, Python, R, and Julia</small></span></button>
-                  {desktopProject && collaborationSession && <button onClick={() => { setProjectMenuOpen(false); desktopProject.config.collaboration ? setCollaborationOpen(true) : setStartCollaborationOpen(true) }}><Icon name="users" size={16} /><span><strong>{desktopProject.config.collaboration ? collaborationRole === 'owner' ? 'Invite people' : 'Collaboration details' : 'Start collaboration'}</strong><small>{desktopProject.config.collaboration ? `${desktopProject.config.collaboration.workspaceId} · ${desktopProject.config.collaboration.projectId}` : 'Link this local manuscript to an online workspace'}</small></span></button>}
+                  {desktopProject && collaborationSession && <button onClick={() => { setProjectMenuOpen(false); desktopProject.config.collaboration ? setCollaborationOpen(true) : setStartCollaborationOpen(true) }}><Icon name="users" size={16} /><span><strong>{desktopProject.config.collaboration ? collaborationRole === 'owner' ? 'Invite collaborators' : 'Collaboration details' : 'Sync online'}</strong><small>{desktopProject.config.collaboration ? `${desktopProject.config.collaboration.workspaceId} · ${desktopProject.config.collaboration.projectId}` : 'Link this local manuscript to an online workspace'}</small></span></button>}
                   <button onClick={() => bibliographyInputRef.current?.click()}><Icon name="book" size={16} /><span><strong>Attach bibliography…</strong><small>BibTeX, CSL JSON, RIS, or EndNote · {citations.length} indexed</small></span></button>
                   <button onClick={() => void createSnapshot()}><Icon name="clock" size={16} /><span><strong>Save recovery snapshot</strong><small>Keep a private safety copy on this device</small></span></button>
                   <button aria-label="Open local recovery history" onClick={() => { setRecoveryOpen(true); setProjectMenuOpen(false) }}><Icon name="history" size={16} /><span><strong>Recovery history</strong><small>{recoveries.length ? `${recoveries.length} local version${recoveries.length === 1 ? '' : 's'}` : 'No local versions yet'}</small></span><span className="menu-count">{recoveries.length}</span></button>
@@ -6755,8 +6810,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 onRun={(scope) => void requestExecution(scope === 'all' ? { kind: 'clean-all' } : { kind: 'language', language: scope })} />
             )}
 
-            <button disabled={demoMode} data-tooltip={demoMode ? 'Sign in from your papers to collaborate' : collaborationStatus === 'connected' ? 'Online collaboration · connected' : 'Share and collaborate'} className={`collaboration-toggle compact-tool ${collaborationStatus}`} onClick={() => desktopProject && collaborationSession && !desktopProject.config.collaboration ? setStartCollaborationOpen(true) : setCollaborationOpen(true)} aria-label={desktopProject && collaborationSession && !desktopProject.config.collaboration ? 'Start collaboration' : 'Open online collaboration'}>
-              <Icon name="users" size={16} />
+            <button disabled={demoMode} data-tooltip={demoMode ? 'Sign in from your papers to collaborate' : desktopProject && !desktopProject.config.collaboration ? 'Sync online' : collaborationRole === 'owner' ? 'Invite collaborators' : 'Online collaboration'} className={`collaboration-toggle compact-tool ${collaborationStatus}`} onClick={() => desktopProject && collaborationSession && !desktopProject.config.collaboration ? setStartCollaborationOpen(true) : setCollaborationOpen(true)} aria-label={desktopProject && collaborationSession && !desktopProject.config.collaboration ? 'Sync online' : 'Open online collaboration'}>
+              <Icon name={desktopProject && !desktopProject.config.collaboration ? 'update' : 'users'} size={16} />
               <i />
             </button>
           </div>
@@ -6888,10 +6943,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         {focusMode && <button ref={focusModeExit} className="focus-mode-exit" onClick={() => setFocusMode(false)} aria-label="Leave focus mode"><Icon name="focus" size={15} /> Leave focus</button>}
         <nav className="app-rail" aria-label="Workspace navigation">
           <div className="rail-items">
-            <button className={leftPanelOpen && !gitPanelOpen && projectFilesOpen ? 'active' : ''} onClick={() => toggleNavigationPanel(true)} data-label="Files" aria-label="Files" aria-pressed={leftPanelOpen && !gitPanelOpen && projectFilesOpen} aria-controls={leftPanelOpen ? "project-navigation-panel" : undefined}><Icon name="folder" />{(synchronizationProblems > 0 || selectiveSync.snapshot?.error) && <span className="rail-notice" aria-label="File synchronization needs attention">{synchronizationProblems || '!'}</span>}</button>
-            <button className={leftPanelOpen && !gitPanelOpen && !projectFilesOpen ? 'active' : ''} onClick={() => toggleNavigationPanel(false)} data-label="Outline" aria-label="Outline" aria-pressed={leftPanelOpen && !gitPanelOpen && !projectFilesOpen} aria-controls={leftPanelOpen ? "project-navigation-panel" : undefined}><Icon name="document" /></button>
+            <button className={leftPanelOpen && !findOpen && !gitPanelOpen && projectFilesOpen ? 'active' : ''} onClick={() => toggleNavigationPanel(true)} data-label="Files" aria-label="Files" aria-pressed={leftPanelOpen && !findOpen && !gitPanelOpen && projectFilesOpen} aria-controls={leftPanelOpen ? "project-navigation-panel" : undefined}><Icon name="folder" />{(synchronizationProblems > 0 || selectiveSync.snapshot?.error) && <span className="rail-notice" aria-label="File synchronization needs attention">{synchronizationProblems || '!'}</span>}</button>
+            <button className={leftPanelOpen && !findOpen && !gitPanelOpen && !projectFilesOpen ? 'active' : ''} onClick={() => toggleNavigationPanel(false)} data-label="Outline" aria-label="Outline" aria-pressed={leftPanelOpen && !findOpen && !gitPanelOpen && !projectFilesOpen} aria-controls={leftPanelOpen ? "project-navigation-panel" : undefined}><Icon name="document" /></button>
             <button className={recoveryOpen ? 'active' : ''} onClick={() => setRecoveryOpen(true)} data-label="History" aria-label="History" aria-haspopup="dialog" aria-expanded={recoveryOpen}><Icon name="history" /></button>
-            {desktopSession && <button className={leftPanelOpen && gitPanelOpen ? 'active' : ''} onClick={() => { setLeftPanelOpen(!leftPanelOpen || !gitPanelOpen); setGitPanelOpen(true) }} data-label="Git" aria-label="Git" aria-pressed={leftPanelOpen && gitPanelOpen} aria-controls={leftPanelOpen && gitPanelOpen ? 'project-navigation-panel' : undefined}><Icon name="branch" /></button>}
+            {desktopSession && <button className={leftPanelOpen && gitPanelOpen ? 'active' : ''} onClick={() => { setFindOpen(false); setLeftPanelOpen(findOpen || !leftPanelOpen || !gitPanelOpen); setGitPanelOpen(true) }} data-label="Git" aria-label="Git" aria-pressed={leftPanelOpen && gitPanelOpen} aria-controls={leftPanelOpen && gitPanelOpen ? 'project-navigation-panel' : undefined}><Icon name="branch" /></button>}
             <button className={findOpen ? 'active' : ''} onClick={openDocumentFind} data-label="Find in document" aria-label="Find in document" aria-pressed={findOpen} title={`Find in document (${commandUsesMetaKey ? '⌘F' : 'Ctrl+F'})`}><Icon name="search" /></button>
             <button ref={focusModeEntry} onClick={enterFocusMode} data-label="Focus mode" aria-label="Enter focus mode"><Icon name="focus" /></button>
           </div>
@@ -6915,7 +6970,19 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </div>
         </nav>
 
-        {leftPanelOpen && gitPanelOpen && desktopSession ? <GitHistoryPanel
+        {leftPanelOpen && findOpen ? <aside id="project-navigation-panel" className="left-panel find-sidebar" aria-label="Manuscript search"><h2>Search</h2>
+          <ManuscriptFind query={findQuery} result={findResult} focusRequest={findFocusRequest}
+            settings={findSettings} onSettingsChange={(settings) => { setFindSettings(settings); setFindReplacementMessage('') }}
+            replacement={findReplacement} onReplacementChange={(replacement) => { setFindReplacement(replacement); setFindReplacementMessage('') }}
+            onQueryChange={(query) => { setFindQuery(query); setFindReplacementMessage('') }}
+            onReplace={() => replaceDocumentMatch()} onReplaceAll={() => replaceDocumentMatch(true)}
+            canReplace={canEditManuscript && structuredMode && !structuredReviewProjection && !suggestionMode}
+            disabledReason={suggestionMode ? 'Turn off Track Changes to replace text; search remains available.' : structuredReviewProjection ? 'Return to a markup view to replace text.' : undefined}
+            replacementMessage={findReplacementMessage}
+            onSelectMatch={index => structuredEditorRef.current?.selectFindMatch(index)}
+            onNext={() => structuredEditorRef.current?.findNext(1)}
+            onPrevious={() => structuredEditorRef.current?.findNext(-1)} onClose={closeDocumentFind} />
+        </aside> : leftPanelOpen && gitPanelOpen && desktopSession ? <GitHistoryPanel
           refreshToken={gitInitializationRevision}
           key={desktopSession!.root}
           root={desktopSession!.root} manuscriptPath={desktopSession!.path}
@@ -7058,16 +7125,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           } : undefined}
         >
         <main className="editor-area" ref={editorAreaRef}>
-          {findOpen && <ManuscriptFind query={findQuery} result={findResult} focusRequest={findFocusRequest}
-            settings={findSettings} onSettingsChange={(settings) => { setFindSettings(settings); setFindReplacementMessage('') }}
-            replacement={findReplacement} onReplacementChange={(replacement) => { setFindReplacement(replacement); setFindReplacementMessage('') }}
-            onQueryChange={(query) => { setFindQuery(query); setFindReplacementMessage('') }}
-            onReplace={() => replaceDocumentMatch()} onReplaceAll={() => replaceDocumentMatch(true)}
-            canReplace={canEditManuscript && structuredMode && !structuredReviewProjection && !suggestionMode}
-            disabledReason={suggestionMode ? 'Turn off Track Changes to replace text; search remains available.' : structuredReviewProjection ? 'Return to a markup view to replace text.' : undefined}
-            replacementMessage={findReplacementMessage}
-            onNext={() => structuredEditorRef.current?.findNext(1)}
-            onPrevious={() => structuredEditorRef.current?.findNext(-1)} onClose={closeDocumentFind} />}
+
 
           <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen} openOnTouch={!focusMode}>
             <label className="style-select">
@@ -7159,7 +7217,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {executionBoundaryKind === 'template'
                   ? desktopHost.available
                     ? <button type="button" onClick={beginLocalExecutionCopy}>Make project copy</button>
-                    : <button type="button" onClick={() => download('reviewed')}>Download a copy</button>
+                    : <a href={exampleDesktopUrl}>Open example in desktop app</a>
                   : executionBoundaryKind === 'shared-desktop'
                     ? <button type="button" onClick={beginLocalExecutionCopy}>Create local copy</button>
                     : executionBoundaryKind === 'shared-browser' && openInDesktopHref
@@ -7189,6 +7247,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 setCitationOpen(false)
                 setReviewContextMenu({ citation: { id, item }, ...point })
               } : undefined}
+              resultDesktopHref={resultDesktopHref ?? undefined}
               onCitationSelect={openStructuredCitationDetails}
               onComputedValueSelect={(name, anchor, action) => {
                 const resolved = computedValueSource(name, executableCellParse, retainedPublishedValueParse)
@@ -7509,7 +7568,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                     <strong>Your copy keeps the full example manuscript, data, figures, and references</strong>
                     {desktopHost.available
                       ? <button className="execution-browser-primary-action" onClick={beginLocalExecutionCopy}>Make project copy…</button>
-                      : <><button className="execution-browser-primary-action" onClick={() => download('reviewed')}>Download project source</button><p className="execution-browser-transfer"><Icon name="download" size={13} /> Open the downloaded source in DraftMatter desktop and save it as a project before running code.</p></>}
+                      : <><a className="execution-browser-primary-action" href={exampleDesktopUrl}>Open example in desktop app</a><button onClick={() => download('reviewed')}>Download project source</button><p className="execution-browser-transfer"><Icon name="download" size={13} /> Open the downloaded source in DraftMatter desktop and save it as a project before running code.</p></>}
                   </> : executionBoundaryKind === 'shared-desktop' ? <>
                     <strong>Choose how to keep the local execution copy</strong>
                     <button className="execution-browser-primary-action" onClick={beginLocalExecutionCopy}>Create local project…</button>
@@ -7606,12 +7665,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {runAllFeedback}
               </div>
               <footer className="code-workspace-footer"><span><Icon name={desktopSession ? 'document' : 'eye'} size={13} /> {desktopSession ? 'Source is saved in the portable project document' : executionBoundaryKind === 'template' ? 'Built-in example · execution requires your own project copy' : sharedManuscript ? 'Shared manuscript · run code in DraftMatter Desktop' : 'Portable code and retained outputs · view only in browser'}</span><button onClick={() => setExecutionWorkspaceOpen(false)}>Done</button></footer>
+                  {exampleTourOpen && <p className="tour-setup-note"><strong>Shared setup</strong> · In a local project, a setup cell can load packages and data before the calculations for its language run.</p>}
             </aside>
           </div>
         )}
 
           <ReviewMargin editorRef={editorAreaRef} display={markupView} manuscriptActive={manuscriptFileActive}
-            visible={!focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
+            visible={!structuredReviewProjection && !focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
             <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === (commentComposerOpen ? 'new-comment' : activeReviewId) ? railNavigation : undefined}>
 
@@ -8337,8 +8397,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       )}
 
       {recoveryOpen && <RecoveryHistory
-        key={recoveryDocumentIdentity ? recoveryDocumentStorageKey(recoveryDocumentIdentity) : 'unopened'}
-        snapshots={recoveries} documentPath={recoveryDocumentIdentity?.documentPath ?? filename}
+        key={tourHistory ? 'tour-history' : (recoveryDocumentIdentity ? recoveryDocumentStorageKey(recoveryDocumentIdentity) : 'unopened')}
+        initialSelection={tourHistory === 'preview' || tourHistory === 'changes' ? tourVersion : undefined}
+        initialView={tourHistory === 'changes' ? 'changes' : 'preview'}
+        snapshots={tourVersion ? [tourVersion, ...recoveries] : recoveries} documentPath={recoveryDocumentIdentity?.documentPath ?? filename}
         currentSource={manuscriptSource} currentTitle={draft.title} loading={diskRecoveryLoading}
         problem={diskRecoveryProblem} legacyNotice={hasUnassignedRecoveryVersions} busy={projectBusy}
         loadSnapshot={loadHistorySnapshot}
@@ -8472,7 +8534,49 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         </div>
       )}
 
-      {exampleTourOpen && <ExampleTour browserDemo={demoMode} onClose={() => setExampleTourOpen(false)} />}
+      {exampleTourOpen && <ExampleTour browserDemo={demoMode} projectFiles={completeExampleProjectFiles.map(file => file.path)} renderPublication={async () => {
+        const projection = projectCurrentManuscriptSource(manuscriptSource, draft, structuredMode, 'final')
+        if (!projection.ok) throw new Error('Resolve overlapping suggestions before previewing the preprint.')
+        const [assets, formatted] = await Promise.all([readPublicationAssets(projection.source), preparePublicationCitations(projection.source, citations, citationStyle, citationLocale)])
+        return renderNativeHtmlExport(projection.source, { title: draft.title, ...formatted, assets, requireAssets: true, passive: true, lineNumbers: true })
+      }} onPanel={(panel) => {
+        setReviewOptionsOpen(panel === 'tracking')
+        if (panel === 'suggestion') setTrackedChangesDisplay('all')
+        const historyStep = panel === 'history' || panel === 'preview' || panel === 'changes'
+        setExportOpen(panel === 'export')
+        setTourHistory(historyStep ? panel : undefined)
+        setRecoveryOpen(historyStep)
+        setFocusMode(panel === 'focus')
+        if (panel === 'find' && !findQuery) setFindQuery('reproducible')
+        const table = document.querySelector<HTMLElement>('.structured-manuscript-editor [data-output-kind="table"][data-cell-id="cell-python-table"]')
+        const inspector = table?.querySelector<HTMLElement>('.structured-output-editor')
+        if (table && inspector) {
+          const editing = panel === 'table-edit' || panel === 'table-source'
+          if (editing && inspector.hidden) table.querySelector<HTMLButtonElement>('.structured-output-edit')?.click()
+          if (!editing && !inspector.hidden) inspector.querySelector<HTMLButtonElement>('.structured-output-actions button')?.click()
+          const source = inspector.querySelector<HTMLDetailsElement>('.semantic-object-provenance')
+          if (source) source.open = panel === 'table-source'
+          const reference = table.querySelector<HTMLButtonElement>('.object-reference-trigger')
+          if (reference && (reference.getAttribute('aria-expanded') === 'true') !== (panel === 'table-reference')) reference.click()
+        }
+        setInsertMenuOpen(panel === 'insert')
+        setFindOpen(panel === 'find')
+        setExecutionWorkspaceOpen(['copy', 'setup', 'blocks', 'source'].includes(panel ?? ''))
+        setDrawerSourceId(panel === 'source' ? 'cell-python-table' : undefined)
+        if (panel === 'source') revealPanelManagedCell('cell-python-table')
+        if (panel === 'files' || panel === 'find') {
+          tourFilePanel.current ??= { open: leftPanelOpen, files: projectFilesOpen, git: gitPanelOpen }
+          setGitPanelOpen(false)
+          setProjectFilesOpen(true)
+          setLeftPanelOpen(true)
+        } else if (tourFilePanel.current) {
+          const previous = tourFilePanel.current
+          tourFilePanel.current = null
+          setLeftPanelOpen(previous.open)
+          setProjectFilesOpen(previous.files)
+          setGitPanelOpen(previous.git)
+        }
+      }} onClose={() => setExampleTourOpen(false)} />}
 
       {toast && <div className="toast" role="status"><Icon name="check" size={16} /> {toast}</div>}
 

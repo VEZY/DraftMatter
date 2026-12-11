@@ -16,6 +16,7 @@ describe('DraftMatter desktop launch links', () => {
 
   it('opens the application home or one absolute local project', () => {
     expect(desktopLaunchTarget('draftmatter://open')).toBe('/')
+    expect(desktopLaunchTarget('draftmatter://open?example=inspectable-paper')).toBe('/?example=complete&copy=1')
     const unix = desktopProjectLaunchUrl('/Users/researcher/Complete example paper')
     expect(desktopLaunchTarget(unix!)).toBe('/local/%2FUsers%2Fresearcher%2FComplete%20example%20paper')
     const windows = desktopProjectLaunchUrl('C:\\Research\\Complete example paper')

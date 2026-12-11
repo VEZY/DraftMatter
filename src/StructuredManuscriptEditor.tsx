@@ -264,6 +264,7 @@ export interface StructuredManuscriptEditorHandle {
   captureTextSelection: () => void
   setSearch: (query: string, settings?: ManuscriptSearchSettings) => ManuscriptSearchState
   replaceSearch: (replacement: string, all?: boolean) => ManuscriptReplacementResult
+  selectFindMatch: (index: number) => void
   findNext: (direction?: 1 | -1) => ManuscriptSearchState
   toggleBold: () => boolean
   toggleItalic: () => boolean
@@ -328,6 +329,7 @@ export interface StructuredManuscriptEditorProps {
   suggestionMode?: boolean
   suggestionAuthor?: { id: string; name: string }
   onSuggestionCapture?: (message: string, error?: boolean) => void
+  resultDesktopHref?: string
   onCopyReference?: (label: string) => void
   renderOutputSource?: (cellId: string) => ReactNode
   resolveAssetUrl?: (path: string) => string
@@ -2992,6 +2994,7 @@ function outputNodeView(
   objectReferenceNavigation: ObjectReferenceNavigation,
   mountOutputSource: (element: HTMLElement, cellId?: string) => void,
   isDesktopRequired: () => boolean,
+  desktopHref: () => string | undefined,
   codeStatus: (cellId: string) => ExecutionFreshnessStatus | undefined,
   onCopyReference?: (label: string) => void,
 ): NodeView {
@@ -3211,6 +3214,12 @@ function outputNodeView(
     const language = sourceCell && String(sourceCell.attrs.language).replace(/^./, char => char.toUpperCase())
     const sourceId = sourceCell && String(sourceCell.attrs.id)
     sourceTitle.textContent = language ? `Source · Generated in ${language}` : 'Source'
+    if (desktopHref()) {
+      const link = document.createElement('a')
+      link.href = desktopHref()!
+      link.textContent = DESKTOP_RESULT_NOTE
+      sourceNote.replaceChildren(link)
+    } else sourceNote.textContent = DESKTOP_RESULT_NOTE
     sourceNote.hidden = !sourceId || !isDesktopRequired()
     provenanceText.textContent = sourceId
       ? isLegacyMachineObjectLabel(sourceId) ? '' : `Code cell ${sourceId}`
@@ -4345,6 +4354,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   activeReviewAnchorId,
   collaboration,
   readOnly = false,
+  resultDesktopHref,
   ariaLabel = 'Rendered manuscript editor',
   className = '',
 }, forwardedRef) {
@@ -4395,6 +4405,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const pendingFigureImportsRef = useRef(new Set<{ view: EditorView; position: number; cancelled: boolean }>())
   const codeCellStatusesRef = useRef(codeCellStatuses)
   const codeCellActionsEnabledRef = useRef(codeCellActionsEnabled)
+  const desktopHrefRef = useRef(resultDesktopHref)
+  desktopHrefRef.current = resultDesktopHref
   const codeCellBrowserViewOnlyRef = useRef(codeCellBrowserViewOnly)
   const codeCellViewOnlyLabelRef = useRef(codeCellViewOnlyLabel)
   const codeCellViewOnlySummaryRef = useRef(codeCellViewOnlySummary)
@@ -5108,6 +5120,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       if (suggestionModeRef.current) return { replaced: 0, skipped: 0, error: 'Turn off Track Changes to replace text. No text was changed.' }
       finishPendingSuggestion(view)
       return replaceManuscriptSearch(view, replacement, all)
+    },
+    selectFindMatch: (index) => {
+      const view = viewRef.current
+      if (view) view.dispatch(view.state.tr.setMeta(manuscriptSearchKey, { active: index }).setMeta('addToHistory', false))
     },
     findNext: (direction = 1) => viewRef.current ? navigateManuscriptSearch(viewRef.current, direction) : EMPTY_MANUSCRIPT_SEARCH,
     toggleBold: () => formatSelection('strong'),
@@ -6318,6 +6334,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             navigation,
             mountOutputSource,
             () => codeCellBrowserViewOnlyRef.current,
+            () => desktopHrefRef.current,
             (cellId) => codeCellStatusesRef.current?.[cellId],
             copyReference,
           ),

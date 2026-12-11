@@ -12,7 +12,7 @@ describe('complete example guided tour', () => {
   beforeEach(() => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     container = document.createElement('div')
-    container.innerHTML = '<article class="structured-manuscript"></article><button class="command-button"></button><button class="toolbar-cite-button"></button><button aria-label="Insert"></button><button aria-label="Files"></button><button class="topbar-code-workspace"></button>'
+    container.innerHTML = '<article class="structured-manuscript"></article><button class="command-button"></button><button class="toolbar-cite-button"></button><button aria-label="Insert"></button><div class="toolbar-insert-menu"></div><button aria-label="Files"></button><button class="topbar-code-workspace"></button>'
     document.body.append(container)
     root = createRoot(container.appendChild(document.createElement('div')))
   })
@@ -41,8 +41,10 @@ describe('complete example guided tour', () => {
     expect(container.textContent).toContain('Ctrl+Shift+C')
     expect(container.querySelector('.toolbar-cite-button')?.classList).toContain('example-tour-target')
     await act(async () => next().click())
+    expect(container.querySelector('h2')?.textContent).toBe('Find Insert in the writing tools')
+    await act(async () => next().click())
     expect(container.querySelector('h2')?.textContent).toBe('Add figures, tables, and equations')
-    expect(container.querySelector('[aria-label="Insert"]')?.classList).toContain('example-tour-target')
+    expect(container.querySelector('.toolbar-insert-menu')?.classList).toContain('example-tour-target')
 
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Skip guided tour"]')!.click())
     expect(close).toHaveBeenCalledOnce()

@@ -10,6 +10,32 @@ import './zenodoPublication.css'
 
 export interface SandboxPaper { files: PublicationFile[]; title: string; authors: PublicationAuthor[]; html: string }
 
+export function PublicationFileSelection({ files, excluded, setExcluded, busy }: {
+  files: Pick<PublicationFile, 'path' | 'hint' | 'sensitive'>[]
+  excluded: Set<string>
+  setExcluded: (value: Set<string>) => void
+  busy: boolean
+}) {
+  const allOrdinarySelected = files.every(file => file.sensitive || !excluded.has(file.path))
+  return <fieldset className="zenodo-files" disabled={busy}>
+          <legend>Project files</legend>
+          <p>Checked files will be public in <code>project.zip</code>. Hints are estimates. Other files may also be needed to rerun the paper.</p>
+          <div className="zenodo-selection"><span aria-live="polite">{files.filter(file => !excluded.has(file.path)).length} of {files.length} selected</span>
+            <button type="button" onClick={() => setExcluded(new Set(files.filter(file => allOrdinarySelected || file.sensitive).map(file => file.path)))}>{allOrdinarySelected ? 'Clear selection' : 'Select suggested files'}</button>
+          </div>
+          <div className="zenodo-file-list">{files.map(file => <label key={file.path}>
+            <input type="checkbox" checked={!excluded.has(file.path)} onChange={event => {
+              const next = new Set(excluded)
+              if (event.target.checked) next.delete(file.path)
+              else next.add(file.path)
+              setExcluded(next)
+            }} />
+            <span>{file.path}{file.sensitive && <small>Potentially sensitive · review before sharing publicly</small>}{file.hint && <small>{file.hint}</small>}</span>
+          </label>)}</div>
+          {files.some(file => file.hint && excluded.has(file.path)) && <p role="status">Some suggested files are excluded. Readers may need them to rerun the paper.</p>}
+        </fieldset>
+}
+
 export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { client?: CollaborationServiceClient; paper: SandboxPaper; close: () => void; onPublished: (doi: string) => void }) {
   const modal = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -23,7 +49,6 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
   const connected = client ? hosted.status?.connected : localConnected
   const [allowOfflineReader, setAllowOfflineReader] = useState(false)
   const [excluded, setExcluded] = useState(() => new Set(paper.files.filter(file => file.sensitive).map(file => file.path)))
-  const allOrdinarySelected = paper.files.every(file => file.sensitive || !excluded.has(file.path))
   const selected = paper.files.filter(file => !excluded.has(file.path))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -83,23 +108,7 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
           <div><dt>Files</dt><dd>{selected.length > 0 ? 'PDF, HTML and project.zip' : 'PDF and HTML'}</dd></div>
           <div><dt>Access</dt><dd>Public · CC BY 4.0</dd></div>
         </dl>
-        <fieldset className="zenodo-files" disabled={busy}>
-          <legend>Project files</legend>
-          <p>Checked files will be public in <code>project.zip</code>. Hints are estimates. Other files may also be needed to rerun the paper.</p>
-          <div className="zenodo-selection"><span aria-live="polite">{selected.length} of {paper.files.length} selected</span>
-            <button type="button" onClick={() => setExcluded(new Set(paper.files.filter(file => allOrdinarySelected || file.sensitive).map(file => file.path)))}>{allOrdinarySelected ? 'Clear selection' : 'Select suggested files'}</button>
-          </div>
-          <div className="zenodo-file-list">{paper.files.map(file => <label key={file.path}>
-            <input type="checkbox" checked={!excluded.has(file.path)} onChange={event => {
-              const next = new Set(excluded)
-              if (event.target.checked) next.delete(file.path)
-              else next.add(file.path)
-              setExcluded(next)
-            }} />
-            <span>{file.path}{file.sensitive && <small>Potentially sensitive · review before sharing publicly</small>}{file.hint && <small>{file.hint}</small>}</span>
-          </label>)}</div>
-          {paper.files.some(file => file.hint && excluded.has(file.path)) && <p role="status">Some suggested files are excluded. Readers may need them to rerun the paper.</p>}
-        </fieldset>
+        <PublicationFileSelection files={paper.files} excluded={excluded} setExcluded={setExcluded} busy={busy} />
         <details className="zenodo-preview"><summary><Icon name="eye" size={16} />Preview manuscript<Icon name="chevronDown" size={14} /></summary>
           <PublicationFrame title="Publication preview" source={paper.html} />
         </details>

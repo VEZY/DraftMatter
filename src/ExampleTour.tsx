@@ -1,12 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { renderPreprintHeader } from './preprintHeader'
+import { PublicationFrame } from './PublicationFrame'
+import { PublicationFileSelection } from './ZenodoSandboxDialog'
 import { Icon } from './Icon'
 import './exampleTour.css'
+
+export type TourPanel = 'insert' | 'find' | 'files' | 'copy' | 'setup' | 'blocks' | 'source' | 'result' | 'focus' | 'history' | 'preview' | 'changes' | 'table-edit' | 'table-source' | 'table-reference' | 'export' | 'tracking' | 'suggestion'
 
 const steps: ReadonlyArray<{
   title: string
   detail: string
   demoDetail?: string
   target: string
+  panel?: TourPanel
   desktopOnly?: boolean
 }> = [
   {
@@ -37,25 +43,40 @@ const steps: ReadonlyArray<{
     target: '.toolbar-cite-button',
   },
   {
+    title: 'Find Insert in the writing tools',
+    detail: 'Insert is beside Cite. Choose Next to open its menu.',
+    target: '.toolbar-insert-button',
+  },
+  {
     title: 'Add figures, tables, and equations',
     detail: 'Choose Insert → Figure for an image and caption, Table for editable rows and columns, or Equation for math. Use Cross-reference to refer to the object in a sentence.',
-    target: '[aria-label="Insert"]',
+    panel: 'insert', target: '.toolbar-insert-menu',
   },
   {
     title: 'Find your project files',
     detail: 'Choose Files on the left to browse your project folders. Select a file to open a manuscript, insert an image, or download a copy. Sharing and transfers are available below the file tree.',
     demoDetail: 'Choose Files, open the data folder, then select outcomes.csv. Its three rows contain the article counts used for both percentages in the abstract.',
-    target: '[aria-label="Files"]',
+    panel: 'files', target: '#project-navigation-panel',
   },
   {
     title: 'Find text in the manuscript',
     detail: 'Press ⌘F on Mac or Ctrl+F on Windows or Linux. Move between matches with the arrows. Expand the search box to replace text, or narrow a search by case, whole word, or regular expression.',
-    target: '[aria-label="Find in document"]',
+    panel: 'find', target: '.manuscript-find',
+  },
+  {
+    title: 'Find focus mode',
+    detail: 'Use this button in the left sidebar to give the manuscript more room. Choose Next to enter focus mode.',
+    target: '[aria-label="Enter focus mode"]',
   },
   {
     title: 'Write in focus mode',
-    detail: 'Choose Focus mode in the left sidebar to hide the surrounding panels. Press Escape or choose Leave focus to bring the tools back.',
-    target: '[aria-label="Enter focus mode"]',
+    detail: 'The side panels are hidden so you can concentrate on the paper.',
+    panel: 'focus', target: '.structured-manuscript',
+  },
+  {
+    title: 'Leave focus mode',
+    detail: 'Use Leave focus or press Escape to bring the tools back. Choose Next to return to the editor and explore review.',
+    panel: 'focus', target: '[aria-label="Leave focus mode"]',
   },
   {
     title: 'Review changes and comments',
@@ -64,61 +85,194 @@ const steps: ReadonlyArray<{
     target: '.review-controls',
   },
   {
-    title: 'Revisit an earlier version',
-    detail: 'Open History to preview and compare manuscript versions. Choose Save version to keep a milestone. For a local project, the optional Git panel also lets you commit changes across project files.',
+    title: 'Turn on Track changes',
+    detail: 'Open Review and use this switch before editing. New wording becomes a suggestion that a co-author can accept or reject.',
+    panel: 'tracking', target: '.review-track-toggle',
+  },
+  {
+    title: 'Read a suggested edit',
+    detail: 'In Results, the scientific editor suggested clarifying whose assistance was needed. Compare the crossed-out wording with its proposed replacement.',
+    panel: 'suggestion', target: '.structured-manuscript-editor .dm-review-proposal',
+  },
+  {
+    title: 'Accept or reject a suggestion',
+    detail: 'The first click on either button highlights the next suggestion from your cursor. Once it is highlighted, click the green check to accept or the red cross to reject. The focus then moves to the next suggestion.',
+    target: '.sequential-review-actions',
+  },
+  {
+    title: 'Find manuscript history',
+    detail: 'History is in the left sidebar. Choose Next to open the saved versions of this manuscript.',
     target: '[aria-label="History"]',
   },
   {
-    title: 'Set up a language',
-    detail: 'To run code, open a local project copy in DraftMatter Desktop. In Code & computation, trust the project after reviewing its code. Choose Check beside R, Python, or Julia, then expand that language to select its environment.',
+    title: 'Revisit an earlier version',
+    detail: 'Open History to preview and compare manuscript versions. Choose Save version to keep a milestone. For a local project, the optional Git panel also lets you commit changes across project files.',
+    panel: 'history', target: '.recovery-current-version',
+  },
+  {
+    title: 'Preview an earlier draft',
+    detail: 'This example version uses a shorter opening sentence in the abstract. Preview shows how the manuscript read at that point.',
+    panel: 'preview', target: '.recovery-manuscript-preview',
+  },
+  {
+    title: 'Compare the two versions',
+    detail: 'Changes compares the saved version with the current manuscript. You can inspect the wording without restoring either version.',
+    panel: 'changes', target: '.recovery-preview-content[role="tabpanel"]',
+  },
+  {
+    title: 'Open Code & computation',
+    detail: 'This button brings the project’s calculations together. Choose Next to look inside.',
     target: '.topbar-code-workspace',
-    desktopOnly: true,
+  },
+  {
+    title: 'Make a local project copy',
+    detail: 'To run code, open a local project copy in DraftMatter Desktop. In Code & computation, trust the project after reviewing its code. Choose Check beside R, Python, or Julia, then expand that language to select its environment.',
+    demoDetail: 'Open the bundled example in DraftMatter Desktop and choose its folder. The copy includes the manuscript, references, data, and saved results. Check your language environment there before running code.',
+    panel: 'copy', target: '.execution-browser-steps, .code-workspace-scroll',
   },
   {
     title: 'Reuse code with a setup cell',
     detail: 'In Code & computation, choose Add shared setup for the language you use. Put imports, helper functions, or data loading here. This optional cell runs first in a fresh session for that language and stays outside the manuscript.',
-    target: '.topbar-code-workspace',
-    desktopOnly: true,
+    panel: 'setup', target: '.tour-setup-note',
   },
   {
     title: 'Insert a reproducible result',
     detail: 'Under Insert → Reproducibility, choose Computed value for a number in a sentence, or Reproducible figure or Reproducible table for a displayed result. Select a language and run the cell in your desktop project to save its output.',
-    target: '[aria-label="Insert"]',
+    panel: 'insert', target: '.toolbar-insert-menu',
     desktopOnly: true,
   },
   {
-    title: 'Edit and rerun a calculation',
-    detail: 'Click a computed value to see its source, or choose Edit on a generated figure or table. Change the code in your desktop project and run it again. Use Run all cells to refresh results from fresh sessions.',
-    target: '.topbar-code-workspace',
-    desktopOnly: true,
+    title: 'Find the manuscript code blocks',
+    detail: 'The Python cell builds the results table from outcomes.csv. Select View source to inspect it here, or choose Next.',
+    panel: 'blocks', target: '.execution-cell-row[data-cell-id="cell-python-table"]',
   },
   {
-    title: 'Invite a collaborator',
-    detail: 'With an activated account, open a shared paper, or choose Start collaboration on a local project. As owner, open collaboration, enter your colleague’s email, choose their role, and create an invitation. Copy the link and send it to them so they can sign in and open the paper.',
-    demoDetail: 'This example is private to your tab. To write together, sign in with an activated account and open a shared paper, or use Start collaboration on a desktop project. As owner, choose an email and role, create an invitation, and send the link to your co-author.',
+    title: 'Inspect the Python source',
+    detail: 'Here is the calculation behind the table. Follow it back to the manuscript on the next step.',
+    panel: 'source', target: '.execution-cell-row[data-cell-id="cell-python-table"] .managed-code-source',
+  },
+  {
+    title: 'Find the same table in the paper',
+    detail: 'This table is the saved output of the Python cell you just inspected. Its source is also available here in the paper.',
+    panel: 'result', target: '.structured-manuscript-editor [data-output-kind="table"][data-cell-id="cell-python-table"]',
+  },
+  {
+    title: 'Edit the table details',
+    detail: 'The caption tells readers what the table shows. The cross-reference label gives it a stable name, so references keep pointing here if its number changes.',
+    panel: 'table-edit', target: '.structured-output-editor:not([hidden])',
+  },
+  {
+    title: 'Open the code from the table',
+    detail: 'Read the Python calculation directly beside its output. In a trusted local project you can edit the source and rerun it.',
+    panel: 'table-source', target: '.semantic-object-provenance[open]',
+  },
+  {
+    title: 'Reference the table',
+    detail: 'Insert in text places a reference in the manuscript. Copy reference copies its portable label. Find in text jumps to places that already cite the table.',
+    panel: 'table-reference', target: '.object-reference-menu',
+  },
+  {
+    title: 'Sync online',
+    detail: 'On desktop, choose Sync online to make your local paper available in your online workspace. Once the project is connected, its owner can invite collaborators.',
     target: '.collaboration-toggle',
+  },
+  {
+    title: 'Create an invitation',
+    detail: 'Open Invite collaborators, enter a colleague’s email, and choose a role. The invitation grants access to the workspace’s current and future papers. Try it with this fictional co-author.',
+    target: '.tour-invitation',
   },
   {
     title: 'Export your manuscript',
     detail: 'Choose Export → PDF for a print-ready copy or Word document for an editable file. Choose Journal submission to check the manuscript and prepare the files for upload to the journal.',
-    target: '[aria-label="Export"]',
+    panel: 'export', target: '.export-menu',
+  },
+  {
+    title: 'Connect to Zenodo',
+    detail: 'Choose Publish to Zenodo in Export. On your first deposit, connect your Zenodo account and authorize DraftMatter to deposit on your behalf. Later deposits reuse this connection.',
+    target: '.tour-zenodo-connect',
+  },
+  {
+    title: 'Choose the files to publish',
+    detail: 'HTML and PDF accompany the preprint. Review the project files below to decide what readers can download and rerun. In a real deposit, publishing makes the selected files public and returns a DOI.',
+    target: '.tour-publication-files',
   },
 ]
 
-export function ExampleTour({ onClose, browserDemo = false }: { onClose: () => void; browserDemo?: boolean }) {
+export function ExampleTour({ onClose, browserDemo = false, projectFiles = [], renderPublication, onPanel }: { onClose: () => void; browserDemo?: boolean; projectFiles?: string[]; renderPublication?: () => Promise<string>; onPanel?: (panel?: TourPanel) => void }) {
   const [index, setIndex] = useState(0)
   const step = steps[index]
 
+  const [email, setEmail] = useState('camille@example.org')
+  const [role, setRole] = useState('Editor')
+  const [invited, setInvited] = useState(false)
+  const [excluded, setExcluded] = useState(new Set<string>())
+  const [preview, setPreview] = useState('')
+  const previewDialog = useRef<HTMLDialogElement>(null)
+  const [rendering, setRendering] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const previewPublication = async () => {
+    if (!renderPublication) return
+    setRendering(true)
+    setPreviewError('')
+    try {
+      const [html, response] = await Promise.all([renderPublication(), fetch(import.meta.env.BASE_URL + 'draftmatter-pencil-lockup.svg')])
+      if (!response.ok) throw new Error('Could not load the preprint logo.')
+      const logoSource = await response.text()
+      const logo = btoa(Array.from(new TextEncoder().encode(logoSource), byte => String.fromCharCode(byte)).join(''))
+      setPreview(renderPreprintHeader(html, logo, 1))
+      previewDialog.current?.showModal()
+    }
+    catch (error) { setPreviewError(error instanceof Error ? error.message : 'Could not render the manuscript.') }
+    finally { setRendering(false) }
+  }
+  const panelRef = useRef(onPanel)
+  panelRef.current = onPanel
   useEffect(() => {
-    const target = document.querySelector<HTMLElement>(step.target)
-    if (!target) return
-    target.classList.add('example-tour-target')
-    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-    return () => target.classList.remove('example-tour-target')
+    panelRef.current?.(step.panel)
+
+  }, [step])
+  useEffect(() => () => panelRef.current?.(), [])
+
+  useEffect(() => {
+    if (step.panel === 'suggestion') {
+      // ProseMirror owns the inline decorations. Highlight their geometry without modifying editor DOM.
+      const indicator = document.createElement('span')
+      indicator.className = 'example-tour-target tour-inline-highlight'
+      indicator.setAttribute('aria-hidden', 'true')
+      document.body.append(indicator)
+      let previous: Element | null = null
+      const position = () => {
+        const node = document.querySelector(step.target)
+        if (!node) { indicator.hidden = true; return }
+        if (previous !== node) { previous = node; node.scrollIntoView({block:'center'}) }
+        const rect = node.getBoundingClientRect()
+        indicator.hidden = false
+        Object.assign(indicator.style, {left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px'})
+      }
+      position()
+      const observer = new MutationObserver(position)
+      observer.observe(document.querySelector('.structured-manuscript') ?? document.body, {subtree:true, childList:true})
+      window.addEventListener('scroll', position, true)
+      window.addEventListener('resize', position)
+      return () => { observer.disconnect(); window.removeEventListener('scroll', position, true); window.removeEventListener('resize', position); indicator.remove() }
+    }
+    let highlighted: HTMLElement | null = null
+    const highlight = () => {
+      const target = document.querySelector<HTMLElement>(step.target)
+      if (!target || (target === highlighted && target.classList.contains('example-tour-target'))) return
+      highlighted?.classList.remove('example-tour-target')
+      highlighted = target
+      target.classList.add('example-tour-target')
+      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    }
+    highlight()
+    const observer = new MutationObserver(highlight)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+    return () => { observer.disconnect(); highlighted?.classList.remove('example-tour-target') }
   }, [step])
 
   return (
-    <aside className="example-tour" aria-labelledby="example-tour-title" aria-live="polite">
+    <aside className={'example-tour' + (['source', 'blocks', 'setup', 'copy'].includes(step.panel ?? '') ? ' beside-code' : '')} aria-labelledby="example-tour-title" aria-live="polite">
       <header>
         <span><Icon name="spark" size={14} />Guided tour · {index + 1} of {steps.length}</span>
         <button onClick={onClose} aria-label="Skip guided tour"><Icon name="close" size={15} /></button>
@@ -130,6 +284,23 @@ export function ExampleTour({ onClose, browserDemo = false }: { onClose: () => v
         <h2 id="example-tour-title">{step.title}</h2>
         {step.desktopOnly && <span className="example-tour-desktop"><Icon name="folder" size={12} />Desktop only</span>}
         <p>{browserDemo ? step.demoDetail ?? step.detail : step.detail}</p>
+        {step.target === '.tour-invitation' && <form className="tour-invitation tour-practice" onSubmit={event => {event.preventDefault(); setInvited(true)}}>
+          <small>Practice invitation · visible only here</small>
+          <label>Email <input type="email" required value={email} onChange={event => {setEmail(event.target.value); setInvited(false)}} /></label>
+          <label>Role <select value={role} onChange={event => {setRole(event.target.value); setInvited(false)}}><option>Editor</option><option>Commenter</option><option>Viewer</option></select></label>
+          {invited ? <small role="status">Invitation preview for {email} ({role}). In a shared project, copy the invitation link and send it to your colleague.</small> : <button>Create example invitation</button>}
+        </form>}
+        {step.target === '.tour-zenodo-connect' && <div className="tour-zenodo-connect tour-practice"><small>Practice deposit</small><button onClick={() => setIndex(index + 1)}>Simulate Zenodo authorization</button></div>}
+        {step.target === '.tour-publication-files' && <div className="tour-publication-files tour-practice"><small>Practice deposit · no files are uploaded</small>
+          <PublicationFileSelection files={['paper.qmd', 'references.json', ...projectFiles].map(path => ({ path, hint: '' }))} excluded={excluded} setExcluded={setExcluded} busy={rendering} />
+          <button disabled={rendering} onClick={() => void previewPublication()}>{rendering ? 'Rendering manuscript…' : 'Preview publication'}</button>
+          {preview && <small role="status">Practice complete. A real deposit provides a DOI and a public Zenodo record.</small>}
+          <dialog ref={previewDialog} className="tour-preprint-dialog" aria-label="Preprint preview">
+            <div className="tour-preprint-heading"><strong>Preprint preview</strong><button onClick={() => previewDialog.current?.close()} aria-label="Close preview"><Icon name="close" /></button></div>
+            {preview && <PublicationFrame source={preview} title="Practice preprint preview" />}
+          </dialog>
+          {previewError && <small role="alert">{previewError}</small>}
+        </div>}
       </div>
       <footer>
         <button className="example-tour-skip" onClick={onClose}>Skip tour</button>

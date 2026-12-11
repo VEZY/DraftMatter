@@ -17,6 +17,7 @@ export interface ManuscriptFindProps {
   disabledReason?: string
   replacementMessage?: string
   onQueryChange: (query: string) => void
+  onSelectMatch?: (index: number) => void
   onNext: () => void
   onPrevious: () => void
   onClose: () => void
@@ -24,10 +25,12 @@ export interface ManuscriptFindProps {
 
 export function ManuscriptFind({ query, focusRequest = 0, result, settings = DEFAULT_MANUSCRIPT_SEARCH_SETTINGS,
   onSettingsChange, replacement = '', onReplacementChange, onReplace, onReplaceAll, canReplace = true, disabledReason,
-  replacementMessage, onQueryChange, onNext, onPrevious, onClose }: ManuscriptFindProps) {
+  replacementMessage, onQueryChange, onSelectMatch, onNext, onPrevious, onClose }: ManuscriptFindProps) {
   const input = useRef<HTMLInputElement>(null), replacementInput = useRef<HTMLInputElement>(null)
   const [replaceOpen, setReplaceOpen] = useState(false)
   useEffect(() => { input.current?.focus(); input.current?.select() }, [focusRequest])
+  const [limit, setLimit] = useState(100)
+  useEffect(() => setLimit(100), [query])
   const replaceEnabled = canReplace && !result.error && Boolean(result.currentReplaceable)
   const replaceAllEnabled = canReplace && !result.error && Boolean(result.replaceable) && result.total < 10_000
   const toggle = (key: keyof ManuscriptSearchSettings) => onSettingsChange?.({ ...settings, [key]: !settings[key] })
@@ -62,7 +65,13 @@ export function ManuscriptFind({ query, focusRequest = 0, result, settings = DEF
       {settings.regex && <p className="manuscript-find-hint">Use $1 or $&lt;name&gt; for capture groups, $&amp; for the match and $$ for a dollar sign. Empty matches are ignored.</p>}
       {replacementMessage && <p className="manuscript-find-message" role="status">{replacementMessage}</p>}
     </>}
-    {result.total >= 10_000 && <p className="manuscript-find-hint">Showing the first 10,000 matches. Narrow the search before replacing all.</p>}
+    {result.occurrences && <div className="find-occurrences" aria-label="Search results">
+      {result.occurrences.slice(0, Math.max(limit, result.current)).map((item, index) => <button key={index} aria-current={index + 1 === result.current || undefined} onClick={() => onSelectMatch?.(index)}>
+        <small>{index + 1}</small><span>{item.before}<mark>{item.hit}</mark>{item.after}</span>
+      </button>)}
+      {Math.max(limit, result.current) < result.total && <button onClick={() => setLimit(Math.max(limit, result.current) + 100)}>Show more results</button>}
+    </div>}
+    {result.total >=  10_000 && <p className="manuscript-find-hint">Showing the first 10,000 matches. Narrow the search before replacing all.</p>}
     {result.error && <p id="manuscript-find-error" className="manuscript-find-error" role="alert">{result.error}</p>}
   </section>
 }

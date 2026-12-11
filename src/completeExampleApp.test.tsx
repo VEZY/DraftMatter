@@ -113,7 +113,7 @@ describe('built-in complete example project', () => {
     expect(container.querySelector('.browser-execution-banner')?.textContent).toContain('Make project copy')
   }, 15_000)
 
-  it('copies the bundled references, data, and retained figures into a local project', async () => {
+  it.each(['temporary', 'desktop link'])('copies the bundled references, data, and retained figures via %s', async (entry) => {
     desktopHost.available = true
     const project = {
       root: '/tmp/DraftMatter/Complete-example-test',
@@ -128,6 +128,9 @@ describe('built-in complete example project', () => {
       bibliographies: [],
     }
     vi.spyOn(desktopHost, 'createTemporaryProject').mockResolvedValue(project)
+    const pick = vi.spyOn(desktopHost, 'pickProjectFolder').mockResolvedValue('/tmp/DraftMatter')
+    vi.spyOn(desktopHost, 'createProject').mockResolvedValue(project)
+    if (entry === 'desktop link') window.history.replaceState({}, '', '/?example=complete&copy=1')
     vi.spyOn(desktopHost, 'acquireCitations').mockResolvedValue({
       documentHash: 'document-hash',
       bibliographyHash: 'bibliography-hash',
@@ -145,9 +148,14 @@ describe('built-in complete example project', () => {
 
     await act(async () => root.render(<App initialExperience="complete-example" />))
     await flush()
-    await act(async () => buttonWithText(container, 'Make project copy').click())
-    const dialog = container.querySelector<HTMLElement>('[aria-labelledby="local-execution-copy-title"]')!
-    await act(async () => buttonWithText(dialog, 'Use a temporary working copy').click())
+    if (entry === 'temporary') {
+      await act(async () => buttonWithText(container, 'Make project copy').click())
+      const dialog = container.querySelector<HTMLElement>('[aria-labelledby="local-execution-copy-title"]')!
+      await act(async () => buttonWithText(dialog, 'Use a temporary working copy').click())
+    } else {
+      expect(pick).toHaveBeenCalledTimes(1)
+      expect(desktopHost.createProject).toHaveBeenCalledWith('/tmp/DraftMatter', 'Complete example paper')
+    }
     await flush()
 
     expect(desktopHost.acquireCitations).toHaveBeenCalledWith(expect.objectContaining({
