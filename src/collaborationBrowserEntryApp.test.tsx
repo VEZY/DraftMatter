@@ -107,6 +107,7 @@ describe('fresh browser collaboration entry', () => {
     expect(container.querySelector<HTMLButtonElement>('.format-toolbar [aria-label="Bold"]')?.disabled).toBe(true)
 
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 400)) })
-    expect(localStorage.getItem('draftmatter.structured-mode.v1')).toBe('true')
+    expect(localStorage.getItem('draftmatter.structured-mode.v1')).toBeNull()
+    expect(JSON.stringify(localStorage)).not.toContain('Browser workspace manuscript')
   })
 })
