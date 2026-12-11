@@ -63,10 +63,10 @@ describe('DraftMatter website', () => {
     expect(alpha.textContent).toContain('Private alpha · pre-release')
     expect(alpha.textContent).toContain('No DraftMatter account required for local papers')
     expect(container.querySelector<HTMLAnchorElement>('.home-hero-actions a[href="#download"]')?.textContent).toBe('Download desktop app')
-    expect(alpha.querySelector<HTMLAnchorElement>('a')?.href).toBe('mailto:website-editor@draftmatter.test?subject=DraftMatter%20alpha%20access')
-    expect(alpha.textContent).toContain('requesting access does not create an account')
+    expect(alpha.querySelector<HTMLAnchorElement>('a')?.href).toBe('https://app.draftmatter.eu/?signin=1')
+    expect(alpha.textContent).toContain('join the alpha waiting list')
     expect(alpha.textContent).not.toContain('The alpha is being prepared.')
-    expect(container.querySelector<HTMLAnchorElement>('.website-nav .website-app-link')?.href).toBe('https://app.draftmatter.eu/')
+    expect(container.querySelector<HTMLAnchorElement>('.website-nav .website-app-link')?.href).toBe('https://app.draftmatter.eu/?signin=1')
     const tryNow = container.querySelector<HTMLAnchorElement>('.home-hero-actions > a:first-child')
     expect(tryNow?.textContent).toBe('Try now')
     expect(tryNow?.href).toBe('https://app.draftmatter.eu/demo')
@@ -74,16 +74,6 @@ describe('DraftMatter website', () => {
     expect(container.querySelector('.website-example-note')?.textContent).toContain('without an account')
     expect(container.querySelector('.website-example-note')?.textContent).toContain('available by invitation')
     expect(container.querySelector<HTMLAnchorElement>('.home-hero-actions a[href="https://app.draftmatter.eu/"]')?.textContent).toBe('Open DraftMatter')
-  })
-
-  it('uses a configured HTTPS intake while keeping sign-in and access requests separate', async () => {
-    vi.stubEnv('VITE_ALPHA_SIGNUP_URL', 'https://intake.example.test/draftmatter')
-    await act(async () => root.render(<Website />))
-    const request = container.querySelector<HTMLAnchorElement>('a[aria-label="Request alpha access"]')!
-    expect(request.href).toBe('https://intake.example.test/draftmatter')
-    expect(request.target).toBe('_blank')
-    expect(request.rel).toBe('noreferrer')
-    expect(container.querySelector<HTMLAnchorElement>('.website-app-link')?.href).toBe('https://app.draftmatter.eu/')
   })
 
   function githubRelease(tag: string, filenames: string[]) {

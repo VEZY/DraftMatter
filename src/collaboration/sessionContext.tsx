@@ -387,11 +387,19 @@ export function CollaborationSessionProvider({
 
   const restoreStarted = useRef(false)
   useEffect(() => {
-    if (restoreStarted.current || callbackStartedRef.current || disabledNetwork || usesDesktopIdentity()
-      || !trustedServiceUrl || trustedServiceUrl !== localStorage.getItem(WEB_SESSION_HINT)) return
+    if (restoreStarted.current || callbackStartedRef.current || disabledNetwork || usesDesktopIdentity()) return
+    const entry = new URL(window.location.href)
+    if (serviceUrl && entry.pathname === '/' && entry.searchParams.get('signin') === '1') {
+      restoreStarted.current = true
+      entry.searchParams.delete('signin')
+      window.history.replaceState({}, '', entry)
+      void beginAuthorization('sign-in')
+      return
+    }
+    if (!trustedServiceUrl || trustedServiceUrl !== localStorage.getItem(WEB_SESSION_HINT)) return
     restoreStarted.current = true
     void beginAuthorization('restore')
-  }, [trustedServiceUrl, disabledNetwork])
+  }, [trustedServiceUrl, serviceUrl, disabledNetwork])
 
   const signIn = () => beginAuthorization('sign-in')
   const register = () => beginAuthorization('register')

@@ -8,7 +8,7 @@
   "environmentFingerprint": "sha256:7b253529b9fe5b8911d1465a24720720cb921c841a368ae86ff37b154b13085e",
   "environmentIdentity": "DraftMatter complete example snapshot",
   "environmentVersion": "1",
-  "resultHash": "sha256:7fcbbe73d290a77cd6d6975f39b97c2c8b7181f0c5759ab1ed822a3c6df2944a",
+  "resultHash": "sha256:58c52c919ca471998306c735f94f1d6fcb025c16d4ab9bb7f0533d777aa478c5",
   "artifacts": [
     {
       "path": "figures/python-canopy.svg",

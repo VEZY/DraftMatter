@@ -121,7 +121,7 @@ Path("figures").mkdir(exist_ok=True)
 Path("figures/python-canopy.svg").write_text("\n".join(parts), encoding="utf-8")
 ```
 
-<!-- dm-output:start cell="cell-python-figure" run="sha256:python-figure" -->
+<!-- dm-output:start cell="cell-python-figure" run="sha256:58c52c919ca471998306c735f94f1d6fcb025c16d4ab9bb7f0533d777aa478c5" -->
 ![Line chart of mean canopy area for control and drought treatments from week 0 to week 12](figures/python-canopy.svg){#fig-python-canopy}
 : Canopy area trajectories generated in Python. Points are treatment means; the synthetic series contains 24 plants per treatment.
 <!-- dm-output:end -->
@@ -137,7 +137,7 @@ for row in rows:
     print(f'| {row["treatment"]} | {row["n"]} | {float(row["mean_cm2"]):.1f} | {float(row["se_cm2"]):.1f} |')
 ```
 
-<!-- dm-output:start cell="cell-python-table" run="sha256:python-table" -->
+<!-- dm-output:start cell="cell-python-table" run="sha256:d104e3c9bcc2050c839f02795783a5d2229d98074dec31e728d44458e13f3248" -->
 | Treatment | n | Mean (cm²) | SE (cm²) |
 | :--- | ---: | ---: | ---: |
 | Control | 24 | 78.6 | 3.2 |
@@ -180,7 +180,7 @@ svg <- paste0(
 writeLines(svg, "figures/r-allocation.svg", useBytes = TRUE)
 ```
 
-<!-- dm-output:start cell="cell-r-figure" run="sha256:r-figure" -->
+<!-- dm-output:start cell="cell-r-figure" run="sha256:780ba739bf4167fa4a7d8f14e7087e6943d344c284e1e055186ee7012102409c" -->
 ![Forest plot of drought allocation contrasts for leaves, stems, and roots](figures/r-allocation.svg){#fig-r-allocation}
 : Allocation contrasts generated in R. Points are drought-minus-control estimates and horizontal lines are 95% confidence intervals.
 <!-- dm-output:end -->
@@ -196,7 +196,7 @@ for (i in seq_len(nrow(allocation))) {
 }
 ```
 
-<!-- dm-output:start cell="cell-r-table" run="sha256:r-table" -->
+<!-- dm-output:start cell="cell-r-table" run="sha256:4688d10287ee39d0bf257b46da38c4de7ef32f855403cb8035ecb41d38360724" -->
 | Component | Estimate | 95% CI | p-value |
 | :--- | ---: | :---: | ---: |
 | Leaf | -0.08 | -0.15 to -0.01 | 0.032 |
@@ -235,7 +235,7 @@ mkpath("figures")
 write("figures/julia-model.svg", svg)
 ```
 
-<!-- dm-output:start cell="cell-julia-figure" run="sha256:julia-figure" -->
+<!-- dm-output:start cell="cell-julia-figure" run="sha256:0965862456f9ce7f6fb93d66d49cbe81c0380df8cc89a9e2980d571eb87b556a" -->
 ![Observed canopy means as points and Julia model predictions as a line](figures/julia-model.svg){#fig-julia-model}
 : Observed and predicted canopy response generated in Julia. Points show synthetic observations and the line shows fitted values.
 <!-- dm-output:end -->
@@ -253,7 +253,7 @@ let
 end
 ```
 
-<!-- dm-output:start cell="cell-julia-table" run="sha256:julia-table" -->
+<!-- dm-output:start cell="cell-julia-table" run="sha256:ff5d3055b7337c1d91072f5b8c8587788c8737639f0fdebd798825dc91b42af9" -->
 | Week | Observed (cm²) | Predicted (cm²) | Residual (cm²) |
 | ---: | ---: | ---: | ---: |
 | 0 | 4.2 | 5.0 | -0.8 |
@@ -273,8 +273,8 @@ reduction = 100 * (control - drought) / control
 publish("canopy_reduction", reduction, unit="%", digits=1)
 ```
 
-<!-- dm-output:start cell="cell-python-values" run="sha256:cell-python-values" -->
-<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22canopy_reduction%22%2C%22value%22%3A18.4%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%22%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-python-values%22%2C%22language%22%3A%22python%22%2C%22runHash%22%3A%22sha256%3Acell-python-values%22%2C%22codeHash%22%3A%22sha256%3Acode-cell-python-values%22%2C%22environmentFingerprint%22%3A%22sha256%3Aalpha-python%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A3%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Acell-python-values%22%5D%7D%7D" -->
+<!-- dm-output:start cell="cell-python-values" run="sha256:7e001869b0e165c26815dfd7cf4ef1111a7e4a31511ce7bca8d91d3b83878110" -->
+<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22canopy_reduction%22%2C%22value%22%3A18.4%2C%22unit%22%3A%22%25%22%2C%22formatting%22%3A%7B%22digits%22%3A1%7D%2C%22rendered%22%3A%22%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-python-values%22%2C%22language%22%3A%22python%22%2C%22runHash%22%3A%22sha256%3A7e001869b0e165c26815dfd7cf4ef1111a7e4a31511ce7bca8d91d3b83878110%22%2C%22codeHash%22%3A%22sha256%3Aa7ac6be07413ded67bbf6824259cc02ca9ff15ed5f4c26adad50a0797af8d54e%22%2C%22environmentFingerprint%22%3A%22sha256%3A7b253529b9fe5b8911d1465a24720720cb921c841a368ae86ff37b154b13085e%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A3%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Acell-python-values%22%5D%7D%7D" -->
 <!-- dm-output:end -->
 
 ```r {#cell-r-values .execute output="values" inputs="data/allocation.csv"}
@@ -283,8 +283,8 @@ allocation_p <- allocation$p_value[allocation$component == "Leaf"]
 publish("allocation_p", allocation_p, digits = 3)
 ```
 
-<!-- dm-output:start cell="cell-r-values" run="sha256:cell-r-values" -->
-<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22allocation_p%22%2C%22value%22%3A0.032%2C%22formatting%22%3A%7B%22digits%22%3A3%7D%2C%22rendered%22%3A%22%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-r-values%22%2C%22language%22%3A%22r%22%2C%22runHash%22%3A%22sha256%3Acell-r-values%22%2C%22codeHash%22%3A%22sha256%3Acode-cell-r-values%22%2C%22environmentFingerprint%22%3A%22sha256%3Aalpha-r%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A3%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Acell-r-values%22%5D%7D%7D" -->
+<!-- dm-output:start cell="cell-r-values" run="sha256:2f3a2faa0119fc7ea856c227f883cb5a0964b4e253972e401da73439ff6d6bef" -->
+<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22allocation_p%22%2C%22value%22%3A0.032%2C%22formatting%22%3A%7B%22digits%22%3A3%7D%2C%22rendered%22%3A%22%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-r-values%22%2C%22language%22%3A%22r%22%2C%22runHash%22%3A%22sha256%3A2f3a2faa0119fc7ea856c227f883cb5a0964b4e253972e401da73439ff6d6bef%22%2C%22codeHash%22%3A%22sha256%3Aba59df3f05f5e2899d4beb3df7b38cc1008ae758790b57fe2299fe252291bf82%22%2C%22environmentFingerprint%22%3A%22sha256%3A10a44999a206a8feda7ca8bfac1a0143b1b6b428c83b8994fb6357c2b8f344d8%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A3%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Acell-r-values%22%5D%7D%7D" -->
 <!-- dm-output:end -->
 
 ```julia {#cell-julia-values .execute output="values" role="values"}
@@ -296,8 +296,8 @@ let
 end
 ```
 
-<!-- dm-output:start cell="cell-julia-values" run="sha256:cell-julia-values" -->
-<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22prediction_r2%22%2C%22value%22%3A0.99%2C%22formatting%22%3A%7B%22digits%22%3A2%7D%2C%22rendered%22%3A%22%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3Acell-julia-values%22%2C%22codeHash%22%3A%22sha256%3Acode-cell-julia-values%22%2C%22environmentFingerprint%22%3A%22sha256%3Aalpha-julia%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A3%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Acell-julia-values%22%5D%7D%7D" -->
+<!-- dm-output:start cell="cell-julia-values" run="sha256:ef9db09dbf2e6604c7fd4e4a7650a500bb5d3891a9005e4062dd22fc6c9b37f5" -->
+<!-- dm-published-value data="%7B%22version%22%3A1%2C%22name%22%3A%22prediction_r2%22%2C%22value%22%3A0.99%2C%22formatting%22%3A%7B%22digits%22%3A2%7D%2C%22rendered%22%3A%22%22%2C%22provenance%22%3A%7B%22cellId%22%3A%22cell-julia-values%22%2C%22language%22%3A%22julia%22%2C%22runHash%22%3A%22sha256%3Aef9db09dbf2e6604c7fd4e4a7650a500bb5d3891a9005e4062dd22fc6c9b37f5%22%2C%22codeHash%22%3A%22sha256%3A62614d020092c6b25e9c53688f9527bdfc50ab91f354b298a9efe5539d57fc08%22%2C%22environmentFingerprint%22%3A%22sha256%3Abfe951704e2b6dafe7ef6d677dddb72be325db3c0a9cfdf7b6fff9d3951e4b3b%22%2C%22sessionGeneration%22%3A1%2C%22executionSequence%22%3A3%2C%22retainedOutputHashes%22%3A%5B%22sha256%3Acell-julia-values%22%5D%7D%7D" -->
 <!-- dm-output:end -->
 
 The []{#dm-alpha-suggestion-start .dm-anchor data-anchor="dm-alpha-suggestion-range" data-edge="start"}drought treatment reduced canopy expansion[]{#dm-alpha-suggestion-end .dm-anchor data-anchor="dm-alpha-suggestion-range" data-edge="end"}.

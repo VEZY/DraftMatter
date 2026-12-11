@@ -6,27 +6,27 @@ const features = [
   ['AI, on your terms', 'ai', 'Connect the model or coding assistant you already use through a local, permissioned interface. Let it propose edits, create reproducible results, and find citations—or leave it disconnected. DraftMatter works either way.'],
   ['Citations', 'citations', 'Search, insert, and format citations without leaving the manuscript.'],
   ['Review and collaboration', 'review', 'Comment, suggest changes, and work with co-authors in the context of the paper.'],
-  ['Checks and export', 'checks', 'Review citation, computation, output, and export issues before sharing the paper.'],
+  ['Checks and export', 'checks', 'Check your manuscript, export it, or publish a preprint on Zenodo with a citable DOI.'],
 ] as const
 
 test.describe('signed-out Home landing experience', () => {
   test('makes the anonymous demo the first action and keeps sign-in and access requests visible', async ({ page }) => {
     await page.goto('/')
-    const demo = page.getByRole('link', { name: 'Try now', exact: true })
+    const demo = page.locator('.home-hero-actions').getByRole('link', { name: 'Try now', exact: true })
     await expect(demo).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
     await expect(demo).toBeInViewport()
     await expect(page.locator('.website-example-note')).toContainText('available by invitation')
     await expect(page.getByRole('link', { name: 'Open DraftMatter', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/')
     const navigation = page.getByRole('navigation', { name: 'DraftMatter website', exact: true })
-    await expect(navigation.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/')
-    await expect(navigation.getByRole('link', { name: 'Request alpha access', exact: true })).toHaveAttribute('href', /^mailto:/)
+    await expect(navigation.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/?signin=1')
+    await expect(navigation.getByRole('link', { name: 'Try now', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
     const desktopScreenshot = test.info().outputPath('website-desktop-entry.png')
     await page.screenshot({ path: desktopScreenshot })
     await test.info().attach('website-desktop-entry', { path: desktopScreenshot, contentType: 'image/png' })
     await page.setViewportSize({ width: 360, height: 640 })
     await expect(demo).toBeInViewport()
     await expect(navigation.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
-    await expect(navigation.getByRole('link', { name: 'Request alpha access', exact: true })).toBeVisible()
+    await expect(navigation.getByRole('link', { name: 'Try now', exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
     const mobileScreenshot = test.info().outputPath('website-mobile-entry.png')
     await page.screenshot({ path: mobileScreenshot })
@@ -177,7 +177,7 @@ test.describe('signed-out Home landing experience', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your paper should be as reproducible as your research.')
     await expect(page.getByText('Research writing, with the missing pieces built in.', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { level: 2, name: 'AI integration, on your terms' })).toBeVisible()
-    await expect(page.getByRole('link', { name: /Request alpha access|Follow alpha progress/ }).first()).toBeVisible()
+    await expect(page.getByRole('link', { name: /Sign in or create an account/ }).first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'See how it works' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Download desktop app' })).toHaveAttribute('href', '#download')
 

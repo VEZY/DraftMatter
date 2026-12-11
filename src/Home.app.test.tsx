@@ -159,9 +159,7 @@ describe('DraftMatter desktop home', () => {
     await act(async () => actions.querySelector<HTMLButtonElement>('button')!.click())
     expect(session.signIn).toHaveBeenCalledTimes(1)
     const register = [...actions.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Register')!
-    expect(register.disabled).toBe(false)
-    await act(async () => register.click())
-    expect(props.onRegister).toHaveBeenCalledTimes(1)
+    expect(register).toBeUndefined()
     expect(container.querySelector('#home-setup')).toBeNull()
     expect(container.querySelector('#home-account-setup')).toBeNull()
     expect(container.textContent).not.toContain('Settings & account')
@@ -170,7 +168,7 @@ describe('DraftMatter desktop home', () => {
     expect(actions.firstElementChild?.textContent).toBe('Try it')
     expect(actions.querySelector<HTMLAnchorElement>('a.home-primary')?.getAttribute('href')).toBe('/demo')
     expect(actions.querySelector('a[href="https://www.draftmatter.eu/#download"]')?.textContent).toBe('Download desktop app')
-    expect(container.textContent).toContain('Register with your email and a password.')
+    expect(container.textContent).toContain('Choose Sign in, then create an account to join the waiting list.')
     expect(container.textContent).toContain('we’ll email you when you’re invited')
     expect(container.textContent).toContain('Open the link your colleague sent')
     expect(container.textContent).not.toContain('New browser draft')
@@ -227,7 +225,7 @@ describe('DraftMatter desktop home', () => {
     session.serviceUrl = 'https://sync.draftmatter.test'
     await act(async () => root.render(<Home {...props} onRegister={undefined} />))
     const register = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Register')!
-    expect(register.disabled).toBe(true)
+    expect(register).toBeUndefined()
     expect(container.textContent).toContain('Registration is being prepared.')
     expect(container.textContent).not.toContain('we’ll email you')
     expect(container.querySelector('#home-setup')).toBeNull()
@@ -276,7 +274,7 @@ describe('DraftMatter desktop home', () => {
     expect(container.querySelector('h1')?.textContent).toBe('Awaiting an invitation')
     expect(container.querySelector('header')?.textContent).not.toContain('How to')
     expect(container.querySelector('a[href="/demo"]')?.textContent).toContain('Try the example')
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(`Your account is awaiting an invitation.${registrationEnabled ? ' We’ll email you when access is granted.' : ''}`)
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(`Your account is on the alpha waiting list.${registrationEnabled ? ' We’ll email you when access is granted.' : ''}`)
     expect(container.querySelector('.home-app-heading a[href^="mailto:"]') !== null).toBe(!registrationEnabled)
     expect(container.textContent).not.toContain('New draft')
     if (!registrationEnabled) expect(container.textContent).not.toContain('We’ll email you')

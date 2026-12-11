@@ -153,13 +153,10 @@ test('registers through the identity provider and keeps pending alpha accounts o
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.addInitScript((service) => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
-  await mockIdentityProvider(page, 'create')
+  await mockIdentityProvider(page)
   const apiRequests = await mockPendingAccount(page, true)
-  await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Register', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: 'Register', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Awaiting an invitation', exact: true })).toBeVisible()
-  await expect(page.getByRole('status')).toHaveText('Your account is awaiting an invitation. We’ll email you when access is granted.')
+  await page.goto('/?signin=1')
+  await expect(page.getByRole('status')).toHaveText('Your account is on the alpha waiting list. We’ll email you when access is granted.')
   await expect(page.getByRole('button', { name: 'New draft', exact: true })).toHaveCount(0)
   await expect(page.getByRole('link', { name: /Try the example while you wait/ })).toHaveAttribute('href', '/demo')
   await expect.poll(() => apiRequests).toEqual(['/api/session', '/api/account/identity', '/api/author-profile'])
@@ -179,10 +176,10 @@ test('registers through the identity provider and keeps pending alpha accounts o
 
 test('pending authors can take the tour inside their example paper', async ({ page }) => {
   await page.addInitScript((service) => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
-  await mockIdentityProvider(page, 'create')
+  await mockIdentityProvider(page)
   const requests = await mockPendingAccount(page, true)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Awaiting an invitation' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'How to', exact: true })).toHaveCount(0)
   const before = [...requests]
@@ -205,16 +202,16 @@ test('continues sign-in when an email verification returns in a separate tab', a
     }
   })
 
-  await mockIdentityProvider(page, 'create')
+  await mockIdentityProvider(page)
   // Registration stays at the identity provider while the user opens their email.
   await page.route(`${identityUrl}/authorize?**`, (route) => route.fulfill({
     contentType: 'text/html', body: '<p>Check your email</p>',
   }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByText('Check your email')).toBeVisible()
   const registration = new URL(page.url())
-  expect(registration.searchParams.get('prompt')).toBe('create')
+  expect(registration.searchParams.get('prompt')).toBeNull()
   const registrationState = registration.searchParams.get('state')!
   expect(registrationState).toBeTruthy()
   const callback = new URL(registration.searchParams.get('redirect_uri')!)
@@ -247,7 +244,7 @@ test('continues sign-in when an email verification returns in a separate tab', a
 
 test('pending author connects Zenodo after registration and can disconnect later', async ({page, context}) => {
   await page.addInitScript(service => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
-  await mockIdentityProvider(page, 'create')
+  await mockIdentityProvider(page)
   await mockPendingAccount(page, true)
   let connected = false
   let completions = 0
@@ -277,7 +274,7 @@ test('pending author connects Zenodo after registration and can disconnect later
     return route.fulfill({contentType:'text/html', body: '<a href="' + callback.href + '">Authorize DraftMatter</a>'})
   })
   await page.goto('/')
-  await page.getByRole('button', {name:'Register',exact:true}).click()
+  await page.getByRole('button', {name:'Sign in',exact:true}).click()
   await expect(page.getByRole('heading', {name:'Awaiting an invitation'})).toBeVisible()
   await page.getByRole('link', {name:'Connect Zenodo in settings'}).click()
   const popup = context.waitForEvent('page')

@@ -83,6 +83,9 @@ button {
 }
 
 .website-nav .website-nav-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 42px;
   padding: 10px 12px;
   border: 1px solid #d4dfd3;

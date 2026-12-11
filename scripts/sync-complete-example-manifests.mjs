@@ -47,8 +47,7 @@ async function retainedOutput(source, cellId) {
   return match[0]
 }
 
-async function manifests() {
-  const source = await readFile(manuscriptPath, 'utf8')
+async function manifests(source) {
   const tree = unified().use(remarkParse).parse(source)
   const sequenceByLanguage = new Map()
   const cells = codeNodes(tree).flatMap((node) => {
@@ -88,6 +87,12 @@ async function manifests() {
       details: { fixture: 'alpha-article' },
     }
     const retained = await retainedOutput(source, cell.id)
+    // Hash the retained content independently of the provenance derived from it.
+    const valueMarker = /<!-- dm-published-value data="([^"]+)" -->/g
+    const payload = retained.replace(/ run="[^"]+"/, '').replace(valueMarker, (_, encoded) => {
+      const { provenance, ...value } = JSON.parse(decodeURIComponent(encoded))
+      return stableJson(value)
+    })
     const manifest = {
       schemaVersion: 2,
       cellId: cell.id,
@@ -98,7 +103,7 @@ async function manifests() {
       environmentFingerprint: sha256(stableJson(environment)),
       environmentIdentity: environment.identity,
       environmentVersion: environment.version,
-      resultHash: sha256(stableJson({ retained, artifacts })),
+      resultHash: sha256(stableJson({ retained: payload, artifacts })),
       artifacts,
       sessionGeneration: 1,
       executionSequence,
@@ -111,14 +116,29 @@ async function manifests() {
     }
     const digest = sha256(cell.id).slice('sha256:'.length, 'sha256:'.length + 12)
     return {
+      retained,
+      annotated: retained.replace(/ run="[^"]+"/, ` run="${manifest.resultHash}"`).replace(valueMarker, (_, encoded) => {
+        const value = JSON.parse(decodeURIComponent(encoded))
+        Object.assign(value.provenance, {
+          runHash: manifest.resultHash, codeHash: manifest.codeHash, environmentFingerprint: manifest.environmentFingerprint,
+          sessionGeneration: manifest.sessionGeneration, executionSequence: manifest.executionSequence,
+        })
+        return `<!-- dm-published-value data="${encodeURIComponent(JSON.stringify(value))}" -->`
+      }),
       path: join(projectRoot, '.draftmatter', 'outputs', `${cell.id}--${digest}`, 'manifest.json'),
       content: `${JSON.stringify(manifest, null, 2)}\n`,
     }
   }))
 }
 
-const expected = await manifests()
+const source = await readFile(manuscriptPath, 'utf8')
+const expected = await manifests(source)
+const annotated = expected.reduce((text, file) => text.replace(file.retained, () => file.annotated), source)
 const mismatches = []
+if (source !== annotated) {
+  if (checkOnly) mismatches.push(manuscriptPath)
+  else await writeFile(manuscriptPath, annotated)
+}
 for (const file of expected) {
   let current
   try {

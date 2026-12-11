@@ -44,7 +44,7 @@ export const homeShowcaseFeatures: ReadonlyArray<{
   {
     id: 'checks',
     label: 'Checks and export',
-    description: 'Review citation, computation, output, and export issues before sharing the paper.',
+    description: 'Check your manuscript, export it, or publish a preprint on Zenodo with a citable DOI.',
   },
 ]
 
@@ -753,7 +753,7 @@ export function HomeShowcase() {
                   <section className="home-demo-preflight is-preview-active" data-preview-feature="checks">
                     <span className="home-demo-preflight-kicker"><Icon name="check" size={13} />Whole-manuscript review</span>
                     <h3>Ready to export, with one item to review</h3>
-                    <p>DraftMatter checks the manuscript, bibliography, computed outputs, and export settings together before a file is created.</p>
+                    <p>DraftMatter checks the manuscript, bibliography, computed outputs, and export settings together before a file is created. To publish a preprint, connect Zenodo, choose the project files to share, and use the DOI from the published record.</p>
                     <div className="home-demo-preflight-summary">
                       <div><strong>3</strong><small>code cells</small></div>
                       <div><strong>{references.length}</strong><small>references</small></div>

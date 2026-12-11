@@ -159,7 +159,7 @@ function PendingAlphaHome({ onOpenLegal, onSettings }: Pick<HomeProps, 'onOpenLe
       <div className="home-catalogue-content">
         <HomeFeedback />
         <section className="home-catalogue-heading home-app-heading">
-          <div><span className="home-kicker">Closed alpha</span><h1>Awaiting an invitation</h1><p role="status">Your account is awaiting an invitation.{session.registrationEnabled ? ' We’ll email you when access is granted.' : ''}</p>{!session.registrationEnabled && <p>For updates, contact <a href={`mailto:${legalConfiguration.contactEmail}`}>{legalConfiguration.contactEmail}</a>.</p>}</div>
+          <div><span className="home-kicker">Closed alpha</span><h1>Awaiting an invitation</h1><p role="status">Your account is on the alpha waiting list.{session.registrationEnabled ? ' We’ll email you when access is granted.' : ''}</p>{!session.registrationEnabled && <p>For updates, contact <a href={`mailto:${legalConfiguration.contactEmail}`}>{legalConfiguration.contactEmail}</a>.</p>}</div>
           <div className="home-app-heading-actions"><DesktopDownloadLink /></div>
         </section>
         {session.accountClient && <p>Planning to publish a preprint? <a href="/settings/security" onClick={event => { if (!onSettings || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onSettings('security') }}>Connect Zenodo in settings</a> when you’re ready.</p>}
@@ -246,7 +246,6 @@ function AppHome({
             {hostedBrowser && <>
               <a className="home-primary" href="/demo"><Icon name="spark" size={16} />Try it</a>
               {session.state !== 'sign-in-required' && <button onClick={() => void session.signIn()} disabled={session.state === 'signing-in'}><Icon name="users" size={16} />{session.state === 'signing-in' ? 'Signing in…' : 'Sign in'}</button>}
-              <button onClick={onRegister} disabled={!onRegister || session.state === 'signing-in'}>Register</button>
             </>}
             {desktopHost.available
               ? <button className="home-primary" onClick={onOpenLocalPaper}><Icon name="document" size={16} />Open existing paper</button>
@@ -263,7 +262,7 @@ function AppHome({
 
         {hostedBrowser && <section className="home-alpha-access" aria-label="Alpha access">
           <p><strong>New to DraftMatter?</strong> {onRegister
-            ? 'Register with your email and a password. This is a closed alpha: we’ll email you when you’re invited to use the service.'
+            ? 'Choose Sign in, then create an account to join the waiting list. This is a closed alpha: we’ll email you when you’re invited to use the service.'
             : 'This is a closed alpha. Registration is being prepared. Please check back soon.'}</p>
           <p>Have a project invitation? Open the link your colleague sent, then sign in with the invited email address.</p>
           <AlphaAccountNotice onOpenLegal={onOpenLegal} />

@@ -84,7 +84,7 @@ describe('DM-P2-GATE offline citation workflow', () => {
     expect(offlineRecords.every((record) => record.availability === 'cached')).toBe(true)
     const offlineDiagnostics = diagnoseCitationLock(offlineRecords, items.map((item) => item.citekey), lock.lock)
     expect(offlineDiagnostics).toHaveLength(6)
-    expect(offlineDiagnostics.every((diagnostic) => diagnostic.level === 'info' && diagnostic.code.startsWith('citation-source-cached-'))).toBe(true)
+    expect(offlineDiagnostics.every((diagnostic) => diagnostic.level === 'warning' && diagnostic.code.startsWith('citation-source-cached-'))).toBe(true)
 
     const configuredFormat = { style: 'draftmatter-author-date' as const, locale: 'fr-FR' as const }
     const online = await renderCslDocument({ records: persisted, clusters, ...configuredFormat })

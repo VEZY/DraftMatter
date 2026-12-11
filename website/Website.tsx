@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '../src/Icon'
 import { LegalLinks, LegalPage } from '../src/LegalDocuments'
-import { isLegalDocumentId, legalConfiguration, type LegalDocumentId } from '../src/legalConfig'
-import { alphaAccessLink } from '../src/alphaAccess'
+import { isLegalDocumentId, type LegalDocumentId } from '../src/legalConfig'
 import { HomeTrustGuide } from '../src/HomeLearningGuide'
 import { HomeHeroPreview, HomeShowcase } from '../src/HomeShowcase'
 import { DesktopDownloads } from './DesktopDownloads'
@@ -22,16 +21,6 @@ function scrollTo(id: string) {
   if (!section) return
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
   section.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
-}
-
-function AlphaAction({ compact = false }: { compact?: boolean }) {
-  const link = alphaAccessLink(legalConfiguration.contactEmail, import.meta.env.VITE_ALPHA_SIGNUP_URL)
-  return (
-    <a className={compact ? 'website-nav-cta' : 'home-primary website-alpha-primary'} href={link.href} aria-label="Request alpha access" target={link.external ? '_blank' : undefined} rel={link.external ? 'noreferrer' : undefined}>
-      {compact ? 'Request access' : 'Request alpha access'}
-      {!compact && <Icon name="arrowRight" size={16} />}
-    </a>
-  )
 }
 
 export function Website() {
@@ -55,8 +44,8 @@ export function Website() {
             <a href="#website-principles">Why DraftMatter</a>
           </>}
           <a href="#download" aria-current={page === 'download' ? 'page' : undefined}>Downloads</a>
-          <a className="website-app-link" href={applicationUrl}>Sign in</a>
-          <AlphaAction compact />
+          <a className="website-app-link" href={applicationUrl + '?signin=1'}>Sign in</a>
+          <a className="website-nav-cta" href={exampleUrl}><Icon name="spark" size={16} />Try now</a>
         </nav>
       </header>
 
@@ -69,7 +58,7 @@ export function Website() {
             <p className="home-hero-support">Research writing, with the missing pieces built in.</p>
             <p className="home-hero-summary">DraftMatter brings writing, citations, reproducible results, review, and collaboration into one focused workspace.</p>
             <div className="home-hero-actions">
-              <a className="home-primary website-alpha-primary" href={exampleUrl}>Try now<Icon name="arrowRight" size={16} /></a>
+              <a className="home-primary website-alpha-primary" href={exampleUrl}><Icon name="spark" size={16} />Try now</a>
               <a href={applicationUrl}>Open DraftMatter</a>
               <button className="home-preview-action" onClick={() => scrollTo('home-showcase')}>
                 See how it works
@@ -129,9 +118,8 @@ export function Website() {
         </div>
         <aside>
           <strong>Interested in testing DraftMatter?</strong>
-          <p>Read the alpha terms and privacy policy below before requesting access. Send a short request with your name and how you would like to use DraftMatter. We will get back to you about an invitation; requesting access does not create an account.</p>
-          <AlphaAction />
-          <a className="website-existing-account" href={applicationUrl}>Already invited? Sign in</a>
+          <p>Create an account from the sign-in page to join the alpha waiting list. We’ll email you when access is granted.</p>
+          <a className="home-primary website-alpha-primary" href={applicationUrl + '?signin=1'}>Sign in or create an account</a>
         </aside>
       </section>
       </>}

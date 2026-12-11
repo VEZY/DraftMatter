@@ -67,12 +67,12 @@ describe('DraftMatter application entry', () => {
     expect(container.querySelector('input[type="password"]')).toBeNull()
     expect(container.textContent).not.toContain('Settings & account')
     expect(container.textContent).not.toMatch(/free alpha|alpha is free/i)
-    const register = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Register')!
+    const register = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Sign in')!
     expect(register.disabled).toBe(false)
     expect(container.textContent).toContain('we’ll email you when you’re invited')
     await act(async () => register.click())
     await waitFor(() => navigate.mock.calls.length > 0)
-    expect(new URL(navigate.mock.calls[0][0]).searchParams.get('prompt')).toBe('create')
+    expect(new URL(navigate.mock.calls[0][0]).searchParams.get('prompt')).toBeNull()
     expect(request.mock.calls.some(([input]) => String(input).includes('/api/'))).toBe(false)
     await act(async () => root.unmount())
     container.remove()
@@ -92,7 +92,7 @@ describe('DraftMatter application entry', () => {
     const root = createRoot(container)
     await act(async () => root.render(<DraftMatterApplication collaboration={{ initialServiceUrl: 'https://sync.example.test' }} />))
     expect(container.querySelector('h1')?.textContent).toBe('Awaiting an invitation')
-    expect(container.textContent).toContain('Your account is awaiting an invitation.')
+    expect(container.textContent).toContain('Your account is on the alpha waiting list.')
     expect(container.textContent).not.toContain('We’ll email you when access is granted.')
     expect(container.querySelector('a[href^="mailto:"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="editor"]')).toBeNull()
