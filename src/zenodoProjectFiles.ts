@@ -10,6 +10,7 @@ import { createStoredZip } from './zipArchive'
 type Content = string | Uint8Array
 export interface PublicationFile {
   path: string
+  sensitive?: boolean
   hint: string
   read: () => Promise<Content>
 }
@@ -55,7 +56,9 @@ export async function publicationFiles(options: {
     const name = path.split('/').at(-1)!
     const environment = projectFileKind(path) === 'environment' || /^(?:poetry\.lock|Pipfile(?:\.lock)?|pixi\.(?:toml|lock)|DESCRIPTION|\.python-version|\.Rprofile)$/i.test(name)
     const hint = path === manuscript ? 'Manuscript source' : source.includes(path) || source.includes(name) ? 'Mentioned in the manuscript' : environment ? 'Computing environment' : ''
-    return { path, hint, read }
+    const sensitive = /(?:^|[/. _-])(?:private|personal|confidential|patient[s]?|participant[s]?|contacts?|emails?|identifiers?|api[_-]?keys?|secrets?|tokens?|passwords?|credentials?)(?:[/. _-]|$)/i.test(path)
+      || /^\.Rprofile$/i.test(name)
+    return { path, hint, read, sensitive }
   }).sort((a,b) => Number(b.path === manuscript)-Number(a.path === manuscript) || Number(!!b.hint)-Number(!!a.hint) || a.path.localeCompare(b.path))
 }
 
@@ -72,6 +75,9 @@ export async function publicationArchive(files: PublicationFile[]) {
       bytes = projection.source
     }
     const data = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes
+    if (!data.includes(0) && /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:ghp_[A-Za-z0-9]{36}|AKIA[A-Z0-9]{16})\b/.test(new TextDecoder().decode(data))) {
+      throw Error('A possible private key or access credential was detected in ' + file.path + '. Remove the credential or deselect this file before publishing.')
+    }
     size += data.length
     if (size > archiveLimit) throw Error('Selected files exceed 16 MiB. Deselect files to continue.')
     entries.push({name: file.path, bytes: data})

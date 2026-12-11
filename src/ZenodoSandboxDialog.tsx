@@ -22,7 +22,8 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
   const [localConnected, setConnected] = useState(false)
   const connected = client ? hosted.status?.connected : localConnected
   const [allowOfflineReader, setAllowOfflineReader] = useState(false)
-  const [excluded, setExcluded] = useState(new Set<string>())
+  const [excluded, setExcluded] = useState(() => new Set(paper.files.filter(file => file.sensitive).map(file => file.path)))
+  const allOrdinarySelected = paper.files.every(file => file.sensitive || !excluded.has(file.path))
   const selected = paper.files.filter(file => !excluded.has(file.path))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -86,7 +87,7 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
           <legend>Project files</legend>
           <p>Checked files will be public in <code>project.zip</code>. Hints are estimates. Other files may also be needed to rerun the paper.</p>
           <div className="zenodo-selection"><span aria-live="polite">{selected.length} of {paper.files.length} selected</span>
-            <button type="button" onClick={() => setExcluded(excluded.size ? new Set() : new Set(paper.files.map(file => file.path)))}>{excluded.size ? 'Select all' : 'Clear selection'}</button>
+            <button type="button" onClick={() => setExcluded(new Set(paper.files.filter(file => allOrdinarySelected || file.sensitive).map(file => file.path)))}>{allOrdinarySelected ? 'Clear selection' : 'Select suggested files'}</button>
           </div>
           <div className="zenodo-file-list">{paper.files.map(file => <label key={file.path}>
             <input type="checkbox" checked={!excluded.has(file.path)} onChange={event => {
@@ -95,7 +96,7 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
               else next.add(file.path)
               setExcluded(next)
             }} />
-            <span>{file.path}{file.hint && <small>{file.hint}</small>}</span>
+            <span>{file.path}{file.sensitive && <small>Potentially sensitive · review before sharing publicly</small>}{file.hint && <small>{file.hint}</small>}</span>
           </label>)}</div>
           {paper.files.some(file => file.hint && excluded.has(file.path)) && <p role="status">Some suggested files are excluded. Readers may need them to rerun the paper.</p>}
         </fieldset>

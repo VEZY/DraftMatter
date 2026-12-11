@@ -1,3 +1,4 @@
+import { createMemoryStorage } from './browserDemo'
 import { citationLabelRuns } from './citation'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AuthorDirectorySearch } from './AuthorDirectory'
@@ -874,6 +875,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   figureCollaborationBindingRef.current = collaborativeEditorBinding
   const [collaborationUncheckpointed, setCollaborationUncheckpointed] = useState(false)
   const activeCollaborationLaunch = linkedCollaborationLaunch ?? (!dismissedInitialCollaboration ? collaborationLaunch : undefined)
+  // The collaborative journal already provides durable, per-user recovery.
+  // Editor snapshots must never populate the anonymous browser draft.
+  const privateEditorStorage = useMemo(createMemoryStorage, [
+    activeCollaborationLaunch?.profile.userId, activeCollaborationLaunch?.workspaceId,
+    activeCollaborationLaunch?.projectId, activeCollaborationLaunch?.serviceUrl,
+  ])
+  const manuscriptStorage = activeCollaborationLaunch || collaborationSessionActive ? privateEditorStorage : localStorage
   const [filename, setFilename] = useState(initialProjectMeta.filename)
   const [projectName, setProjectName] = useState(initialProjectMeta.projectName)
   const [citationStyle, setCitationStyle] = useState<CitationStyleId>(initialProjectMeta.citationStyle)
@@ -1160,7 +1168,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     for (const snapshot of [...recoverySnapshots, ...diskRecoverySnapshots, ...archivedRecoveryVersions]) {
       if (recoverySnapshotMatchesDocument(snapshot, recoveryDocumentIdentity)) versions.set(snapshot.id, snapshot)
     }
-    const protectedIds = new Set(readRecoveryPinnedSnapshotIds(localStorage, recoveryDocumentIdentity))
+    const protectedIds = new Set(readRecoveryPinnedSnapshotIds(manuscriptStorage, recoveryDocumentIdentity))
     for (const version of versions.values()) {
       if (version.kind !== 'autosave' && version.restoredFromId) protectedIds.add(version.restoredFromId)
     }
@@ -1194,9 +1202,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   useEffect(() => {
-    setRecoveries(recoveryDocumentIdentity ? readRecoverySnapshots(localStorage, recoveryDocumentIdentity) : [])
+    setRecoveries(recoveryDocumentIdentity ? readRecoverySnapshots(manuscriptStorage, recoveryDocumentIdentity) : [])
     const basename = recoveryDocumentIdentity?.documentPath.split('/').at(-1)
-    setHasUnassignedRecoveryVersions(Boolean(basename && readRecoverySnapshots(localStorage).some((snapshot) => snapshot.filename === basename)))
+    setHasUnassignedRecoveryVersions(Boolean(basename && readRecoverySnapshots(manuscriptStorage).some((snapshot) => snapshot.filename === basename)))
   }, [recoveryDocumentIdentity, recoveryOpen])
 
   useEffect(() => {
@@ -1238,7 +1246,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const writeRecoverySnapshot = (nextDraft: DraftState, nextFilename: string, source: string, savedAt?: string, preserveSnapshotId?: string, documentIdentity = recoveryDocumentIdentity, options: RecoverySnapshotOptions = {}) => {
     if (!documentIdentity) return null
     try {
-      const next = saveRecoverySnapshot(localStorage, nextDraft, nextFilename, source, savedAt, documentIdentity.kind === 'browser' ? documentIdentity.browserAssetScope : undefined, { ...options, preserveSnapshotId, documentIdentity })
+      const next = saveRecoverySnapshot(manuscriptStorage, nextDraft, nextFilename, source, savedAt, documentIdentity.kind === 'browser' ? documentIdentity.browserAssetScope : undefined, { ...options, preserveSnapshotId, documentIdentity })
       if (activeRecoveryIdentityRef.current && recoveryDocumentStorageKey(activeRecoveryIdentityRef.current) === recoveryDocumentStorageKey(documentIdentity)) setRecoveries(next)
       return next
     } catch (error) {
@@ -1785,9 +1793,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   const saveBrowserCopy = () => {
     try {
-      localStorage.setItem(LOCAL_DRAFT_KEY, JSON.stringify({ ...draftRef.current, lastSavedAt: new Date().toISOString() }))
-      localStorage.setItem(STRUCTURED_SOURCE_KEY, manuscriptSourceRef.current)
-      localStorage.setItem(STRUCTURED_MODE_KEY, String(structuredMode))
+      manuscriptStorage.setItem(LOCAL_DRAFT_KEY, JSON.stringify({ ...draftRef.current, lastSavedAt: new Date().toISOString() }))
+      manuscriptStorage.setItem(STRUCTURED_SOURCE_KEY, manuscriptSourceRef.current)
+      manuscriptStorage.setItem(STRUCTURED_MODE_KEY, String(structuredMode))
       if (!desktopSessionRef.current && !collaborationSessionActiveRef.current) localStorage.setItem(BROWSER_ASSET_SCOPE_KEY, browserAssetScopeRef.current)
       if (!desktopSessionRef.current) setSaveState('saved')
       return true
@@ -1867,7 +1875,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   useEffect(() => {
     const timeout = window.setTimeout(saveBrowserCopy, 380)
     return () => window.clearTimeout(timeout)
-  }, [draft, desktopSession, structuredMode])
+  }, [draft, desktopSession, structuredMode, manuscriptStorage])
 
   useEffect(() => {
     if (!desktopSession || draftRevision === 0 || desktopSaveBlockedRef.current || citationAcquisitionRunningRef.current
@@ -1895,7 +1903,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
-  }, [filename, sourceEditing, sourceBuffer, structuredMode])
+  }, [filename, sourceEditing, sourceBuffer, structuredMode, manuscriptStorage])
 
   useEffect(() => {
     if (!desktopSession) return
@@ -2033,15 +2041,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }, [initialExperience])
 
   useEffect(() => {
-    localStorage.setItem(PROJECT_META_KEY, JSON.stringify({ filename, projectName, citationStyle, citationLocale }))
-  }, [filename, projectName, citationStyle, citationLocale])
+    manuscriptStorage.setItem(PROJECT_META_KEY, JSON.stringify({ filename, projectName, citationStyle, citationLocale }))
+  }, [filename, projectName, citationStyle, citationLocale, manuscriptStorage])
 
   useEffect(() => {
     if (desktopSession?.root) return
     try {
-      localStorage.setItem(CITATIONS_KEY, JSON.stringify(citations))
+      manuscriptStorage.setItem(CITATIONS_KEY, JSON.stringify(citations))
     } catch { /* Optional browser snapshot. Citation diagnostics report actual missing records. */ }
-  }, [citations, desktopSession?.root])
+  }, [citations, desktopSession?.root, manuscriptStorage])
 
   useEffect(() => {
     const root = desktopSession?.root
@@ -2057,7 +2065,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setCitationCacheDiagnostics(result.diagnostics)
     if (!root) {
       try {
-        writeCitationCache(localStorage, `browser:${filename}`, result.cache)
+        writeCitationCache(manuscriptStorage, `browser:${filename}`, result.cache)
       } catch { /* The bibliography remains authoritative. */ }
       return
     }
@@ -2084,7 +2092,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       })
     }, 700)
     return () => window.clearTimeout(timeout)
-  }, [citations, desktopSession?.root, documentCitationKeys.join('\u0000'), filename])
+  }, [citations, desktopSession?.root, documentCitationKeys.join('\u0000'), filename, manuscriptStorage])
 
   useEffect(() => {
     const lock = buildCitationLock(citations.filter((record) => record.source !== 'sample'), citationLockRef.current)

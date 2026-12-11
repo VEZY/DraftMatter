@@ -55,7 +55,8 @@ async function fixture(options: { timeoutMs?: number; downloadBytes?: Uint8Array
     return { bytes: downloadBytes, sha256: sha256(downloadBytes), size: downloadBytes.length, versionId }
   })
   const api = createCollaborationHttpApi({
-    workspaces: { authorizeProject } as unknown as CollaborationHttpApiOptions['workspaces'],
+    accountArchive: async () => new Response(downloadBytes as BodyInit).body!,
+    workspaces: { authorizeProject, accountIdentity: async (token: string) => ({ userId: identity(token) }) } as unknown as CollaborationHttpApiOptions['workspaces'],
     fileAuthorization: { authorizeProject },
     files: { getUpload, putPart, readPart, readPreview } as unknown as NonNullable<CollaborationHttpApiOptions['files']>,
     entitlements: { get: vi.fn() }, webhooks: { process: vi.fn() }, readiness: async () => undefined,
@@ -259,4 +260,17 @@ describe('Node project file transport admission', () => {
     expect(authorizeProject).toHaveBeenCalledWith('bob', 'forest:test', 'paper:test', 'read')
     pending.forEach((item) => item.request.destroy())
   })
+})
+
+it('limits full account archives by identity and globally until clients disconnect', async () => {
+  const {start, slowDownload} = await fixture({ downloadBytes: new Uint8Array(1024 * 1024) })
+  const path = '/api/account/archive'
+  const first = await slowDownload('a.first', path)
+  expect((await start({method:'GET',path,token:'a.renewed'}).result).status).toBe(429)
+  const second = await slowDownload('b', path)
+  expect((await start({method:'GET',path,token:'c'}).result).status).toBe(429)
+  first.request.destroy()
+  await eventually(() => first.response.destroyed)
+  expect((await start({method:'GET',path,token:'c'}).result).status).toBe(200)
+  second.request.destroy()
 })

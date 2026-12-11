@@ -60,7 +60,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Review changes and comments',
     detail: 'Open Review and turn on Track changes, then edit a sentence to suggest a revision. Use the check mark to accept or the cross to reject and move to the next suggestion. To ask a question, select the relevant text and choose Add comment.',
-    demoDetail: 'In the discussion, compare the proposed wording about a majority with the two results. Accept it with the check mark or reject it with the cross. Turn on Track changes to propose your own wording, or select a phrase and choose Add comment.',
+    demoDetail: 'In Methods, open the comment beside Equation 1 about the denominator of 35. In Results, review the suggested wording about author assistance. Accept it with the check mark or reject it with the cross. Turn on Track changes to propose your own wording, or select a phrase and choose Add comment.',
     target: '.review-controls',
   },
   {

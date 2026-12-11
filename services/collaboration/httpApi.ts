@@ -553,6 +553,8 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
   const authorizeBinaryRequest = async (request: Request) => {
     const origin = request.headers.get('origin')?.replace(/\/$/, '')
     if (origin && !allowedOrigins.has(origin)) throw new CollaborationHttpError(403, 'origin-forbidden', 'This browser origin is not allowed.')
+    if (request.method === 'GET' && pathParts(new URL(request.url).pathname).join('/') === 'api/account/archive'
+      && options.accountArchive && options.workspaces.accountIdentity) return options.workspaces.accountIdentity(bearer(request))
     if (request.method === 'POST' && new URL(request.url).pathname === '/api/account/zenodo/publish') {
       if (!options.zenodo) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
       return options.workspaces.getCurrentIdentity(bearer(request))
@@ -721,13 +723,14 @@ export async function handleNodeHttpRequest(
     }
     const route = binaryRoute(request.method ?? 'GET', pathParts(new URL(webRequest.url).pathname))
     const publishing = request.method === 'POST' && pathname === '/api/account/zenodo/publish'
-    if (route || publishing) {
+    const archive = request.method === 'GET' && pathParts(pathname).join('/') === 'api/account/archive'
+    if (route || publishing || archive) {
       const timeoutMs = options.filePartTimeoutMs ?? 120_000
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new CollaborationHttpError(500, 'invalid-timeout', 'The transfer deadline is not configured correctly.')
       timer = setTimeout(() => {
         timedOut = true
         void reject(new CollaborationHttpError(408, 'transfer-timeout', 'The file part exceeded its transfer deadline. Resume the transfer to retry safely.')).catch(() => { if (!response.destroyed) response.destroy() })
-      }, timeoutMs)
+      }, archive ? Math.max(timeoutMs, 600_000) : timeoutMs)
       timer.unref?.()
       if (!handler.authorizeBinaryRequest) throw new CollaborationHttpError(503, 'transfer-authorization-unavailable', 'File transfer authorization is unavailable.')
       // No large buffer or admission slot exists before current identity/role/ownership.
@@ -736,7 +739,7 @@ export async function handleNodeHttpRequest(
       const admission = filePartAdmissions.get(handler) ?? { active: 0, principals: new Map<string, number>() }
       filePartAdmissions.set(handler, admission)
       const principalActive = admission.principals.get(identity.userId) ?? 0
-      if (admission.active >= (publishing ? 2 : MAX_ACTIVE_FILE_PART_REQUESTS) || principalActive >= (publishing ? 1 : MAX_ACTIVE_FILE_PART_REQUESTS_PER_USER)) {
+      if (admission.active >= (publishing || archive ? 2 : MAX_ACTIVE_FILE_PART_REQUESTS) || principalActive >= (publishing || archive ? 1 : MAX_ACTIVE_FILE_PART_REQUESTS_PER_USER)) {
         throw new CollaborationHttpError(429, 'transfer-busy', 'File transfers are busy. Retry shortly.', 2_000)
       }
       admission.active += 1

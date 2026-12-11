@@ -9,3 +9,12 @@ it('separates environment and manuscript hints from ordinary shareable files', a
   for (const path of ['.draftmatter/review.json', '.git/config', '.env.local', 'data/credentials.json', 'keys/private.pem', '../outside.csv']) expect(shareablePublicationPath(path)).toBe(false)
   expect(await publicationArchive([])).toBeUndefined()
 })
+
+it('flags sensitive paths and blocks recognizable credentials even under an ordinary name', async () => {
+  const files = await publicationFiles({ manuscript: 'paper.qmd', source: '# Draft', resources: new Map([
+    ['.Rprofile', ''], ['data/participants.csv', ''], ['data/outcomes.csv', ''],
+    ['notes.txt', '-----BEGIN PRIVATE KEY-----'],
+  ]) })
+  expect(files.filter(file => file.sensitive).map(file => file.path).sort()).toEqual(['.Rprofile','data/participants.csv'])
+  await expect(publicationArchive(files)).rejects.toThrow('notes.txt')
+})

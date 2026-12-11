@@ -343,3 +343,46 @@ test('editor obtains Zenodo consent on first use and publishes only after an exp
   await expect(page.getByRole('dialog', {name:'Preprint published'})).toContainText('10.5281/zenodo.42')
   expect(publications).toBe(1)
 })
+
+test('keeps a shared manuscript out of the next account in the same browser', async ({page}) => {
+  let user = 'alice'
+  const title = 'Unpublished field trial from Alice'
+  await page.addInitScript(service => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
+  await mockIdentityProvider(page)
+  await page.route(serviceUrl + '/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'OPTIONS') return route.fulfill({status:204, headers:cors})
+    const workspace = {id:user, name:user + ' workspace', role:'owner', createdAt:'2026-01-01T00:00:00Z'}
+    const json = path === '/config' ? {oidc:publicOidc}
+      : path === '/api/session' ? {userId:user, displayName:user, email:user+'@example.test'}
+      : path === '/api/workspaces' ? {workspaces:[workspace]}
+      : path === '/api/workspaces/'+user+'/projects' ? {projects:user === 'alice'
+        ? [{id:'private-paper', workspaceId:user, name:title, role:'owner', createdAt:workspace.createdAt}] : []}
+      : null
+    return route.fulfill({status:json ? 200 : 404,headers:cors,json:json ?? {error:'Unavailable'}})
+  })
+  await page.goto('/')
+  const signIn = () => page.getByRole('button',{name:'Sign in',exact:true}).click()
+  await signIn()
+  await page.getByLabel('My drafts').getByRole('button',{name:new RegExp(title)}).click()
+  await page.getByRole('button',{name:'Close collaboration'}).click()
+  const privateText = 'Unpublished measurements known only to Alice'
+  const editor = page.getByRole('textbox',{name:'Rendered manuscript editor'})
+  await editor.click()
+  await page.keyboard.insertText(privateText)
+  await expect(editor).toContainText(privateText)
+  await page.getByRole('button',{name:'DraftMatter home'}).click()
+  await page.getByRole('button',{name:/Account menu/}).click()
+  await page.getByRole('button',{name:'Sign out',exact:true}).click()
+  await expect(page.getByText('Signed out of the mocked identity provider.')).toBeVisible()
+  user = 'bob'
+  await page.goto('/')
+  await signIn()
+  await expect(page.getByLabel('Signed-in account',{exact:true})).toContainText('bob@example.test')
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(privateText)
+  await page.evaluate(() => { history.pushState({}, '', '/workspace/alice/project/private-paper'); dispatchEvent(new PopStateEvent('popstate')) })
+  await expect(page.getByRole('heading',{name:'Manuscript unavailable'})).toBeVisible()
+  await page.evaluate(() => { history.pushState({}, '', '/draft'); dispatchEvent(new PopStateEvent('popstate')) })
+  await expect(page.getByText(privateText,{exact:true})).toHaveCount(0)
+  expect(await page.evaluate(() => location.pathname)).toBe('/draft')
+})

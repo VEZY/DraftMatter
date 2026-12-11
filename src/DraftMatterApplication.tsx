@@ -212,6 +212,10 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   )
 
   useEffect(() => {
+    if (launch && (launch.profile.userId !== session.profile?.userId || launch.serviceUrl !== session.serviceUrl)) {
+      setLaunch(null)
+      return
+    }
     if (route.destination !== 'collaborative-editor' || launch || session.state !== 'ready') return
     const nextLaunch = session.launchFor(route.workspaceId, route.projectId, { canBootstrap: false })
     if (nextLaunch) setLaunch(nextLaunch)
@@ -256,8 +260,8 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   }
 
   if (editorRoute.destination === 'collaborative-editor') {
-    if (launch) {
-      return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} collaborationLaunch={launch} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setLaunch(null); navigate({ destination: 'home', workspaceId: launch.workspaceId }) }} />)
+    if (launch && session.profile?.userId === launch.profile.userId && session.serviceUrl === launch.serviceUrl) {
+      return withEditorOverlay(<App key={JSON.stringify([launch.serviceUrl, launch.profile.userId, launch.workspaceId, launch.projectId])} active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} collaborationLaunch={launch} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setLaunch(null); navigate({ destination: 'home', workspaceId: launch.workspaceId }) }} />)
     }
     if (!session.profile) {
       return home()

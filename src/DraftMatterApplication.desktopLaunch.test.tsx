@@ -31,6 +31,7 @@ vi.mock('./collaboration/sessionContext', () => ({
   CollaborationSessionProvider: ({ children }: { children: React.ReactNode }) => children,
   useCollaborationSession: () => ({
     state: 'ready',
+    serviceUrl: 'https://collab.example.test',
     profile: { userId: 'researcher', displayName: 'Researcher' },
     pendingInvitation: null,
     launchFor: (_workspaceId: string, projectId: string) => ({

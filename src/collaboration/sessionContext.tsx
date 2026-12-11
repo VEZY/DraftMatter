@@ -1,3 +1,4 @@
+import { removeLegacySharedDraft } from '../legacySharedDraft'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CollaborationServiceClient,
@@ -229,6 +230,7 @@ export function CollaborationSessionProvider({
       }
     })
     if (generation !== sessionGenerationRef.current) return
+    removeLegacySharedDraft(localStorage, nextDrafts)
     setProfile(nextProfile)
     setWorkspaces(nextWorkspaces)
     setDrafts(nextDrafts)
@@ -408,6 +410,7 @@ export function CollaborationSessionProvider({
   }
 
   const signOut = () => {
+    removeLegacySharedDraft(localStorage, drafts)
     setPendingAccount(null)
     localStorage.removeItem(WEB_SESSION_HINT)
     const logout = endIdentitySessionRef.current?.()
