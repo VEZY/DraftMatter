@@ -61,7 +61,7 @@ test('shows generated table code only inside Source with one execution message i
   await expect(source.locator('.cm-content')).toBeVisible()
   await expect(table.locator('.managed-source-note')).toHaveCount(0)
   await expect(source.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')
-  await expect(source.locator('summary').getByText('Open in the desktop app to update the result.', { exact: true })).toHaveCount(1)
+  await expect(source.getByRole('link', {name: 'Open in the desktop app to update the result.', exact: true})).toHaveCount(1)
   await expect(source.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0)
   await expect(table.getByRole('table')).toBeVisible()
 })

@@ -3056,12 +3056,12 @@ function outputNodeView(
   const sourceNote = document.createElement('small')
   sourceNote.className = 'generated-source-note'
   sourceNote.textContent = DESKTOP_RESULT_NOTE
-  provenanceSummary.append(sourceTitle, sourceNote)
+  provenanceSummary.append(sourceTitle)
   const provenanceText = document.createElement('p')
   const sourceEditor = document.createElement('div')
   sourceEditor.className = 'output-source-editor'
   sourceEditor.id = randomId('output-source')
-  provenance.append(provenanceSummary, provenanceText, sourceEditor)
+  provenance.append(provenanceSummary, sourceNote, provenanceText, sourceEditor)
   provenance.addEventListener('toggle', () => {
     if (editing && provenance.open) updateDom()
   })

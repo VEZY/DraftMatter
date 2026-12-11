@@ -4717,11 +4717,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const setTrackedChangesDisplay = (display: MarkupView) => {
     setMarkupView(display)
     if (display === 'simple') showReviewPanel()
-    const change = pendingReviewChanges.find(item => item.id === activeReviewId) ?? pendingReviewChanges[0]
-    if (change && (display === 'all' || display === 'simple')) {
-      setActiveReviewId(change.id)
-      requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(change.anchorId))
-    }
   }
 
   const toggleTrackChanges = () => {

@@ -105,7 +105,7 @@ test('shows generated figure code only inside Source with one execution message 
   await expect(source.locator('.cm-content')).toBeVisible()
   await expect(figure.locator('.managed-source-note')).toHaveCount(0)
   await expect(source.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')
-  await expect(source.locator('summary').getByText('Open in the desktop app to update the result.', { exact: true })).toHaveCount(1)
+  await expect(source.getByRole('link', {name: 'Open in the desktop app to update the result.', exact: true})).toHaveCount(1)
   await expect(source.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Execution unavailable.*reproducible figure/ })).toHaveCount(0)
 })
