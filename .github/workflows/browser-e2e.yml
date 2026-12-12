@@ -37,6 +37,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
+          retention-days: 7
           name: playwright-failure-evidence
           path: |
             test-results/playwright

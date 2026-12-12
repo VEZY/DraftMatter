@@ -97,6 +97,7 @@ jobs:
       - name: Upload CLI release artifact
         uses: actions/upload-artifact@v6
         with:
+          retention-days: 7
           name: draftmatter-cli
           path: release-cli/draftmatter-*.tgz
 
@@ -226,6 +227,7 @@ jobs:
         if: failure() && matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@v6
         with:
+          retention-days: 7
           name: draftmatter-wix-manifest-${{ matrix.target }}
           path: src-tauri/target/${{ matrix.target }}/release/wix/x64/main.wxs
           if-no-files-found: ignore
@@ -236,6 +238,7 @@ jobs:
       - name: Upload checked installers
         uses: actions/upload-artifact@v6
         with:
+          retention-days: 7
           name: draftmatter-installers-${{ matrix.target }}
           path: release-installers/
           if-no-files-found: error
@@ -243,6 +246,7 @@ jobs:
       - name: Upload platform compliance inventory
         uses: actions/upload-artifact@v6
         with:
+          retention-days: 7
           name: draftmatter-${{ matrix.target }}-compliance
           path: |
             compliance/THIRD_PARTY_NOTICES.md
@@ -272,6 +276,7 @@ jobs:
         run: node scripts/prepare-release-metadata.mjs release-extras release-installers release-desktop
       - uses: actions/upload-artifact@v6
         with:
+          retention-days: 7
           name: draftmatter-desktop-release
           path: release-desktop/
           if-no-files-found: error

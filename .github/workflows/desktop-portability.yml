@@ -113,6 +113,7 @@ jobs:
       - name: Upload platform compliance inventory
         uses: actions/upload-artifact@v6
         with:
+          retention-days: 3
           name: draftmatter-${{ matrix.target }}-compliance
           path: |
             compliance/THIRD_PARTY_NOTICES.md

@@ -65,7 +65,7 @@ jobs:
           name: ovh-public-website
           path: dist-website/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   deploy:
     # Automatic publication remains controlled by the repository switch.
