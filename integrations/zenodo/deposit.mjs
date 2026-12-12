@@ -75,6 +75,13 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
         throw new PublicationInputError('Invalid ZIP archive.')
       inputs.push(digest(archive))
     }
+    const parent = paper.previousVersionDoi
+    const independent = paper.independentFromDoi
+    if ((parent !== undefined && !doiPattern.test(parent)) ||
+        (independent !== undefined && !doiPattern.test(independent)) || (parent && independent))
+      throw new PublicationInputError('Choose a version DOI from this Zenodo environment.')
+    if (parent) inputs.push(['next-version', parent])
+    if (independent) inputs.push(['independent-deposit', independent])
     const key = digest(JSON.stringify(inputs))
     let job = await load(key)
     // A resumed draft has the same public backlink requirement as a new one.
@@ -85,15 +92,34 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
       }).catch(() => undefined)
       if (!probe?.ok || !(await probe.text()).includes('name="draftmatter-paper-reader"')) throw new ReaderUnavailable()
     }
-    if (!job) {
-      const resume = resumeDraftId && /^\d+$/.test(String(resumeDraftId))
-      const draft = resume
+    if (!job && parent) {
+      const path = '/api/records/' + parent.split('.').pop()
+      const native = { headers: { Accept: 'application/vnd.inveniordm.v1+json' } }
+      const previous = await api(token, path, native)
+      if (!previous.is_published || previous.pids?.doi?.identifier !== parent || !previous.versions?.is_latest)
+        throw new PublicationInputError('Enter the DOI of the latest published version.')
+      const series = previous.parent?.id
+      const version = previous.versions.index + 1
+      if (!/^\d+$/.test(String(series)) || !Number.isSafeInteger(version) || version < 2)
+        throw new PublicationInputError('Cannot identify the version series.')
+      const created = await api(token, path + '/versions', { ...native, method: 'POST' })
+      if (!/^\d+$/.test(String(created.id)) || String(created.parent?.id) !== String(series) ||
+          created.is_published || created.versions?.index !== version)
+        throw Error('Zenodo returned an unexpected version draft.')
+      job = { path: '/api/deposit/depositions/' + created.id, id: Number(created.id), series, version }
+      await save(key, job)
+    }
+    if (!job?.bucket) {
+      const resume = !parent && resumeDraftId && /^\d+$/.test(String(resumeDraftId))
+      const draft = job ? await api(token, job.path) : resume
         ? await api(token, '/api/deposit/depositions/' + resumeDraftId)
         : await api(token, '/api/deposit/depositions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: '{}'
           })
+      if (job && (draft.id !== job.id || draft.submitted || !Array.isArray(draft.files) || draft.files.length))
+        throw Error('The new version draft must be empty before uploading the selected files.')
       if (resume && (draft.submitted || draft.metadata?.title || draft.files?.length))
         throw Error('Only an empty unpublished draft can be resumed.')
       const bucket = new URL(draft.links.bucket)
@@ -103,7 +129,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
         !/^\/api\/files\/[\da-f-]+\/?$/i.test(bucket.pathname)
       )
         throw Error('Unexpected Zenodo draft metadata.')
-      job = { path: '/api/deposit/depositions/' + draft.id, bucket: bucket.pathname.replace(/\/$/, ''), id: draft.id }
+      job = { ...job, path: '/api/deposit/depositions/' + draft.id, bucket: bucket.pathname.replace(/\/$/, ''), id: draft.id }
       await save(key, job)
     }
     if (!job.doi) {
@@ -119,7 +145,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
       await save(key, job)
     }
     const reader = readerOrigin + '/' + job.doi
-    const result = { reader, doi: job.doi, record: provider + '/records/' + job.id }
+    const result = { reader, doi: job.doi, ...(job.series && { conceptDoi: prefix + '/zenodo.' + job.series }), record: provider + '/records/' + job.id }
     if (job.done) return result
     const current = await api(token, job.path)
     if (!current.submitted) {
@@ -129,7 +155,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
         creators,
         upload_type: 'publication',
         publication_type: 'preprint',
-        version: '1',
+        version: String(job.version ?? 1),
         description: '<p>DraftMatter preprint. <a href="' + reader + '">Read this paper on DraftMatter</a>.</p>',
         access_right: 'open',
         license: 'cc-by-4.0',
@@ -159,10 +185,15 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
     const record = await publicRecord.json()
     if (
       record.doi !== job.doi ||
+      (job.series && record.conceptdoi !== prefix + '/zenodo.' + job.series) ||
       !record.metadata?.related_identifiers?.some((r) => r.identifier === reader) ||
       !['paper.html', 'paper.pdf', ...(archive ? ['project.zip'] : [])].every((name) => record.files?.some((f) => f.key === name))
     )
       throw Error('Public files or return link could not be verified.')
+    if (doiPattern.test(record.conceptdoi)) {
+      result.conceptDoi = record.conceptdoi
+      job.series = record.conceptdoi.split('.').pop()
+    }
     job.done = true
     await save(key, job)
     return result

@@ -12,7 +12,7 @@ const closed = once(service, 'close')
 const endpoint = 'http://127.0.0.1:4175/render'
 const doi = '10.5072/zenodo.42'
 const paper = {
-  doi, version: '1', authors: ['A. Researcher'], reader: (process.env.DM_PAPERS_ORIGIN || 'https://papers.draftmatter.eu') + '/' + doi,
+  doi, version: '2', authors: ['A. Researcher'], reader: (process.env.DM_PAPERS_ORIGIN || 'https://papers.draftmatter.eu') + '/' + doi,
   html: process.argv.includes('--stdin') ? readFileSync(0, 'utf8') :
     '<!doctype html><html lang="en"><head><style>body{color:black}</style></head><body><header><h1>Test manuscript</h1></header><main><p>First line.</p></main></body></html>',
 }

@@ -61,10 +61,17 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
     assert.equal(init.headers.Authorization, 'Bearer fixture-token')
     if (path === '/api/records/42/draft') return Response.json({ pids: {} })
     if (path === '/api/records/42/draft/pids/doi') return Response.json({ pids: { doi: { identifier: doi } } })
-    if (path === '/api/deposit/depositions') {
+    if (path === '/api/records/655173') return Response.json({
+      is_published: true, pids: { doi: { identifier: '10.5072/zenodo.655173' } },
+      parent: { id: '41' }, versions: { index: 1, is_latest: true }
+    })
+    if (path === '/api/records/655173/versions' && init.method === 'POST') {
       creates++
-      return Response.json({ id: 42, metadata: { prereserve_doi: { doi: '10.5281/zenodo.42' } }, links: { bucket: sandbox + '/api/files/abcd' } })
+      return Response.json({ id: '42', is_published: false, parent: { id: '41' }, versions: { index: 2 } })
     }
+    if (path === '/api/deposit/depositions/42' && !init.method) return Response.json({
+      id: 42, submitted: Boolean(publications), files: [], links: { bucket: sandbox + '/api/files/abcd' }
+    })
     if (path.startsWith('/api/files/abcd/')) files.set(path.split('/').pop(), init.body)
     else if (path.endsWith('/actions/publish')) publications++
     else if (init.method === 'PUT') metadata = JSON.parse(init.body).metadata
@@ -134,6 +141,11 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await expect(dialog.locator('.zenodo-authors')).toHaveText(headerAuthor)
   const title = await dialog.getByRole('heading', { level: 3 }).innerText()
   assert.equal(title, 'DraftMatter: make science reproducible and inspectable')
+  await expect(dialog.getByLabel('Publish the next version')).toBeChecked()
+  await dialog.getByLabel('Create an independent deposit').check()
+  await expect(dialog.getByLabel('Latest published version DOI')).toHaveCount(0)
+  await dialog.getByLabel('Publish the next version').check()
+  await expect(dialog.getByLabel('Latest published version DOI')).toHaveValue('10.5072/zenodo.655173')
   const archiveRows = dialog.locator('.zenodo-file-list label')
   assert.ok(await archiveRows.count() >= 3)
   assert.equal(await dialog.locator('.zenodo-file-list input:not(:checked)').count(), 0)
@@ -164,7 +176,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   assert.ok(!archive.includes(Buffer.from('.draftmatter-reviews')))
   assert.equal(creates, 1)
   assert.equal(publications, 1)
-  assert.deepEqual(metadata.creators, [{ name: headerAuthor, orcid: '0000-0002-0808-1461' }])
+  assert.deepEqual(metadata.creators, [{ name: headerAuthor, orcid: '0000-0002-0808-1461', affiliation: 'CIRAD, UMR AMAP, F-34398 Montpellier, France.; AMAP, Univ Montpellier, CIRAD, CNRS, INRAE, IRD, Montpellier, France.' }])
   assert.equal(metadata.title, title)
   assert.equal(files.get('paper.pdf').subarray(0, 5).toString(), '%PDF-')
   assert.match(files.get('paper.html'), /data:image\/svg\+xml;base64,/)
@@ -226,7 +238,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       if (pageIndex === 1 && bytes !== localPdf) {
         const urls = links.filter(link => link.rect[1] > 50).map(link => link.url)
         assert.ok(urls.filter(url => url === origin + '/' + doi).length >= 2, 'Logo and DOI link to the paper reader')
-        assert.ok(items.some(item => item.str?.includes('Version 1')))
+        assert.ok(items.some(item => item.str?.includes('Version 2')))
       }
       // Only the margin uses the small line-number font at this x coordinate.
       const labels = items.filter(item => /^\d+$/.test(item.str) && item.transform[4] < 68 && item.height < 9)

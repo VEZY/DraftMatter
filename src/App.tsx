@@ -4586,7 +4586,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         for (const asset of assets) resources.set(asset.path, asset.bytes)
         if (citations.length) resources.set('references.json', JSON.stringify(citations.map(record => citationRecordToAcquisitionCsl(record, 'references.json')), null, 2))
         const files = await publicationFiles({ manuscript: desktopSession?.path ?? filename, source: projection.source, root: desktopSession?.root, remote: collaborationFileService, resources })
-        setSandboxPaper({ files, title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
+        setSandboxPaper({ files, publishedDoi: metadata.preprintDoi, previousVersionDoi: metadata.previousVersionDoi, title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
         setExportOpen(false)
         return
       }

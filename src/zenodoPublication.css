@@ -51,3 +51,10 @@ dialog.zenodo-publication {
 .zenodo-file-list label:hover, .zenodo-file-list label:focus-within { background: #f3f6f2; }
 .zenodo-file-list input { accent-color: #395e47; flex-shrink: 0; }
 .zenodo-file-list small { display: block; color: #53645b; }
+
+.zenodo-history { min-width: 0; margin: 1.25rem 0 0; padding: 0; border: 0; }
+.zenodo-history legend { font-weight: 650; }
+.zenodo-history label { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: .5rem; font-size: .88rem; }
+.zenodo-history input { accent-color: #395e47; }
+.zenodo-history input:not([type]) { width: 100%; box-sizing: border-box; padding: .5rem; }
+.zenodo-history p { font-size: .84rem; margin: .5rem 0; color: #53645b; }

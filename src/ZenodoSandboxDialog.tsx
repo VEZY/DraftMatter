@@ -8,7 +8,7 @@ import { PublicationFrame } from './PublicationFrame'
 import { publicationArchive, type PublicationFile } from './zenodoProjectFiles'
 import './zenodoPublication.css'
 
-export interface SandboxPaper { files: PublicationFile[]; title: string; authors: PublicationAuthor[]; html: string }
+export interface SandboxPaper { publishedDoi?: string; previousVersionDoi?: string; files: PublicationFile[]; title: string; authors: PublicationAuthor[]; html: string }
 
 export function PublicationFileSelection({ files, excluded, setExcluded, busy }: {
   files: Pick<PublicationFile, 'path' | 'hint' | 'sensitive'>[]
@@ -45,6 +45,13 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
   }, [])
   const hosted = useZenodoConnection(client)
   const sandbox = !client || hosted.status?.environment === 'sandbox'
+  const prefix = sandbox ? '10.5072/zenodo.' : '10.5281/zenodo.'
+  const linked = [paper.publishedDoi, paper.previousVersionDoi].find(doi => doi?.startsWith(prefix))
+  const [choice, setChoice] = useState<'new' | 'version'>()
+  const [typedParent, setTypedParent] = useState<string>()
+  const nextVersion = choice ? choice === 'version' : Boolean(linked)
+  const parent = (typedParent ?? linked ?? '').trim()
+  const validParent = parent.startsWith(prefix) && /^\d+$/.test(parent.slice(prefix.length))
   const [localConnected, setConnected] = useState(false)
   const connected = client ? hosted.status?.connected : localConnected
   const [allowOfflineReader, setAllowOfflineReader] = useState(false)
@@ -73,7 +80,7 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
     setError('')
     try {
       const {html, title, authors} = paper
-      const submission = {html, title, authors, projectArchive: await publicationArchive(selected)}
+      const submission = {html, title, authors, ...(nextVersion ? {previousVersionDoi: parent} : linked ? {independentFromDoi: linked} : {}), projectArchive: await publicationArchive(selected)}
       let data: PublishedPreprint
       if (client) data = await client.publishPreprint(submission)
       else {
@@ -102,12 +109,19 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
       {result ? <div className="zenodo-receipt" role="status">
         <span>{sandbox ? 'Zenodo Sandbox · Test DOI' : 'Zenodo · DOI'}</span>
         <strong>{result.doi}</strong>
+        {result.conceptDoi && <a href={new URL('/' + result.conceptDoi, result.reader).href} target="_blank" rel="noreferrer">Latest version · {result.conceptDoi}</a>}
       </div> : <>
         <dl className="zenodo-metadata">
           <div><dt>Destination</dt><dd>{sandbox ? 'Zenodo Sandbox · Test deposit' : 'Zenodo · Public preprint'}</dd></div>
           <div><dt>Files</dt><dd>{selected.length > 0 ? 'PDF, HTML and project.zip' : 'PDF and HTML'}</dd></div>
           <div><dt>Access</dt><dd>Public · CC BY 4.0</dd></div>
         </dl>
+        <fieldset className="zenodo-history" disabled={busy}><legend>Publication history</legend>
+          <label><input type="radio" name="deposit-mode" checked={!nextVersion} onChange={() => setChoice('new')} /> Create an independent deposit</label>
+          <label><input type="radio" name="deposit-mode" checked={nextVersion} onChange={() => setChoice('version')} /> Publish the next version</label>
+          <p>{nextVersion ? 'The versions share a DOI that opens the latest paper.' : 'This starts a separate series with its own DOI.'}</p>
+          {nextVersion && <label>Latest published version DOI <input value={parent} onChange={event => setTypedParent(event.target.value)} placeholder={prefix + '…'} /></label>}
+        </fieldset>
         <PublicationFileSelection files={paper.files} excluded={excluded} setExcluded={setExcluded} busy={busy} />
         <details className="zenodo-preview"><summary><Icon name="eye" size={16} />Preview manuscript<Icon name="chevronDown" size={14} /></summary>
           <PublicationFrame title="Publication preview" source={paper.html} />
@@ -128,7 +142,7 @@ export function ZenodoSandboxDialog({ paper, close, onPublished, client }: { cli
         {!allowOfflineReader && <a href={result.reader} target="_blank" rel="noreferrer">Read on DraftMatter</a>}
         <a className="zenodo-primary" href={result.record} target="_blank" rel="noreferrer">View Zenodo record <Icon name="arrowRight" size={16} /></a>
       </> : connected
-        ? <button className="zenodo-primary" disabled={busy} onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish preprint'}</button>
+        ? <button className="zenodo-primary" disabled={busy || (nextVersion && !validParent)} onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish preprint'}</button>
         : client ? <button className="zenodo-primary" disabled={hosted.working || !hosted.status?.available} onClick={() => void hosted.change()}>{hosted.working ? 'Connecting…' : 'Connect Zenodo'}</button>
         : <form method="post" target="_blank" rel="noopener" action="/api/zenodo/connect"><button className="zenodo-primary">Connect Zenodo <Icon name="arrowRight" size={16} /></button></form>}
     </footer>

@@ -29,7 +29,8 @@ const service = http.createServer({ requestTimeout: 30000, headersTimeout: 10000
         !Array.isArray(input.authors) || !input.authors.length || input.authors.length > 100 ||
         input.authors.some(name => typeof name !== 'string' || !name.trim() || name.length > 300) ||
         typeof input.doi !== 'string' || !/^10\.(5072|5281)\/zenodo\.\d+$/.test(input.doi) ||
-        input.version !== '1' || input.reader !== readerOrigin + '/' + input.doi) return fail(400)
+        typeof input.version !== 'string' || !/^[1-9]\d{0,14}$/.test(input.version) ||
+        input.reader !== readerOrigin + '/' + input.doi) return fail(400)
     const html = stampPreprint(passiveManuscript(input.html), input, input.version)
     const bytes = await renderPdf(html, input, input.authors)
     if (bytes.length > limit) return fail(413)

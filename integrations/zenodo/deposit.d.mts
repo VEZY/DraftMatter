@@ -1,10 +1,13 @@
 export interface Paper {
+  previousVersionDoi?: string
+  independentFromDoi?: string
   projectArchive?: string
   html: string
   title: string
   authors: Array<string | { name: string; orcid?: string; affiliations?: string[] }>
 }
 export interface Publication {
+  conceptDoi?: string
   doi: string
   reader: string
   record: string
@@ -12,7 +15,9 @@ export interface Publication {
 export interface Job {
   id: number
   path: string
-  bucket: string
+  series?: string
+  version?: number
+  bucket?: string
   doi?: string
   done?: boolean
 }

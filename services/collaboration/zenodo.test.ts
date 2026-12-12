@@ -113,6 +113,17 @@ describe('hosted account Zenodo authorization', () => {
       expect(() => zenodoConfig({ ...config, DM_PAPERS_ORIGIN: config.DM_PAPERS_ORIGIN + suffix }, origins)).toThrow('configuration')
     }
   })
+  it('creates an independent deposit for a linked paper and rejects cross-environment version links', async () => {
+    const f = await fixture()
+    await f.service().complete('alice', { state: await f.connect(), code: 'test-code' })
+    await expect(f.service().publish('alice', { ...f.paper, previousVersionDoi: '10.5072/zenodo.655173' }))
+      .rejects.toMatchObject({ status: 400 })
+    const independent = { ...f.paper, independentFromDoi: '10.5281/zenodo.123' }
+    await expect(f.service().publish('alice', independent)).rejects.toMatchObject({ code: 'zenodo-publish' })
+    const record = await f.service().publish('alice', independent)
+    await expect(f.service().publish('alice', independent)).resolves.toEqual(record)
+    expect(f.counts().creates).toBe(1)
+  })
   it('binds a one-time grant to one user, resumes a failed upload after restart and reuses the saved grant', async () => {
     const f = await fixture()
     const old = await f.connect()

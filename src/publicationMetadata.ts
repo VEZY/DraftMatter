@@ -3,6 +3,7 @@ export { normalizePublicationOrcid } from './publicationOrcid.mjs'
 
 export interface PublicationMetadata {
   language?: string
+  previousVersionDoi?: string
   preprintDoi?: string
   title?: string
   authors: string[]
@@ -302,6 +303,7 @@ export function parsePublicationMetadata(source: string): PublicationMetadata {
 
   return {
     language: field('lang'),
+    previousVersionDoi: field('draftmatter-previous-version-doi'),
     preprintDoi: field('draftmatter-preprint-doi'),
     body: source.slice(frontmatter.lines[frontmatter.closingIndex].end),
     title: title === undefined ? undefined : scalar(splitYamlComment(title).content),
