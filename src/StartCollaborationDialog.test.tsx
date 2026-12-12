@@ -90,7 +90,7 @@ describe('Start collaboration', () => {
     expect(container.textContent).toContain('Local only')
     const confirm = container.querySelector<HTMLInputElement>('.start-collaboration-confirm input')!
     await act(async () => confirm.click())
-    await act(async () => button(container, 'Start collaboration').click())
+    await act(async () => button(container, 'Sync online').click())
 
     expect(request.mock.calls.filter(([input, init]) => String(input).endsWith('/api/workspaces/forest/projects') && init?.method === 'POST')).toHaveLength(1)
     expect(persist).toHaveBeenCalledWith('/research/canopy', {

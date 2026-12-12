@@ -205,7 +205,7 @@ export function StartCollaborationDialog({
       <div ref={dialogRef} className="start-collaboration-dialog" role="dialog" aria-modal="true" aria-labelledby="start-collaboration-title" tabIndex={-1} onMouseDown={(event) => event.stopPropagation()}>
         <header>
           <span className="start-collaboration-icon"><Icon name="users" size={21} /></span>
-          <div><span className="home-kicker">{existingLink ? 'Linked local project' : 'Local project'}</span><h1 id="start-collaboration-title">{existingLink ? 'Reconnect collaboration' : 'Start collaboration on this draft?'}</h1></div>
+          <div><span className="home-kicker">{existingLink ? 'Linked local project' : 'Local project'}</span><h1 id="start-collaboration-title">{existingLink ? 'Reconnect collaboration' : 'Sync this draft online?'}</h1></div>
           <button onClick={close} aria-label="Close Start collaboration"><Icon name="close" size={17} /></button>
         </header>
 
@@ -216,7 +216,7 @@ export function StartCollaborationDialog({
           </div>
         ) : (
           <>
-            <p>DraftMatter will link this local project to your selected workspace. Your local folder will remain on this computer. Only people you invite can access the collaborative draft.</p>
+            <p>DraftMatter will link this local project to your selected workspace. Your local folder will remain on this computer. Members of the selected workspace can access this draft. Choose a new workspace to keep it to yourself until you invite someone.</p>
             <div className="start-collaboration-fields">
               <label><span>Collaborative draft name</span><input value={draftName} onChange={(event) => { setDraftName(event.target.value); if (!projectId || projectId === portableDraftId(draftName)) setProjectId(portableDraftId(event.target.value)) }} /></label>
               <details><summary>Portable project ID</summary><label><span>Project ID</span><input value={projectId} onChange={(event) => setProjectId(event.target.value)} autoCapitalize="none" spellCheck={false} /></label></details>
@@ -229,7 +229,7 @@ export function StartCollaborationDialog({
             </div>
             <div className="start-collaboration-boundary">
               <Icon name="info" size={17} />
-              <span><strong>What synchronizes</strong><small>The portable manuscript, review history, and retained figures, tables, and values. Data files are uploaded only when you select them in Shared data files, with up to 1 GB of versioned storage per project. Browser collaborators cannot execute project code.</small></span>
+              <span><strong>What synchronizes</strong><small>The portable manuscript, review history, and retained figures, tables, and values. Data files are uploaded only when you select them in Files, with up to 1 GB of versioned storage per project. Browser collaborators cannot execute project code.</small></span>
             </div>
             <label className="start-collaboration-confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>I understand which manuscript content will be shared.</span></label>
           </>
@@ -240,7 +240,7 @@ export function StartCollaborationDialog({
 
         <footer>
           {existingLink && state === 'synchronization-error' ? <button onClick={() => void unlinkBroken()} disabled={busy}>Remove broken link</button> : <button onClick={close} disabled={busy}>Cancel</button>}
-          <button className="home-primary" onClick={() => void start()} disabled={busy || (!existingLink && !confirmed)}>{busy ? 'Please wait…' : !session.profile ? 'Sign in to continue' : existingLink ? 'Reconnect' : 'Start collaboration'}</button>
+          <button className="home-primary" onClick={() => void start()} disabled={busy || (!existingLink && !confirmed)}>{busy ? 'Please wait…' : !session.profile ? 'Sign in to continue' : existingLink ? 'Reconnect' : 'Sync online'}</button>
         </footer>
       </div>
     </div>

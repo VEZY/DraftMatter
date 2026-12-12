@@ -575,7 +575,7 @@ describe('collaboration dialog', () => {
       canBootstrap: true,
       presence: expect.objectContaining({ userId: 'account-42', name: 'Dr Researcher' }),
     }))
-    expect(container.textContent).toContain('Workspace access & recovery')
+    expect(container.textContent).toContain('Invite collaborators')
     expect(onRoleChange).toHaveBeenCalledWith('owner')
     await act(async () => root.unmount())
     expect(onRoleChange).toHaveBeenLastCalledWith(null)

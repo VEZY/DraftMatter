@@ -254,7 +254,7 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
 
   return (
     <section className="collaboration-access">
-      <button className="collaboration-access-toggle" onClick={toggle} aria-expanded={open}><Icon name="users" size={15} /><span><strong>Workspace access & recovery</strong><small>Invitations, manuscript roles, activity, and immutable cloud recovery</small></span><Icon name="chevronDown" size={14} /></button>
+      <button className="collaboration-access-toggle" onClick={toggle} aria-expanded={open}><Icon name="users" size={15} /><span><strong>Invite collaborators</strong><small>Invitations, manuscript roles, activity, and immutable cloud recovery</small></span><Icon name="chevronDown" size={14} /></button>
       {open && (
         <div className="collaboration-access-body">
           <section className="collaboration-invitation-scope" aria-label="Invitation scope">

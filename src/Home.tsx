@@ -497,7 +497,7 @@ function LocalProjectsSection({
                 <span className="home-local-state">{project.collaboration ? 'Collaborative · linked' : 'Local only'}</span>
                 <Icon name="arrowRight" size={16} />
               </button>
-              {!project.collaboration && canStartCollaboration && <button className="home-local-collaborate" onClick={() => onStartCollaboration(project)}><Icon name="users" size={14} />Start collaboration</button>}
+              {!project.collaboration && canStartCollaboration && <button className="home-local-collaborate" onClick={() => onStartCollaboration(project)}><Icon name="users" size={14} />Sync online</button>}
               <button className="home-local-forget" onClick={() => onForget(project)} aria-label={`Forget ${project.name} from recent projects`} title="Forget recent project"><Icon name="close" size={14} /></button>
             </div>
           ))}
