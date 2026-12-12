@@ -11,7 +11,9 @@ import { semanticManuscriptObjects } from './semanticObjects'
 import { publicationAssetPaths } from './publicationAssets'
 import { referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { normalizeProjectRelativePath } from './projectPaths'
-import { projectFileKind, type ProjectFileInventoryInput } from './projectFileInventory'
+import { projectFileByteSize, projectFileKind, type ProjectFileInventoryInput } from './projectFileInventory'
+import type { ProjectSynchronization } from './useProjectSynchronization'
+import { MAX_SELECTIVE_SYNC_FILE_BYTES, selectiveSyncStateLabels } from './selectiveSync'
 import { Icon } from './Icon'
 import './projectFilesWorkspace.css'
 
@@ -40,6 +42,7 @@ export interface ProjectFilesWorkspaceProps {
   onSetManuscript?: (path: string) => void
   manuscriptSelectionBusy?: boolean
   onDownloadFile?: (path: string) => void | Promise<void>
+  synchronization?: ProjectSynchronization
   synchronizationPanel?: ReactNode
 }
 
@@ -94,7 +97,7 @@ function ProjectFilesWorkspaceSession({
   layout = 'dialog',
   project, currentManuscriptPath, designatedManuscriptPath = project?.config.mainDocument ?? currentManuscriptPath, source, browserImages = EMPTY_IMAGES, sharedImages = EMPTY_IMAGES,
   builtInFiles = EMPTY_FILES, location, projectName, collaborationFileContext, onClose, onInsertFigure,
-  onOpenFile, onSetManuscript, manuscriptSelectionBusy, onDownloadFile, synchronizationPanel,
+  onOpenFile, onSetManuscript, manuscriptSelectionBusy, onDownloadFile, synchronizationPanel, synchronization,
 }: ProjectFilesWorkspaceProps) {
   const [inventory, setInventory] = useState<ProjectFileInventory | null>(null)
   const [loading, setLoading] = useState(false)
@@ -131,7 +134,7 @@ function ProjectFilesWorkspaceSession({
       if (!controller.signal.aborted) setRemoteProblem(errorMessage(error))
     })
     return () => controller.abort()
-  }, [remoteClient, Boolean(onOpenFile), refreshSequence])
+  }, [remoteClient, Boolean(onOpenFile), refreshSequence, synchronization?.snapshot?.lastCheckedAt])
 
   const onlineVersions = useMemo(() => {
     const versions = new Map<string, ProjectFile>()
@@ -208,13 +211,32 @@ function ProjectFilesWorkspaceSession({
     } catch (error) { if (mounted.current) setProblem(errorMessage(error)) }
   }
 
+  const quota = remoteCatalogue?.quota
+  const occupied = quota ? quota.usedBytes + quota.reservedBytes : 0
+  const syncRows = useMemo(() => new Map(synchronization?.snapshot?.rows.map(row => [row.path, row])), [synchronization?.snapshot])
+  const fileSyncControl = (path: string, size?: number) => {
+    const row = syncRows.get(path)
+    if (!row || !synchronization?.active) return null
+    const oversized = Math.max(size ?? 0, row.local?.bytes ?? 0, row.remote?.size ?? 0) > MAX_SELECTIVE_SYNC_FILE_BYTES
+    const exceedsQuota = quota && (!row.remote || row.remote.deleted) && size !== undefined && size > quota.limitBytes - occupied
+    const blocked = !row.tracked && (oversized || exceedsQuota)
+    const label = blocked ? oversized ? 'Exceeds the 32 MiB sync limit' : 'Insufficient project storage'
+      : row.tracked ? 'Stop syncing' : 'Sync online'
+    const state = row.state === 'untracked' ? 'Local selection off' : row.state === 'error' ? 'Needs attention' : selectiveSyncStateLabels[row.state]
+    return <button type="button" className="file-sync-toggle" aria-pressed={row.tracked} aria-label={label + ' · ' + path}
+      title={label + ' · ' + state} disabled={Boolean(blocked || synchronization.snapshot?.busy)}
+      onClick={() => {setProblem(''); void synchronization.setTracked(path, !row.tracked).catch(error => setProblem(errorMessage(error)))}}>
+      <Icon name={row.tracked && row.state === 'current' ? 'check' : row.tracked && row.state === 'conflict' ? 'info' : 'update'} size={14} />
+    </button>
+  }
+
   return <section className={`project-files-workspace ${layout === 'sidebar' ? 'project-files-workspace-sidebar' : ''}`.trim()} aria-labelledby="project-files-workspace-title">
     <header className="project-files-workspace-header"><div>{layout !== 'sidebar' && <span className="eyebrow">Your manuscript and its files</span>}<h2 id="project-files-workspace-title">Files</h2>{layout !== 'sidebar' && <p>Add images to the paper and see where every available file lives.</p>}</div><button type="button" className="icon-button" onClick={onClose} aria-label="Close project files"><Icon name="close" size={layout === 'sidebar' ? 16 : 18} /></button></header>
     <div className="project-files-workspace-body">
-      {layout !== 'sidebar' && synchronizationPanel}
-      <ProjectFileBrowser layout={layout} localFiles={localFiles} onlineFiles={onlineFiles} currentManuscriptPath={currentManuscriptPath} designatedManuscriptPath={designatedManuscriptPath} referencedPaths={usage.referencedPaths} figureLabels={usage.figureLabels} location={location} projectName={projectName ?? project?.config.name} rootPath={project?.root} localInventoryComplete={Boolean(inventory && !inventory.truncated)} onlineInventoryComplete={!collaborationFileContext || Boolean(remoteCatalogue)} liveCollaboration={Boolean(collaborationFileContext)} loading={loading} problem={[problem, remoteProblem].filter(Boolean).join(' ')} onRefresh={project || remoteClient ? () => setRefreshSequence((value) => value + 1) : undefined} onOpenFile={openFile} onSetManuscript={onSetManuscript} manuscriptSelectionBusy={manuscriptSelectionBusy} onInsertFigure={onInsertFigure} insertablePaths={insertablePaths} onDownloadFile={(path) => void download(path)} downloadablePaths={onDownloadFile ? undefined : downloadablePaths}>
-        {collaborationFileContext || (layout === 'sidebar' && synchronizationPanel) ? <>
-          {layout === 'sidebar' && synchronizationPanel}
+      {(layout !== 'sidebar' || synchronization?.active === false) && synchronizationPanel}
+      <ProjectFileBrowser fileSyncControl={fileSyncControl} layout={layout} localFiles={localFiles} onlineFiles={onlineFiles} currentManuscriptPath={currentManuscriptPath} designatedManuscriptPath={designatedManuscriptPath} referencedPaths={usage.referencedPaths} figureLabels={usage.figureLabels} location={location} projectName={projectName ?? project?.config.name} rootPath={project?.root} localInventoryComplete={Boolean(inventory && !inventory.truncated)} onlineInventoryComplete={!collaborationFileContext || Boolean(remoteCatalogue)} liveCollaboration={Boolean(collaborationFileContext)} loading={loading} problem={[problem, remoteProblem].filter(Boolean).join(' ')} onRefresh={project || remoteClient ? () => setRefreshSequence((value) => value + 1) : undefined} onOpenFile={openFile} onSetManuscript={onSetManuscript} manuscriptSelectionBusy={manuscriptSelectionBusy} onInsertFigure={onInsertFigure} insertablePaths={insertablePaths} onDownloadFile={(path) => void download(path)} downloadablePaths={onDownloadFile ? undefined : downloadablePaths}>
+        {collaborationFileContext || (layout === 'sidebar' && synchronization?.active !== false && synchronizationPanel) ? <>
+          {layout === 'sidebar' && synchronization?.active !== false && synchronizationPanel}
           {collaborationFileContext && <ProjectFilesPanel {...collaborationFileContext} onOpenFile={openFile} onCatalogueChange={setRemoteCatalogue} />}
         </> : null}
       </ProjectFileBrowser>
@@ -222,5 +244,6 @@ function ProjectFilesWorkspaceSession({
       {inventory?.truncated && <p className="project-file-browser-help">This is a bounded view of a large project folder. Open the folder in your file manager to see every file.</p>}
       {layout !== 'sidebar' && <p className="project-files-workspace-footnote">Figure numbers follow their order in the manuscript. File names and paths stay the same when figures move.</p>}
     </div>
+    {layout === 'sidebar' && quota && <footer className="file-storage"><label>Online storage <meter min={0} max={quota.limitBytes} value={occupied} /></label><small>{projectFileByteSize(occupied)} / {projectFileByteSize(quota.limitBytes)} · includes retained versions{quota.reservedBytes > 0 && ` and ${projectFileByteSize(quota.reservedBytes)} reserved`}</small></footer>}
   </section>
 }

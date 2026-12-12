@@ -6318,6 +6318,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     onLocalApplied: syncLocalApplied,
   })
   const synchronizationProblems = selectiveSync.snapshot?.rows.filter((row) => row.tracked && ['conflict', 'local-missing', 'remote-missing', 'error', 'too-large'].includes(row.state)).length ?? 0
+  const syncState = selectiveSync.snapshot
+  const linkedStatus = !desktopProject?.config.collaboration ? undefined
+    : collaborationStatus !== 'connected' ? collaborationStatus === 'connecting' ? 'Checking online copy…' : 'Offline'
+    : syncState?.paused ? 'Sync paused'
+    : syncState?.rows.some(row => row.tracked && ['conflict', 'local-missing', 'remote-missing'].includes(row.state)) ? 'Resolve conflict'
+    : synchronizationProblems || syncState?.error ? 'Sync needs attention'
+    : !syncState?.lastCheckedAt || syncState.stale || syncState.busy || syncState.rows.some(row => row.tracked && row.state !== 'current') ? 'Checking online copy…'
+    : 'Up to date'
+
 
   const commandEntries: CommandPaletteEntry[] = [
     {
@@ -6708,7 +6717,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           <div className="project-switcher-wrap">
             <button className={`project-switcher ${projectMenuOpen ? 'active' : ''}`} onClick={() => setProjectMenuOpen((open) => !open)} aria-expanded={projectMenuOpen}>
               <span className={`project-dot ${collaborationUncheckpointed || collaborationConnectionPending ? 'checkpoint-needed' : saveState}`} title={documentSaveLabel} />
-              <span className="project-switcher-name" title={desktopSession?.path}>{projectName}{desktopSession && <small>{filename}</small>}</span>
+              <span className="project-switcher-name" title={desktopSession?.path}>{projectName}{desktopSession && <small>{filename}</small>}{linkedStatus && <span className="topbar-sync-status">{linkedStatus}</span>}</span>
               <Icon name="chevronDown" size={14} />
             </button>
             <span className="document-state visually-hidden" aria-live="polite">{documentSaveLabel}</span>
@@ -7001,7 +7010,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             location={desktopSession ? 'local' : collaborationSessionActive ? 'online' : builtInProject ? 'example' : 'browser'}
             projectName={projectName}
             collaborationFileContext={collaborationFileService}
-            synchronizationPanel={selectiveSync.active ? <SelectiveSyncPanel model={selectiveSync} /> : desktopProject ? <div className="selective-sync-disconnected"><strong>Keep selected files in sync</strong><p>Connect this project to its collaboration server to synchronize the manuscript, figures, and references. Choose additional files after connecting.</p><button onClick={() => { setProjectFilesOpen(false); if (!desktopProject.config.collaboration && collaborationSession) setStartCollaborationOpen(true); else setCollaborationOpen(true) }}>Connect project…</button></div> : undefined}
+            synchronization={selectiveSync}
+            synchronizationPanel={selectiveSync.active ? <SelectiveSyncPanel model={selectiveSync} /> : desktopProject ? <div className="selective-sync-disconnected"><strong>Keep selected files in sync</strong><p>Connect this project to its collaboration server to synchronize the manuscript, figures, and references. Choose additional files after connecting.</p><button onClick={() => { setProjectFilesOpen(false); if (!desktopProject.config.collaboration && collaborationSession) setStartCollaborationOpen(true); else setCollaborationOpen(true) }}>{desktopProject.config.collaboration ? 'Reconnect' : 'Sync online'}</button></div> : undefined}
             onClose={() => setLeftPanelOpen(false)}
             onInsertFigure={canEditManuscript ? (path) => { void insertProjectFigure(path) } : undefined}
             onOpenFile={(path, options) => { fileWorkspaceRef.current?.openFile(path, options); if (window.innerWidth <= 640) setLeftPanelOpen(false) }}

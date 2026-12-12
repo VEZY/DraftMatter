@@ -36,7 +36,7 @@ const locationLabels = { local: 'This computer', online: 'This browser', browser
 export function ProjectFileExplorer({
   files, currentManuscriptPath, designatedManuscriptPath = currentManuscriptPath, projectName, location, rootPath, loading, problem, onRevealFolder,
   onOpenFile, onSetManuscript, manuscriptSelectionBusy = false, onInsertFigure, insertablePaths, onDownloadFile, downloadablePaths, localInventoryComplete,
-  onlineInventoryComplete, liveCollaboration, children,
+  onlineInventoryComplete, liveCollaboration, fileSyncControl, children,
 }: ProjectFileBrowserProps & { files: readonly ProjectFileInventoryEntry[] }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'local' | 'online'>('all')
@@ -72,6 +72,9 @@ export function ProjectFileExplorer({
     && (filter === 'all' || file[filter])), [files, search, filter])
   const tree = useMemo(() => directoryTree(visible), [visible])
   const selected = files.find((file) => file.path === selectedPath) ?? files.find((file) => file.path === currentManuscriptPath)
+  const exampleBytes = location === 'example' && files.every(file => file.localBytes !== undefined)
+    ? files.reduce((total, file) => total + file.localBytes!, 0)
+    : undefined
   const localLabel = locationLabels[location]
   const copyLabel = (file: ProjectFileInventoryEntry) => file.local && file.online
     ? `${localLabel} + online copy` : file.online ? 'Online' : localLabel
@@ -108,6 +111,8 @@ export function ProjectFileExplorer({
         {file.online && <span className="project-file-tree-online" title={copyLabel(file)} aria-label="Online copy available" />}
         {designated && <span className="project-file-manuscript-badge" title="Current manuscript" aria-label="Current manuscript"><Icon name="check" size={11} />Manuscript</span>}
       </button>
+      {(file.localBytes ?? file.onlineBytes) !== undefined && <small className="file-row-size">{projectFileByteSize((file.localBytes ?? file.onlineBytes)!)}</small>}
+      {fileSyncControl?.(file.path, file.localBytes ?? file.onlineBytes)}
     </li>
   }
   const renderDirectory = (directory: Directory, depth: number): ReactNode => <>
@@ -133,7 +138,7 @@ export function ProjectFileExplorer({
     <label className="project-file-browser-search"><Icon name="search" size={14} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a file…" aria-label="Find a project file" /></label>
     {files.some((file) => file.online) && <label className="project-file-explorer-filter"><span>Show</span><select aria-label="File location" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}><option value="all">All files</option><option value="local">{localLabel}</option><option value="online">Online</option></select></label>}
     {problem && <p className="project-file-browser-problem" role="alert">{problem}</p>}
-    <p className="project-file-explorer-count" role="status">{loading ? 'Checking project files…' : `${visible.length} file${visible.length === 1 ? '' : 's'}${visible.length !== files.length ? ` of ${files.length}` : ''}`}</p>
+    <p className="project-file-explorer-count" role="status">{loading ? 'Checking project files…' : `${visible.length} file${visible.length === 1 ? '' : 's'}${visible.length !== files.length ? ` of ${files.length}` : ''}`}{!loading && exampleBytes !== undefined && ` · ${projectFileByteSize(exampleBytes)} total`}</p>
     {visible.length ? <ul className="project-file-tree" aria-label="Project file tree">{search ? visible.map((file) => renderFile(file, 0, true)) : renderDirectory(tree, 0)}</ul>
       : <p className="project-file-browser-empty">{search || filter !== 'all' ? 'No files match this search.' : loading ? 'Loading files…' : 'No project files are available here yet.'}</p>}
     {selected && <section className="project-file-explorer-selection" aria-label="Selected project file">

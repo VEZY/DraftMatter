@@ -131,3 +131,11 @@
   .project-file-browser-file { flex-basis: calc(100% - 30px); }
   .project-file-browser-badges { display: flex; flex-wrap: wrap; justify-content: flex-start; max-width: none; }
 }
+.project-file-tree-file { display: flex; align-items: center; gap: 3px; }
+.project-file-tree-file > .project-file-tree-entry { flex: 1; min-width: 0; }
+.file-row-size { font-size: 10px; white-space: nowrap; color: var(--muted); }
+.file-sync-toggle { flex: none; padding: 3px; }
+.file-sync-toggle[aria-pressed=true] { color: #355f48; background: #e6efe8; }
+.file-storage { padding: .6rem .8rem; border-top: 1px solid var(--workspace-divider); font-size: .75rem; }
+.file-storage meter { display: block; width: 100%; }
+.topbar-sync-status { color: var(--muted); font-size: .68rem; font-weight: 500; }

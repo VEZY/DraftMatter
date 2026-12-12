@@ -37,6 +37,7 @@ export interface ProjectFileBrowserProps {
   insertablePaths?: readonly string[]
   onDownloadFile?: (path: string) => void
   downloadablePaths?: readonly string[]
+  fileSyncControl?: (path: string, size?: number) => ReactNode
   children?: ReactNode
 }
 
@@ -48,7 +49,7 @@ export function ProjectFileBrowser({
   layout = 'dialog',
   localFiles, onlineFiles, currentManuscriptPath, designatedManuscriptPath = currentManuscriptPath, referencedPaths, figureLabels, location, projectName, rootPath,
   localInventoryComplete = false, onlineInventoryComplete = false, liveCollaboration = false,
-  loading = false, problem, onRefresh, onRevealFolder, onOpenFile, onSetManuscript, manuscriptSelectionBusy = false, onInsertFigure, insertablePaths, onDownloadFile, downloadablePaths, children,
+  loading = false, problem, onRefresh, onRevealFolder, onOpenFile, onSetManuscript, manuscriptSelectionBusy = false, onInsertFigure, insertablePaths, onDownloadFile, downloadablePaths, fileSyncControl, children,
 }: ProjectFileBrowserProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'local' | 'online'>('all')
@@ -60,7 +61,7 @@ export function ProjectFileBrowser({
 
   if (layout === 'sidebar') return <ProjectFileExplorer files={files} {...{
     currentManuscriptPath, designatedManuscriptPath, projectName, location, rootPath, loading, problem, onRefresh, onRevealFolder,
-    onOpenFile, onSetManuscript, manuscriptSelectionBusy, onInsertFigure, insertablePaths, onDownloadFile, downloadablePaths, localInventoryComplete, onlineInventoryComplete, liveCollaboration, children,
+    onOpenFile, onSetManuscript, manuscriptSelectionBusy, onInsertFigure, insertablePaths, onDownloadFile, downloadablePaths, localInventoryComplete, onlineInventoryComplete, liveCollaboration, fileSyncControl, children,
   }} />
 
   return <section className="project-file-browser" aria-label="Project files">
