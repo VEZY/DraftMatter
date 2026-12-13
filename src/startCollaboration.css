@@ -113,53 +113,21 @@
   margin-top: 10px;
 }
 
-.start-collaboration-check {
-  display: flex !important;
+.start-collaboration-fields, .start-collaboration-fields > * { min-width: 0; overflow-wrap: anywhere; }
+.start-collaboration-fields .sync-selection { background: white; }
+.start-collaboration-fields .sync-selection summary { color: #355e50; font-size: 13px; }
+.start-collaboration-fields .sync-selection .sync-selection-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px !important;
-}
-
-.start-collaboration-check input,
-.start-collaboration-confirm input {
-  accent-color: #3f715e;
-}
-
-.start-collaboration-fields section > div {
-  margin-top: 11px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 10px;
+  padding: 10px 0 0;
+  border-top: 1px solid #e1e8e4;
 }
-
-.start-collaboration-boundary {
-  margin-top: 17px;
-  padding: 12px 13px;
-  border-radius: 8px;
-  background: #edf3f0;
-  color: #3f715e;
-  display: flex;
-  align-items: start;
-  gap: 10px;
-}
-
-.start-collaboration-boundary span {
-  display: grid;
-  gap: 4px;
-}
-
-.start-collaboration-boundary small {
-  color: #647169;
-  line-height: 1.45;
-}
-
-.start-collaboration-confirm {
-  margin-top: 15px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 13px;
-  font-weight: 700;
-}
+.sync-selection-row input { accent-color: #3f715e; width: 16px; height: 16px; }
+.sync-selection-row small, .sync-storage small { display: block; color: #647169; font-size: 12px; font-weight: 400; line-height: 1.5; }
+.sync-storage { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.sync-storage meter { width: 100%; accent-color: #3f715e; }
+.sync-storage small[role="alert"] { color: #87493c; }
 
 .start-collaboration-state {
   margin-top: 18px;
@@ -248,6 +216,12 @@
 }
 
 .start-collaboration-dialog > footer {
+  position: sticky;
+  bottom: -27px;
+  background: white;
+  padding-bottom: 12px;
+  gap: 10px;
+  overflow-wrap: anywhere;
   margin-top: 22px;
   padding-top: 17px;
   border-top: 1px solid #e0e6e3;
@@ -286,7 +260,5 @@
     border-radius: 0;
   }
 
-  .start-collaboration-fields section > div {
-    grid-template-columns: 1fr;
-  }
+  .start-collaboration-dialog { padding: 18px; }
 }

@@ -40,11 +40,14 @@ afterEach(() => {
 describe('Start collaboration', () => {
   it('creates and links one remote project, then launches a strict portable bootstrap', async () => {
     const remote = { id: 'canopy-paper', workspaceId: 'forest', name: 'Canopy paper', role: 'owner', createdAt: '2026-07-23T00:00:00.000Z' }
+    const source = '---\nbibliography: references.json\n---\n# Local manuscript\n\n![Plot](figures/plot.svg)\n'
     let projects: typeof remote[] = []
+    const members = [{ userId: 'owner', role: 'owner' }, { userId: 'alex', role: 'viewer' }]
     const request = vi.fn<typeof fetch>((input, init) => {
       const url = String(input)
       if (url.endsWith('/api/session')) return response({ userId: 'owner', displayName: 'Project Owner' })
       if (url.endsWith('/api/workspaces')) return response({ workspaces: [{ id: 'forest', name: 'Forest Lab', role: 'owner', createdAt: '2026-07-01T00:00:00.000Z' }] })
+      if (url.endsWith('/api/workspaces/forest/members')) return response({ members })
       if (url.endsWith('/api/workspaces/forest/projects') && init?.method === 'POST') {
         projects = [remote]
         return response(remote, 201)
@@ -65,6 +68,14 @@ describe('Start collaboration', () => {
         },
       },
     }
+    vi.spyOn(desktopHost, 'listProjectFiles').mockResolvedValue({
+      files: ['paper.qmd', 'figures/plot.svg', 'figures/draft.pdf', 'references.json', 'archive/refs.bib', 'data/raw.csv'].map((path, i) => ({ path, bytes: 1000 * (i + 1), modifiedMs: 1 })),
+      truncated: false,
+    })
+    vi.spyOn(desktopHost, 'readProjectSyncState').mockImplementation(async (_, scope) => ({
+      revision: null, state: { schemaVersion: 1, scope, trackedPaths: [], excludedPaths: [], baselines: {}, paused: false },
+    }))
+    const selection = vi.spyOn(desktopHost, 'saveProjectSyncState').mockImplementation(async ({ state }) => ({ state, revision: 'saved' }))
     const persist = vi.spyOn(desktopHost, 'setCollaborationLink').mockResolvedValue(linkedProject)
     const onLinked = vi.fn<(result: StartCollaborationResult) => void>()
 
@@ -77,7 +88,7 @@ describe('Start collaboration', () => {
         void session.useAccessToken('https://collab.example.test', 'short-lived-token')
       }, [session])
       if (!session.profile) return <span>Signing in</span>
-      return <StartCollaborationDialog open project={localProject} source="# Local manuscript" onClose={vi.fn()} onLinked={onLinked} onUnlinked={vi.fn()} />
+      return <StartCollaborationDialog open project={localProject} source={source} onClose={vi.fn()} onLinked={onLinked} onUnlinked={vi.fn()} />
     }
 
     const container = document.createElement('div')
@@ -88,9 +99,38 @@ describe('Start collaboration', () => {
       await new Promise((resolve) => window.setTimeout(resolve, 0))
     })
     expect(container.textContent).toContain('Local only')
-    const confirm = container.querySelector<HTMLInputElement>('.start-collaboration-confirm input')!
+    expect(container.textContent).toContain('Only you')
+    expect(container.textContent).toContain('3 of 6 selected')
+    const checkbox = (path: string) => container.querySelector<HTMLInputElement>(`[aria-label="Sync ${path}"]`)!
+    expect(checkbox('paper.qmd').disabled).toBe(true)
+    expect(checkbox('figures/plot.svg').checked).toBe(true)
+    expect(checkbox('figures/draft.pdf').checked).toBe(false)
+    expect(checkbox('archive/refs.bib').checked).toBe(false)
+    const meter = container.querySelector('meter')!
+    const before = meter.value
+    await act(async () => checkbox('figures/plot.svg').click())
+    await act(async () => checkbox('data/raw.csv').click())
+    expect(meter.value).toBe(before + 4000)
+    const workspace = container.querySelector('select')!
+    await act(async () => { workspace.value = 'forest'; workspace.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(container.textContent).toContain('You, alex')
+    expect(button(container, 'Sync with Forest Lab').disabled).toBe(true)
+    expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    const confirm = container.querySelector<HTMLInputElement>('.workspace-consent input')!
     await act(async () => confirm.click())
-    await act(async () => button(container, 'Sync online').click())
+    members.push({ userId: 'sam', role: 'editor' })
+    await act(async () => button(container, 'Sync with Forest Lab').click())
+    expect(confirm.checked).toBe(false)
+    expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    expect(container.textContent).toContain('You, alex, sam')
+    await act(async () => confirm.click())
+    await act(async () => button(container, 'Sync with Forest Lab').click())
+
+    expect(selection.mock.calls[0][0].state).toMatchObject({
+      trackedPaths: ['data/raw.csv', 'paper.qmd', 'references.json'],
+      excludedPaths: ['figures/plot.svg'],
+    })
+    expect(selection.mock.invocationCallOrder[0]).toBeLessThan(persist.mock.invocationCallOrder[0])
 
     expect(request.mock.calls.filter(([input, init]) => String(input).endsWith('/api/workspaces/forest/projects') && init?.method === 'POST')).toHaveLength(1)
     expect(persist).toHaveBeenCalledWith('/research/canopy', {
@@ -103,12 +143,12 @@ describe('Start collaboration', () => {
     expect(onLinked).toHaveBeenCalledWith(expect.objectContaining({
       project: linkedProject,
       launch: expect.objectContaining({
-        bootstrapSource: '# Local manuscript',
+        bootstrapSource: source,
         canBootstrap: true,
         requireEmptyForBootstrap: true,
       }),
     }))
-    expect(container.textContent).toContain('Collaborative · synchronized')
+    expect(container.textContent).toContain('Linked · connecting…')
 
     await act(async () => root.unmount())
     container.remove()

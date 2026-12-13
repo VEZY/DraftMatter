@@ -103,6 +103,7 @@ import type { GitInitializationPlan } from './desktopHost'
 import type { GitRemoteRequest, GitRemoteResult, GitRepositoryStatus } from './desktopHost'
 import { ProjectDocumentWorkspace, type ProjectDocumentWorkspaceHandle } from './ProjectDocumentWorkspace'
 import { useProjectSynchronization } from './useProjectSynchronization'
+import { selectedSyncResources, syncReferences } from './initialSyncFiles'
 import { useProjectImageUrls } from './useProjectImageUrls'
 import { SelectiveSyncPanel } from './SelectiveSyncPanel'
 import type { CollaborationCheckpoint, CollaborationClientStatus, CollaborativeEditorBinding } from './sharedEditor'
@@ -4544,6 +4545,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const loadSharedProjectResources = async (preferLocal = false): Promise<ProjectResources> => {
+    const link = desktopProject?.config.collaboration
+    if (desktopSession && link) {
+      const { serviceUrl, workspaceId, projectId } = link
+      return selectedSyncResources(desktopSession.root, { serviceUrl, workspaceId, projectId }, manuscriptSource, desktopSession.path)
+    }
     const assets = await readPublicationAssets(manuscriptSource, preferLocal)
     return { images: assets.map((asset) => sharedImage(asset.path, asset.bytes)), citations }
   }
@@ -6257,6 +6263,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const [verified] = await desktopHost.inspectProjectSyncFiles(session.root, [path])
     if (!isCurrent() || result && verified?.hash !== result.hash) return
     const synchronizedHash = result?.hash ?? verified?.hash
+    if (path !== session.path && synchronizedHash) fileWorkspaceRef.current?.refreshSyncedFile(path, synchronizedHash)
     if (path === session.path) {
       const document = await desktopHost.readDocument(session.root, session.path)
       if (!isCurrent()) return
@@ -6286,13 +6293,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }
     }
   }
+  const defaultSyncReferences = () => syncReferences(manuscriptSourceRef.current, desktopSessionRef.current?.path ?? '')
   const selectiveSync = useProjectSynchronization({
     project: desktopProject,
     manuscriptPath: desktopSession?.path,
     service: collaborationFileService,
     connected: collaborationStatus === 'connected' && Boolean(collaborativeEditorBinding),
-    defaultFigurePaths: () => [...publicationAssetPaths(manuscriptSourceRef.current), ...sharedResources.images.map((image) => image.path)],
-    defaultBibliographyPaths: () => [...referencedBibliographyPaths(manuscriptSourceRef.current, desktopSessionRef.current?.path), ...(sharedResources.citations.length ? [DEFAULT_ACQUISITION_BIBLIOGRAPHY] : [])],
+    defaultFigurePaths: () => defaultSyncReferences().figurePaths,
+    defaultBibliographyPaths: () => defaultSyncReferences().bibliographyPaths,
     getPreviews: syncPreviewFiles,
     canonicalizePreview: canonicalizeSyncPreview,
     getManuscript: () => {
@@ -6356,7 +6364,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const syncState = selectiveSync.snapshot
   const linkedStatus = !desktopProject?.config.collaboration ? undefined
     : collaborationStatus !== 'connected' ? collaborationStatus === 'connecting' ? 'Checking online copy…' : 'Offline'
-    : syncState?.paused ? 'Sync paused'
+    : syncState?.paused ? 'Live editing on · File sync paused'
     : syncState?.rows.some(row => row.tracked && ['conflict', 'local-missing', 'remote-missing'].includes(row.state)) ? 'Resolve conflict'
     : synchronizationProblems || syncState?.error ? 'Sync needs attention'
     : !syncState?.lastCheckedAt || syncState.stale || syncState.busy || syncState.rows.some(row => row.tracked && row.state !== 'current') ? 'Checking online copy…'
@@ -7053,7 +7061,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             projectName={projectName}
             collaborationFileContext={collaborationFileService}
             synchronization={selectiveSync}
-            synchronizationPanel={selectiveSync.active ? <SelectiveSyncPanel model={selectiveSync} /> : desktopProject ? <div className="selective-sync-disconnected"><strong>Keep selected files in sync</strong><p>Connect this project to its collaboration server to synchronize the manuscript, figures, and references. Choose additional files after connecting.</p><button onClick={() => { setProjectFilesOpen(false); if (!desktopProject.config.collaboration && collaborationSession) setStartCollaborationOpen(true); else setCollaborationOpen(true) }}>{desktopProject.config.collaboration ? 'Reconnect' : 'Sync online'}</button></div> : undefined}
+            synchronizationPanel={selectiveSync.active ? <SelectiveSyncPanel model={selectiveSync} onPrivateCopy={() => void downloadProjectCopy()} /> : desktopProject ? <div className="selective-sync-disconnected"><strong>Keep selected files in sync</strong><p>Review who can access your manuscript and choose which files to sync before connecting.</p><button onClick={() => { setProjectFilesOpen(false); if (!desktopProject.config.collaboration && collaborationSession) setStartCollaborationOpen(true); else setCollaborationOpen(true) }}>{desktopProject.config.collaboration ? 'Reconnect' : 'Sync online'}</button></div> : undefined}
             onClose={() => setLeftPanelOpen(false)}
             onInsertFigure={canEditManuscript ? (path) => { void insertProjectFigure(path) } : undefined}
             onOpenFile={(path, options) => { fileWorkspaceRef.current?.openFile(path, options); if (window.innerWidth <= 640) setLeftPanelOpen(false) }}

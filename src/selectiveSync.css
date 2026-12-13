@@ -38,3 +38,8 @@
 .selective-sync-disconnected button { background: #fff; border: 1px solid #ced9c5; border-radius: 5px; color: #5b754d; font-size: 11px; padding: 7px 10px; }
 @media (max-width: 640px) { .selective-sync-panel > header { flex-direction: column; } .selective-sync-filter { align-items: stretch; flex-direction: column; } }
 @media (max-width: 640px) { .selective-sync-comparison > div { grid-template-columns: 1fr; } }
+
+.selective-sync-private { background: white; border-radius: 6px; padding: 10px; }
+.selective-sync-private p { color: #53604d; font-size: 11px; line-height: 1.5; margin: 6px 0 0; }
+.selective-sync-panel > header { flex-wrap: wrap; }
+.project-switcher-name .topbar-sync-status { display: block; white-space: normal; line-height: 1.3; }

@@ -172,6 +172,17 @@ describe('selective synchronization in the actual app', () => {
     expect(stored.state.baselines['paper.qmd'].localHash).toBe(onlineHash)
   })
 
+  it('keeps live editing visible when folder transfers pause and offers an unlinked copy', async () => {
+    stored.state.paused = true
+    liveSource = onlineSource
+    await connectAndOpenFiles()
+    await until(() => container.querySelector('.topbar-sync-status')?.textContent === 'Live editing on · File sync paused')
+    expect(container.querySelector('.structured-manuscript-editor')?.textContent).toContain('A collaborator updated this manuscript online.')
+    expect(decoder.decode(local.get('paper.qmd'))).toBe(originalSource)
+    expect(button('Save a private copy')).toBeTruthy()
+    expect(desktopHost.applyProjectSyncFile).not.toHaveBeenCalled()
+  })
+
   it('pauses a file changed on both sides and keeps both versions when the app user resolves it', async () => {
     local.set('data/input.csv', encoder.encode('a new local analysis'))
     remote.set('data/input.csv', { bytes: encoder.encode('a new online analysis'), versionId: 'file-data-online' })

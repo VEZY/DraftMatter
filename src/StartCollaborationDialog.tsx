@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import { desktopHost, type ProjectCollaborationLink, type ProjectSnapshot } from './desktopHost'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { desktopHost, type ProjectCollaborationLink, type ProjectFileInventory, type ProjectSnapshot } from './desktopHost'
 import { Icon } from './Icon'
 import { portableDraftId } from './newDraftTemplates'
 import { useCollaborationSession, type CollaborationProjectLaunch } from './collaboration/sessionContext'
-import type { WorkspaceProject } from './collaboration/workspaceService'
+import { useWorkspaceDestination } from './WorkspaceDestination'
+import { initialSyncFiles, persistSyncSelection } from './initialSyncFiles'
+import { projectFileByteSize } from './projectFileInventory'
+import { isSyncProjectFilePath, PROJECT_FILE_QUOTA_BYTES } from './collaboration/projectFiles'
 import './startCollaboration.css'
 
 export type LocalCollaborationState =
@@ -37,25 +40,41 @@ export function StartCollaborationDialog({
   const session = useCollaborationSession()
   const dialogRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
-  const createdRemoteRef = useRef<{ workspaceId: string; project: WorkspaceProject } | null>(null)
   const [state, setState] = useState<LocalCollaborationState>(project.config.collaboration ? 'reconnecting' : 'local-only')
-  const [workspaceId, setWorkspaceId] = useState(session.workspaces[0]?.id ?? '')
-  const [newWorkspace, setNewWorkspace] = useState(session.workspaces.length === 0)
-  const [workspaceName, setWorkspaceName] = useState('')
-  const [workspacePortableId, setWorkspacePortableId] = useState('')
   const [draftName, setDraftName] = useState(project.config.name)
   const [projectId, setProjectId] = useState(() => portableDraftId(project.config.name))
-  const [confirmed, setConfirmed] = useState(false)
+  const destination = useWorkspaceDestination(open, draftName)
+  const [inventory, setInventory] = useState<ProjectFileInventory>()
+  const [choices, setChoices] = useState<Map<string, boolean>>(new Map())
   const [problem, setProblem] = useState('')
+  const files = useMemo(() => open && inventory && isSyncProjectFilePath(project.config.mainDocument)
+    ? initialSyncFiles(inventory, source, project.config.mainDocument) : [], [open, inventory, source, project.config.mainDocument])
+
+  useEffect(() => { setChoices(new Map()) }, [project.root, project.config.mainDocument])
+  useEffect(() => {
+    // Reopening, signing in or switching accounts never silently opts a file back in.
+    setChoices(previous => new Map([...previous].filter(([, checked]) => !checked)))
+  }, [open, session.profile?.userId])
 
   useEffect(() => {
     if (!open) return
     returnFocusRef.current = document.activeElement as HTMLElement | null
     setState(project.config.collaboration ? 'reconnecting' : 'local-only')
     setProblem('')
-    createdRemoteRef.current = null
+    setDraftName(project.config.name)
+    setProjectId(portableDraftId(project.config.name))
+    setInventory(undefined)
+    let cancelled = false
+    if (!project.config.collaboration && !isSyncProjectFilePath(project.config.mainDocument)) {
+      setProblem('Choose a manuscript with a supported file name inside the project folder before syncing.')
+    } else if (!project.config.collaboration) {
+      void desktopHost.listProjectFiles(project.root).then(result => {
+        if (!cancelled) setInventory(result)
+      }).catch(() => { if (!cancelled) setProblem('Could not list this folder. Reopen Sync online to try again.') })
+    }
     requestAnimationFrame(() => dialogRef.current?.focus())
-  }, [open, project.config.collaboration])
+    return () => { cancelled = true }
+  }, [open, project.config.collaboration, project.config.name, project.config.mainDocument, project.root])
 
   useEffect(() => {
     if (!open) return
@@ -72,6 +91,11 @@ export function StartCollaborationDialog({
   if (!open) return null
   const existingLink = project.config.collaboration
   const busy = state === 'starting'
+  const selected = files.filter(file => choices.get(file.path) ?? file.suggested)
+  const total = selected.reduce((sum, file) => sum + file.bytes, 0)
+  const excluded = [...choices].filter(([, checked]) => !checked).map(([path]) => path)
+  const overLimit = total > PROJECT_FILE_QUOTA_BYTES || selected.length > 1000
+  const canStart = Boolean(selected.length && !overLimit && destination.ready && draftName.trim())
 
   const close = () => {
     if (busy) return
@@ -120,48 +144,20 @@ export function StartCollaborationDialog({
         setState('synchronized')
         return
       }
-      if (!confirmed) throw new Error('Confirm the privacy and synchronization boundary before continuing.')
+      if (!canStart) throw new Error('Review access and the files to sync before continuing.')
       if (!session.client || !session.token || !session.profile) throw new Error('The collaboration session is unavailable. Sign in and retry.')
       if (!draftName.trim()) throw new Error('Enter a collaborative draft name.')
       if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(projectId.trim())) throw new Error('Enter a valid portable project ID.')
 
-      let nextWorkspaceId = workspaceId
-      if (newWorkspace) {
-        if (!workspaceName.trim()) throw new Error('Enter a workspace name.')
-        if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(workspacePortableId.trim())) throw new Error('Enter a valid portable workspace ID.')
-        const existingWorkspace = session.workspaces.find((candidate) => candidate.id === workspacePortableId.trim())
-        const workspace = existingWorkspace ?? await session.client.createWorkspace({ id: workspacePortableId.trim(), name: workspaceName.trim() })
-        nextWorkspaceId = workspace.id
-      }
-      if (!nextWorkspaceId) throw new Error('Choose a workspace.')
-
-      let remote = createdRemoteRef.current?.workspaceId === nextWorkspaceId ? createdRemoteRef.current.project : null
-      if (!remote) {
-        const before = await session.client.listProjects(nextWorkspaceId)
-        if (before.some((candidate) => candidate.id === projectId.trim())) {
-          throw new Error('That project ID already exists. DraftMatter did not overwrite the remote draft; choose another ID.')
-        }
-        try {
-          remote = await session.client.createProject(nextWorkspaceId, { id: projectId.trim(), name: draftName.trim() })
-        } catch (error) {
-          const after = await session.client.listProjects(nextWorkspaceId).catch(() => [])
-          remote = after.find((candidate) => candidate.id === projectId.trim() && candidate.name === draftName.trim()) ?? null
-          if (!remote) throw error
-        }
-        createdRemoteRef.current = { workspaceId: nextWorkspaceId, project: remote }
-      }
-
-      const link: ProjectCollaborationLink = {
-        schemaVersion: 1,
-        serviceUrl: session.serviceUrl,
-        workspaceId: nextWorkspaceId,
-        projectId: remote.id,
-      }
-      const updatedProject = await desktopHost.setCollaborationLink(project.root, link)
+      const remote = await destination.createProject(projectId.trim())
+      const nextWorkspaceId = remote.workspaceId
+      const scope = { serviceUrl: session.serviceUrl, workspaceId: nextWorkspaceId, projectId: remote.id }
+      await persistSyncSelection(project.root, scope, selected.map(file => file.path), excluded)
       const [workspaces, projects] = await Promise.all([
         session.client.listWorkspaces(),
         session.client.listProjects(nextWorkspaceId),
       ])
+      const updatedProject = await desktopHost.setCollaborationLink(project.root, { schemaVersion: 1, ...scope })
       void session.refresh()
       onLinked({
         project: updatedProject,
@@ -216,31 +212,41 @@ export function StartCollaborationDialog({
           </div>
         ) : (
           <>
-            <p>DraftMatter will link this local project to your selected workspace. Your local folder will remain on this computer. Members of the selected workspace can access this draft. Choose a new workspace to keep it to yourself until you invite someone.</p>
+            <p>Keep a copy on DraftMatter. Your local folder stays on this computer.</p>
             <div className="start-collaboration-fields">
-              <label><span>Collaborative draft name</span><input value={draftName} onChange={(event) => { setDraftName(event.target.value); if (!projectId || projectId === portableDraftId(draftName)) setProjectId(portableDraftId(event.target.value)) }} /></label>
-              <details><summary>Portable project ID</summary><label><span>Project ID</span><input value={projectId} onChange={(event) => setProjectId(event.target.value)} autoCapitalize="none" spellCheck={false} /></label></details>
-              <section>
-                <label className="start-collaboration-check"><input type="checkbox" checked={newWorkspace} onChange={(event) => setNewWorkspace(event.target.checked)} /><span>Create a new workspace</span></label>
-                {newWorkspace
-                  ? <div><label><span>Workspace name</span><input value={workspaceName} onChange={(event) => { setWorkspaceName(event.target.value); setWorkspacePortableId(portableDraftId(event.target.value)) }} /></label><label><span>Workspace ID</span><input value={workspacePortableId} onChange={(event) => setWorkspacePortableId(event.target.value)} /></label></div>
-                  : <label><span>Workspace</span><select value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>{session.workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name} · {workspace.role}</option>)}</select></label>}
-              </section>
+              {destination.fields(busy)}
+              <details><summary>Draft name and ID · {draftName}</summary>
+                <label><span>Collaborative draft name</span><input disabled={busy} value={draftName} onChange={(event) => { setDraftName(event.target.value); if (!projectId || projectId === portableDraftId(draftName)) setProjectId(portableDraftId(event.target.value)) }} /></label>
+                <label><span>Project ID</span><input disabled={busy} value={projectId} onChange={(event) => setProjectId(event.target.value)} autoCapitalize="none" spellCheck={false} /></label>
+              </details>
+              {inventory ? <>
+                <details className="sync-selection">
+                  <summary>Files to sync · {selected.length} of {files.length} selected</summary>
+                  {files.map(file => <label key={file.path} className="sync-selection-row">
+                    <input type="checkbox" aria-label={`Sync ${file.path}`} checked={choices.get(file.path) ?? file.suggested} disabled={busy || file.disabled}
+                      onChange={event => setChoices(new Map(choices).set(file.path, event.target.checked))} />
+                    <span>{file.path}<small>{file.hint}</small></span>
+                    <small title={`${file.bytes} bytes`}>{projectFileByteSize(file.bytes)}</small>
+                  </label>)}
+                </details>
+                <div className="sync-storage" aria-live="polite">
+                  <span>Estimated project storage · {projectFileByteSize(total)} of 1 GB</span>
+                  <meter aria-label="Project storage" max={PROJECT_FILE_QUOTA_BYTES} value={total} />
+                  <small>Includes review history and retained results in the manuscript. Add other files later in Files.</small>
+                  {inventory.truncated && <small>The folder list is incomplete. Only the files selected above will sync.</small>}
+                  {overLimit && <small role="alert">Select at most 1,000 files totaling up to 1 GB.</small>}
+                </div>
+              </> : !problem && <small>Reading the project file list…</small>}
             </div>
-            <div className="start-collaboration-boundary">
-              <Icon name="info" size={17} />
-              <span><strong>What synchronizes</strong><small>The portable manuscript, review history, and retained figures, tables, and values. Data files are uploaded only when you select them in Files, with up to 1 GB of versioned storage per project. Browser collaborators cannot execute project code.</small></span>
-            </div>
-            <label className="start-collaboration-confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>I understand which manuscript content will be shared.</span></label>
           </>
         )}
 
-        <div className={`start-collaboration-state state-${state}`} role="status" aria-live="polite"><span />{state === 'local-only' ? 'Local only' : state === 'starting' ? 'Starting collaboration…' : state === 'synchronized' ? 'Collaborative · synchronized' : state === 'reconnecting' ? 'Ready to reconnect' : state === 'offline' ? 'Collaborative · offline' : 'Synchronization error'}</div>
+        <div className={`start-collaboration-state state-${state}`} role="status" aria-live="polite"><span />{state === 'local-only' ? 'Local only' : state === 'starting' ? 'Starting collaboration…' : state === 'synchronized' ? 'Linked · connecting…' : state === 'reconnecting' ? 'Ready to reconnect' : state === 'offline' ? 'Collaborative · offline' : 'Synchronization error'}</div>
         {problem && <p className="start-collaboration-problem" role="alert">{problem}</p>}
 
         <footer>
           {existingLink && state === 'synchronization-error' ? <button onClick={() => void unlinkBroken()} disabled={busy}>Remove broken link</button> : <button onClick={close} disabled={busy}>Cancel</button>}
-          <button className="home-primary" onClick={() => void start()} disabled={busy || (!existingLink && !confirmed)}>{busy ? 'Please wait…' : !session.profile ? 'Sign in to continue' : existingLink ? 'Reconnect' : 'Sync online'}</button>
+          <button className="home-primary" onClick={() => void start()} disabled={busy || Boolean(session.profile && !existingLink && !canStart)}>{busy ? 'Please wait…' : !session.profile ? 'Sign in to continue' : existingLink ? 'Reconnect' : destination.workspace ? `Sync with ${destination.workspace.name}` : 'Sync online'}</button>
         </footer>
       </div>
     </div>

@@ -1,0 +1,7 @@
+.workspace-destination { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.workspace-destination > label, .workspace-destination select, .workspace-destination input { min-width: 0; max-width: 100%; }
+.workspace-audience { display: grid; gap: 4px; background: #edf5f0; border-radius: 8px; padding: 12px; color: #355e50; font-size: 13px; }
+.workspace-audience.shared { background: #fff6e6; color: #785822; }
+.workspace-audience small { color: inherit; font-size: 12px; line-height: 1.5; }
+.workspace-destination label.workspace-consent { display: flex; align-items: center; gap: 8px; }
+.workspace-destination .workspace-consent input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: #3f715e; }

@@ -6,7 +6,7 @@ import type { ProjectSyncComparison, ProjectSyncRow } from './projectSyncControl
 import { publicationBytesDataUrl } from './publicationAssets'
 import './selectiveSync.css'
 
-export function SelectiveSyncPanel({ model }: { model: ProjectSynchronization }) {
+export function SelectiveSyncPanel({ model, onPrivateCopy }: { model: ProjectSynchronization; onPrivateCopy?: () => void }) {
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const [comparison, setComparison] = useState<ProjectSyncComparison>()
@@ -44,12 +44,13 @@ export function SelectiveSyncPanel({ model }: { model: ProjectSynchronization })
     return <p>Binary file · {bytes.length.toLocaleString()} bytes. Inspect the file through the project file downloads before deciding.</p>
   }
   return <section className="selective-sync-panel" aria-label="Selective synchronization">
-    <header><div><span className="eyebrow">This folder ↔ shared project</span><h3>Selective synchronization</h3><p>{snapshot?.paused ? 'Paused. Existing copies are preserved.' : 'Automatic while this project is open. Manuscript, figures, and references are followed by default.'}</p></div><div className="selective-sync-actions"><button disabled={!snapshot} onClick={() => void act(() => model.setPaused(!snapshot?.paused))}>{snapshot?.paused ? 'Resume' : 'Pause'}</button><button disabled={!snapshot || snapshot.busy || snapshot.paused} onClick={() => void act(model.syncNow)}><Icon name="history" size={13} />{snapshot?.busy ? 'Synchronizing…' : 'Sync now'}</button></div></header>
-    <p className="selective-sync-explanation">Select the other files you want to follow. Local and online changes are compared with their last common version. Conflicts pause that file; other files can continue.</p>
+    <header><div><span className="eyebrow">This folder ↔ shared project</span><h3>Selective synchronization</h3><p>{snapshot?.paused ? 'Live editing on · File sync paused' : 'Live editing on · Automatic file sync'}</p></div><div className="selective-sync-actions"><button disabled={!snapshot} onClick={() => void act(() => model.setPaused(!snapshot?.paused))}>{snapshot?.paused ? 'Resume' : 'Pause'}</button><button disabled={!snapshot || snapshot.busy || snapshot.paused} onClick={() => void act(model.syncNow)}><Icon name="history" size={13} />{snapshot?.busy ? 'Synchronizing…' : 'Sync now'}</button></div></header>
+    <p className="selective-sync-explanation">Pausing or unchecking files only stops folder transfers. Collaborators can still see edits to the live manuscript.</p>
+    {snapshot?.paused && onPrivateCopy && <div className="selective-sync-private"><button type="button" onClick={onPrivateCopy}>Save a private copy</button><p>Extract the ZIP and open the new folder to write privately. This editor stays online.</p></div>}
     {(notice || snapshot?.error) && <p className="selective-sync-problem" role="alert">{notice || snapshot?.error}</p>}
     <div className="selective-sync-filter"><label><Icon name="search" size={13} /><input type="search" aria-label="Find a synchronization file" placeholder="Find a file to follow…" value={query} onChange={(event) => setQuery(event.target.value)} /></label><span>{conflicts ? `${conflicts} to resolve` : attention ? `${attention} need attention` : snapshot?.busy ? 'Comparing files' : 'No conflicts'}</span></div>
     <ul className="selective-sync-files">{rows.map((row) => <li key={row.path} className={`selective-sync-file ${row.state}`}>
-      <label className="selective-sync-selection"><input type="checkbox" checked={row.tracked} aria-label={`Follow ${row.path}`} onChange={(event) => void act(() => model.setTracked(row.path, event.target.checked))} /><span><strong>{row.path}</strong><small>{row.isDefault ? 'Default' : 'Your choice'} · {row.state === 'untracked' ? 'Not followed' : row.state === 'error' ? 'Needs attention' : selectiveSyncStateLabels[row.state]}</small></span></label>
+      <label className="selective-sync-selection"><input type="checkbox" checked={row.tracked} aria-label={`Follow ${row.path}`} onChange={(event) => void act(() => model.setTracked(row.path, event.target.checked))} /><span><strong>{row.path}</strong><small>{row.isDefault ? 'Manuscript or reference' : 'Your choice'} · {row.state === 'untracked' ? 'Not followed' : row.state === 'error' ? 'Needs attention' : selectiveSyncStateLabels[row.state]}</small></span></label>
       {row.tracked && <p>{row.reason}</p>}
       {row.tracked && ['conflict', 'local-missing', 'remote-missing'].includes(row.state) && <div className="selective-sync-resolve">
         <span>Copies are preserved before applying your choice.</span>

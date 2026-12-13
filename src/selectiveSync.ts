@@ -1,3 +1,4 @@
+import { isSyncProjectFilePath } from './collaboration/projectFiles'
 import { normalizeProjectRelativePath } from './projectPaths'
 
 export const MAX_SELECTIVE_SYNC_FILE_BYTES = 32 * 1024 * 1024
@@ -97,30 +98,18 @@ export function classifySelectiveSyncFile({ local, remote, baseline, maxBytes = 
   return result('conflict', 'resolve', 'The copies could not be compared safely. Refresh their state before continuing.')
 }
 
-const FIGURE_EXTENSION = /\.(?:png|jpe?g|gif|webp|svg|tiff?|pdf|eps)$/i
-const BIBLIOGRAPHY_EXTENSION = /\.(?:bib|bibtex|ris|enw)$/i
-
 /** Explicit opt-outs always win, including when a file becomes a default later. */
-export function defaultTrackedSyncPaths({ manuscriptPath, files, figurePaths = [], bibliographyPaths = [], excludedPaths = [] }: {
+export function defaultTrackedSyncPaths({ manuscriptPath, figurePaths = [], bibliographyPaths = [], excludedPaths = [] }: {
   manuscriptPath: string
   files: readonly (string | { path: string; kind?: string })[]
   figurePaths?: readonly string[]
   bibliographyPaths?: readonly string[]
   excludedPaths?: readonly string[]
 }) {
-  const safe = (path: string) => { try { return ordinaryPath(path) } catch { return undefined } }
+  const safe = (path: string) => { try { return isSyncProjectFilePath(path) ? ordinaryPath(path) : undefined } catch { return undefined } }
   const excluded = new Set(excludedPaths.map(safe).filter((path): path is string => Boolean(path)))
   const explicit = [manuscriptPath, ...figurePaths, ...bibliographyPaths]
   const selected = new Set(explicit.map(safe).filter((path): path is string => Boolean(path)))
-  for (const input of files) {
-    const file = typeof input === 'string' ? { path: input } : input
-    const path = safe(file.path)
-    if (!path) continue
-    if ((file.kind === 'figure' && !path.startsWith('data/') && FIGURE_EXTENSION.test(path))
-      || (path.startsWith('figures/') && FIGURE_EXTENSION.test(path))
-      || BIBLIOGRAPHY_EXTENSION.test(path)
-      || /(?:^|\/)references\.json$/i.test(path)) selected.add(path)
-  }
   return [...selected].filter((path) => !excluded.has(path)).sort((a, b) => a.localeCompare(b))
 }
 

@@ -143,7 +143,7 @@ describe('selective synchronization choices', () => {
     expect(current.setPaused).toHaveBeenCalledWith(true)
     await act(async () => root.render(<SelectiveSyncPanel model={{ ...current, snapshot: { ...current.snapshot!, paused: true } }} />))
     expect(button('Sync now').disabled).toBe(true)
-    expect(container.textContent).toContain('Paused. Existing copies are preserved.')
+    expect(container.textContent).toContain('Live editing on · File sync paused')
     await act(async () => button('Resume').click())
     expect(current.setPaused).toHaveBeenCalledWith(false)
     await act(async () => root.render(<SelectiveSyncPanel model={{ ...current, snapshot: { ...current.snapshot!, busy: true } }} />))

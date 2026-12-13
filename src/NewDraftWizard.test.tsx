@@ -91,6 +91,7 @@ describe('New draft wizard', () => {
       const url = String(input)
       if (url.endsWith('/api/session')) return Promise.resolve(new Response(JSON.stringify({ userId: 'ada', displayName: 'Ada Researcher' }), { status: 200 }))
       if (url.endsWith('/api/workspaces')) return Promise.resolve(new Response(JSON.stringify({ workspaces: [{ id: 'forest', name: 'Forest Lab', role: 'owner', createdAt: '2026-07-01T00:00:00.000Z' }] }), { status: 200 }))
+      if (url.endsWith('/api/workspaces/forest/members')) return Promise.resolve(Response.json({ members: [{ workspaceId: 'forest', userId: 'ada', role: 'owner' }, { workspaceId: 'forest', userId: 'sam', role: 'editor' }] }))
       if (url.endsWith('/api/workspaces/forest/projects') && init?.method === 'POST') {
         remoteProjects = [created]
         return Promise.resolve(new Response(JSON.stringify(created), { status: 201 }))
@@ -125,8 +126,17 @@ describe('New draft wizard', () => {
     expect(input(container, 'Lead author').value).toBe('Ada Published')
     expect(input(container, 'ORCID').value).toBe(savedProfile.orcid)
     expect(textarea(container, 'Affiliations').value).toBe('Forest Institute\nPlant Research Lab')
-    expect(input(container, 'Create a new workspace').checked).toBe(false)
-    expect([...container.querySelectorAll<HTMLSelectElement>('select')].find((select) => select.closest('label')?.querySelector(':scope > span')?.textContent === 'Workspace')?.value).toBe('forest')
+    const workspace = container.querySelector<HTMLSelectElement>('.workspace-destination select')!
+    expect(workspace.value).toBe('')
+    expect(container.textContent).toContain('Only you')
+    await act(async () => change(input(container, 'Workspace name'), 'Forêt'))
+    expect(input(container, 'Workspace ID').value).toMatch(/^foret-/)
+    await act(async () => change(input(container, 'Workspace ID'), 'forest'))
+    expect(button(container, 'Create draft').disabled).toBe(true)
+    await act(async () => { workspace.value = 'forest'; workspace.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(button(container, 'Create draft').disabled).toBe(true)
+    expect(container.textContent).toContain('You, sam')
+    await act(async () => input(container, 'Share this project with').click())
     await act(async () => change(input(container, 'Working title'), 'Canopy recovery'))
     await act(async () => button(container, 'Create draft').click())
 

@@ -59,17 +59,17 @@ describe('selective synchronization comparisons', () => {
 })
 
 describe('default synchronization selection', () => {
-  it('follows the manuscript, figures, and references while leaving data and arbitrary JSON to explicit choices', () => {
+  it('follows only the manuscript and identified dependencies regardless of location or type', () => {
     expect(defaultTrackedSyncPaths({
       manuscriptPath: 'paper.qmd',
       figurePaths: ['plots/referenced.svg'],
       bibliographyPaths: ['metadata/sources.json'],
       files: ['paper.qmd', 'figures/unused.png', 'figures/plot.pdf', 'figures/readme.txt', 'references.bib', 'references.json', 'data/input.csv', 'data/study.json', { path: 'data/discovered.json', kind: 'bibliography' }, { path: 'data/raw-image.png', kind: 'figure' }, 'analysis.py', '.git/config', '.draftmatter/state.json'],
-    })).toEqual(['figures/plot.pdf', 'figures/unused.png', 'metadata/sources.json', 'paper.qmd', 'plots/referenced.svg', 'references.bib', 'references.json'])
+    })).toEqual(['metadata/sources.json', 'paper.qmd', 'plots/referenced.svg'])
   })
 
   it('preserves explicit opt-outs when defaults are discovered again', () => {
-    expect(defaultTrackedSyncPaths({ manuscriptPath: 'paper.qmd', files: ['figures/unused.png', 'references.json', 'figures/new.png'], excludedPaths: ['paper.qmd', 'figures/unused.png'] }))
+    expect(defaultTrackedSyncPaths({ manuscriptPath: 'paper.qmd', files: [], figurePaths: ['figures/unused.png', 'figures/new.png'], bibliographyPaths: ['references.json'], excludedPaths: ['paper.qmd', 'figures/unused.png'] }))
       .toEqual(['figures/new.png', 'references.json'])
   })
 })

@@ -97,6 +97,20 @@ describe('selective project synchronization controller', () => {
     expect(decode(f.versions.get(f.heads.get('data/private.csv')!.versionId))).toBe('Private')
   })
 
+  it('keeps new files and new manuscript references outside a saved selection until explicitly followed', async () => {
+    const defaults = [path]
+    const f = fixture({ defaults, local: { [path]: 'Paper', 'figures/private.png': 'Private' } })
+    await f.controller.sync()
+    defaults.push('figures/private.png')
+    f.local.set('figures/draft.pdf', encode('Secret'))
+    await f.controller.sync()
+    expect(f.state.trackedPaths).toEqual([path])
+    expect([...f.heads.keys()]).toEqual([path])
+    await f.controller.setTracked('figures/private.png', true)
+    await f.controller.sync()
+    expect(f.heads.has('figures/private.png')).toBe(true)
+  })
+
   it('adopts matching initial contents once without rewriting either copy', async () => {
     const f = fixture({ local: { [path]: 'Same' }, remote: { [path]: 'Same' } })
     await f.controller.sync()

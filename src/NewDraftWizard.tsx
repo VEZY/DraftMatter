@@ -13,7 +13,7 @@ import {
 } from './newDraftTemplates'
 import { readLocalPublicationName } from './publicationProfile'
 import { useCollaborationSession, type CollaborationProjectLaunch } from './collaboration/sessionContext'
-import type { WorkspaceProject } from './collaboration/workspaceService'
+import { useWorkspaceDestination } from './WorkspaceDestination'
 import './newDraft.css'
 
 type DraftLocation = 'collaborative' | 'local'
@@ -52,7 +52,8 @@ export function NewDraftWizard({
   const [importedName, setImportedName] = useState('')
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState('')
-  const [leadAuthor, setLeadAuthor] = useState(() => session.accountIdentity?.displayName ?? session.profile?.displayName ?? readLocalPublicationName(localStorage))
+  const fallbackName = () => savedAuthor.identityKey === 'device' ? readLocalPublicationName(localStorage) : ''
+  const [leadAuthor, setLeadAuthor] = useState(() => session.accountIdentity?.displayName ?? session.profile?.displayName ?? fallbackName())
   const [leadOrcid, setLeadOrcid] = useState('')
   const [leadAffiliations, setLeadAffiliations] = useState('')
   const authorFieldsEdited = useRef({ name: false, orcid: false, affiliations: false })
@@ -60,18 +61,13 @@ export function NewDraftWizard({
   const [additionalAuthors, setAdditionalAuthors] = useState('')
   const [language, setLanguage] = useState<'en' | 'fr'>('en')
   const [citationStyle, setCitationStyle] = useState<'draftmatter-author-date' | 'draftmatter-numeric'>('draftmatter-author-date')
-  const [workspaceId, setWorkspaceId] = useState(() => session.workspaces[0]?.id ?? '')
-  const [createWorkspace, setCreateWorkspace] = useState(session.workspaces.length === 0)
-  const [workspaceName, setWorkspaceName] = useState('')
-  const [workspacePortableId, setWorkspacePortableId] = useState('')
+  const destination = useWorkspaceDestination(open, title)
   const [localParent, setLocalParent] = useState('')
   const [enableAi, setEnableAi] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const createdRemoteRef = useRef<{ workspaceId: string; project: WorkspaceProject } | null>(null)
 
   const selectedTemplate = useMemo(() => NEW_DRAFT_TEMPLATES.find((template) => template.id === templateId)!, [templateId])
-  const writableWorkspaces = session.workspaces.filter((workspace) => workspace.role === 'owner' || workspace.role === 'editor')
 
   useEffect(() => {
     if (!open) return
@@ -82,13 +78,10 @@ export function NewDraftWizard({
     // The wizard is mounted on signed-out Home as well. Read the current
     // account when opening rather than retaining that earlier empty session.
     authorFieldsEdited.current = { name: false, orcid: false, affiliations: false }
-    setLeadAuthor(savedAuthor.profile?.name || session.accountIdentity?.displayName?.trim() || session.profile?.displayName?.trim() || readLocalPublicationName(localStorage))
+    setLeadAuthor(savedAuthor.profile?.name || session.accountIdentity?.displayName?.trim() || session.profile?.displayName?.trim() || fallbackName())
     setLeadOrcid(savedAuthor.profile?.orcid ?? '')
     setLeadAffiliations(savedAuthor.profile?.affiliations.join('\n') ?? '')
     setDirectoryDetails([])
-    setWorkspaceId((current) => writableWorkspaces.some((workspace) => workspace.id === current) ? current : writableWorkspaces[0]?.id ?? '')
-    setCreateWorkspace(writableWorkspaces.length === 0)
-    createdRemoteRef.current = null
     requestAnimationFrame(() => dialogRef.current?.focus())
   // Catalogue refreshes must not reset a wizard the user is already filling.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -167,28 +160,6 @@ export function NewDraftWizard({
     if (selected) setLocalParent(selected)
   }
 
-  const ensureRemoteProject = async (nextWorkspaceId: string) => {
-    if (!session.client) throw new Error('Sign in before creating a collaborative draft.')
-    const requestedId = projectId.trim()
-    const existing = await session.client.listProjects(nextWorkspaceId)
-    const prior = existing.find((project) => project.id === requestedId)
-    if (prior && createdRemoteRef.current?.project.id !== prior.id) {
-      throw new Error('That portable project ID is already used in this workspace. Choose another ID.')
-    }
-    if (createdRemoteRef.current) return createdRemoteRef.current.project
-    try {
-      const project = await session.client.createProject(nextWorkspaceId, { id: requestedId, name: title.trim() })
-      createdRemoteRef.current = { workspaceId: nextWorkspaceId, project }
-      return project
-    } catch (error) {
-      const after = await session.client.listProjects(nextWorkspaceId).catch(() => [])
-      const recovered = after.find((project) => project.id === requestedId && project.name === title.trim())
-      if (!recovered) throw error
-      createdRemoteRef.current = { workspaceId: nextWorkspaceId, project: recovered }
-      return recovered
-    }
-  }
-
   const createDraft = async () => {
     setProblem('')
     if (!title.trim()) {
@@ -223,16 +194,8 @@ export function NewDraftWizard({
       }
 
       if (!session.client || !session.profile || !session.token) throw new Error('Sign in before creating a collaborative draft.')
-      let nextWorkspaceId = workspaceId
-      if (createWorkspace) {
-        if (!workspaceName.trim()) throw new Error('Enter a workspace name.')
-        if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(workspacePortableId.trim())) throw new Error('Enter a valid portable workspace ID.')
-        const existingWorkspace = session.workspaces.find((workspace) => workspace.id === workspacePortableId.trim())
-        const workspace = existingWorkspace ?? await session.client.createWorkspace({ id: workspacePortableId.trim(), name: workspaceName.trim() })
-        nextWorkspaceId = workspace.id
-      }
-      if (!nextWorkspaceId) throw new Error('Choose a workspace.')
-      const project = await ensureRemoteProject(nextWorkspaceId)
+      const project = await destination.createProject(projectId.trim())
+      const nextWorkspaceId = project.workspaceId
       const [workspaces, projects] = await Promise.all([
         session.client.listWorkspaces(),
         session.client.listProjects(nextWorkspaceId),
@@ -338,9 +301,7 @@ export function NewDraftWizard({
 
             {location === 'collaborative' ? (
               <section className="new-draft-location-details">
-                <label className="new-draft-check"><input type="checkbox" checked={createWorkspace} onChange={(event) => setCreateWorkspace(event.target.checked)} disabled={writableWorkspaces.length === 0} /><span>Create a new workspace</span></label>
-                {createWorkspace ? <div className="new-draft-field-row"><label><span>Workspace name</span><input value={workspaceName} onChange={(event) => { setWorkspaceName(event.target.value); setWorkspacePortableId(portableDraftId(event.target.value)) }} /></label><label><span>Workspace ID</span><input value={workspacePortableId} onChange={(event) => setWorkspacePortableId(event.target.value)} /></label></div> : <label><span>Workspace</span><select value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>{writableWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name} · {workspace.role}</option>)}</select></label>}
-                {session.workspaces.length > 0 && writableWorkspaces.length === 0 && <small>Your existing workspace roles allow reading or commenting. Create your own workspace for this new paper.</small>}
+                {destination.fields(busy)}
               </section>
             ) : (
               <section className="new-draft-local-options">
@@ -361,7 +322,7 @@ export function NewDraftWizard({
           <button onClick={step === 1 ? close : () => setStep((step - 1) as 1 | 2)} disabled={busy}>{step === 1 ? 'Cancel' : 'Back'}</button>
           {step < 3
             ? <button className="home-primary" onClick={next}>Continue</button>
-            : <button className="home-primary" onClick={() => void createDraft()} disabled={busy}>{busy ? 'Creating draft…' : 'Create draft'}</button>}
+            : <button className="home-primary" onClick={() => void createDraft()} disabled={busy || (location === 'collaborative' && !destination.ready)}>{busy ? 'Creating draft…' : 'Create draft'}</button>}
         </footer>
       </div>
     </div>

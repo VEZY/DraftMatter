@@ -156,7 +156,12 @@ export class ProjectSyncController {
     const inventory = await this.options.host.listProjectFiles(this.options.root)
     this.active()
     const localFiles = inventory.files.filter((file) => isSyncProjectFilePath(file.path))
-    const preliminary = [...new Set([...stored.state.trackedPaths, ...this.options.getDefaultPaths(localFiles)])].filter((path) => !stored.state.excludedPaths.includes(path))
+    // After the first selection, a new reference (including a collaborator's edit)
+    // can suggest a file in Files, but cannot authorize uploading it from this device.
+    const selected = (defaults: Iterable<string>) => [...new Set([
+      ...stored.state.trackedPaths, ...(stored.revision === null ? defaults : []),
+    ])].filter(path => !stored.state.excludedPaths.includes(path)).sort()
+    const preliminary = selected(this.options.getDefaultPaths(localFiles))
     const remoteFiles = (await this.options.remote.list(stored.state.baselines, preliminary)).map((file) => ({ ...file }))
     this.active()
     const remoteByPath = new Map<string, ProjectSyncRemoteFile>()
@@ -168,7 +173,7 @@ export class ProjectSyncController {
     const selectable = [...new Map([...localFiles, ...remoteFiles.map((file) => ({ path: file.path, bytes: file.size ?? 0, modifiedMs: 0 }))].map((file) => [file.path, file])).values()]
     const defaults = new Set(this.options.getDefaultPaths(selectable).map(pathKey))
     const excluded = new Set(stored.state.excludedPaths)
-    const tracked = [...new Set([...stored.state.trackedPaths, ...defaults])].filter((path) => !excluded.has(path)).sort()
+    const tracked = selected(defaults)
     const pass: Pass = { stored, rows: [] }
     if (JSON.stringify(tracked) !== JSON.stringify(stored.state.trackedPaths)) await this.save(pass, { ...stored.state, trackedPaths: tracked })
     const allPaths = [...new Set([...selectable.map((file) => file.path), ...tracked])].sort()
