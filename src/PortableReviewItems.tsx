@@ -130,7 +130,7 @@ export function PortableReviewItems({
     if (item) onNavigateToItem?.(item)
   }
   const [editing, setEditing] = useState<{ threadId: string; position: number; original: ReviewThreadMessage; text: string }>()
-  const [reply, setReply] = useState('')
+  const [replies, setReplies] = useState<Map<string, string>>(() => new Map())
   const [problem, setProblem] = useState('')
   const [compose, setCompose] = useState<'comment' | 'suggestion' | null>(null)
   const [commentTarget, setCommentTarget] = useState<StructuredReviewSelection | null>(null)
@@ -171,7 +171,7 @@ export function PortableReviewItems({
 
   useEffect(() => {
     if ((compose === 'comment' && !canComment) || (compose === 'suggestion' && !canSuggest)) setCompose(null)
-    if (!canComment) { setReply(''); setReplyingThreadId(undefined) }
+    if (!canComment) { setReplies(new Map()); setReplyingThreadId(undefined) }
     if (!canDecide) {
       setPlacementAnchorId(undefined)
       setRebaseChangeId(undefined)
@@ -211,8 +211,6 @@ export function PortableReviewItems({
   const authors = new Map(document.authors.map((author) => [author.id, author.name]))
   const apply = (nextSource: string, message: string) => {
     setProblem('')
-    setReply('')
-    setReplyingThreadId(undefined)
     onApply(nextSource, message)
   }
   const fail = (error: unknown) => setProblem(error instanceof Error ? error.message : String(error))
@@ -251,11 +249,18 @@ export function PortableReviewItems({
   }
 
   const sendReply = (threadId: string) => {
-    if (!canComment || !reply.trim()) return
+    const reply = replies.get(threadId)?.trim()
+    if (!canComment || !reply) return
     try {
       const withAuthor = ensureReviewAuthor(document, localAuthor).document
-      const result = appendReviewThreadMessage(withAuthor, threadId, { authorId: localAuthor.id, message: reply.trim() })
+      const result = appendReviewThreadMessage(withAuthor, threadId, { authorId: localAuthor.id, message: reply })
       apply(result.document.source, 'Reply added to the portable review thread')
+      setReplies(current => {
+        const next = new Map(current)
+        next.delete(threadId)
+        return next
+      })
+      setReplyingThreadId(undefined)
     } catch (error) {
       fail(error)
     }
@@ -509,11 +514,29 @@ export function PortableReviewItems({
                   </div>
               })}
               {item.kind !== 'unplaced-thread' && (canComment && thread.status === 'open' || canDecide) && <div className="portable-thread-actions">
-                {canComment && thread.status === 'open' && replyingThreadId !== item.id && <button className="portable-comment-reply-button" onClick={() => { setActiveId(item.id); setReply(''); setReplyingThreadId(item.id) }}>Reply</button>}
+                {canComment && thread.status === 'open' && replyingThreadId !== item.id && <button className="portable-comment-reply-button" onClick={() => { setActiveId(item.id); setReplyingThreadId(item.id) }}>{replies.get(item.id)?.trim() ? 'Continue reply' : 'Reply'}</button>}
                 {canDecide && <>{!resolved && <button className="resolve-button" aria-label="Resolve comment" onClick={() => changeThreadStatus(item.id, 'resolved')}><Icon name="check" size={14} /> Resolve thread</button>}<button className="portable-delete-thread" aria-label="Delete comment" onClick={() => changeThreadStatus(item.id, 'deleted')}><Icon name="x" size={13} /> Delete thread</button></>}
               </div>}
               {canComment && replyingThreadId === item.id && thread.status === 'open' && item.kind !== 'unplaced-thread' && (
-                <div className="reply-box"><input autoFocus value={reply} onChange={(event) => setReply(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') sendReply(item.id); if (event.key === 'Escape') { setReply(''); setReplyingThreadId(undefined) } }} placeholder="Reply…" aria-label={`Reply to ${item.authorName}`} /><button onClick={() => sendReply(item.id)} disabled={!reply.trim()} aria-label="Send reply"><Icon name="arrowRight" size={15} /></button></div>
+                <div className="reply-box">
+                  <textarea autoFocus rows={2} value={replies.get(item.id) ?? ''}
+                    onChange={event => {
+                      const value = event.currentTarget.value
+                      setReplies(current => new Map(current).set(item.id, value))
+                    }}
+                    onKeyDown={event => {
+                      if (event.nativeEvent.isComposing) return
+                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault()
+                        sendReply(item.id)
+                      } else if (event.key === 'Escape') {
+                        event.stopPropagation()
+                        setReplyingThreadId(undefined)
+                      }
+                    }}
+                    placeholder="Reply…" aria-label={`Reply to ${item.authorName}`} aria-keyshortcuts="Meta+Enter Control+Enter" />
+                  <button onClick={() => sendReply(item.id)} disabled={!replies.get(item.id)?.trim()} aria-label="Send reply" title="Send reply (⌘/Ctrl + Enter)"><Icon name="arrowRight" size={15} /></button>
+                </div>
               )}
               {canDecide && active && item.kind === 'unplaced-thread' && recovery && (
                 <div className="unplaced-review-placement">

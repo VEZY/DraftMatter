@@ -470,9 +470,37 @@ describe('portable review panel items', () => {
     expect(text(bubble.querySelector('.portable-comment-body'))).toBe('Add the sampling date here.')
     await click(bubble.querySelector('.portable-comment-body')!)
     await click(button(bubble.querySelector('.portable-thread-actions')!, 'Reply'))
-    expect(bubble.querySelector('.reply-box input')).toBe(document.activeElement)
+    expect(bubble.querySelector('.reply-box textarea')).toBe(document.activeElement)
     expect(navigate).not.toHaveBeenCalled()
     expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('keeps multiline drafts per thread and ignores Enter during composition', async () => {
+    let source = '# Methods\n\nFirst point and second point.\n'
+    for (const word of ['First', 'second']) {
+      const start = source.indexOf(word)
+      source = createReviewThread(source, { start, end: start + word.length, author: { id: 'alice', name: 'Alice' }, message: word, threadId: 'dm-' + word }).document.source
+    }
+    const apply = vi.fn()
+    await act(async () => root.render(<PortableReviewItems source={source} onApply={apply} />))
+    const reply = () => container.querySelector<HTMLTextAreaElement>('.reply-box textarea')!
+    const threads = container.querySelectorAll('.portable-thread-actions')
+    await click(button(threads[0], 'Reply'))
+    const draft = 'One line\nAnd another'
+    await input(reply(), draft)
+    expect((await keydown(reply(), { key: 'Enter' })).defaultPrevented).toBe(false)
+    await keydown(reply(), { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(apply).not.toHaveBeenCalled()
+    await click(button(threads[1], 'Reply'))
+    expect(reply().value).toBe('')
+    await input(reply(), 'Second draft')
+    await click(button(threads[0], 'Continue reply'))
+    expect(reply().value).toBe(draft)
+    await keydown(reply(), { key: 'Enter', metaKey: true })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(parseReviewMarkup(apply.mock.calls[0][0]).threads.some(t => t.messages.includes(draft))).toBe(true)
+    await click(button(threads[1], 'Continue reply'))
+    expect(reply().value).toBe('Second draft')
   })
 
   it('replies, resolves, reopens and deletes a comment while retaining portable records', async () => {
@@ -485,7 +513,7 @@ describe('portable review panel items', () => {
     await act(async () => root.render(<ThreadHarness />))
     expect(container.querySelector('.reply-box')).toBeNull()
     await click(button(container.querySelector('.portable-thread-actions')!, 'Reply'))
-    const reply = container.querySelector<HTMLInputElement>('.reply-box input')!
+    const reply = container.querySelector<HTMLTextAreaElement>('.reply-box textarea')!
     expect(reply).toBe(document.activeElement)
     expect(container.querySelector('.portable-comment-reply-button')).toBeNull()
     await input(reply, 'The uncertainty is included.')
@@ -548,7 +576,7 @@ describe('portable review panel items', () => {
     expect(container.querySelector('.reply-box')).not.toBeNull()
     expect(container.querySelector('[aria-label="Resolve comment"]')).toBeNull()
     expect(container.querySelector('[aria-label="Delete comment"]')).toBeNull()
-    await input(container.querySelector('.reply-box input')!, 'I can add that as a comment, but not edit the claim.')
+    await input(container.querySelector('.reply-box textarea')!, 'I can add that as a comment, but not edit the claim.')
     await click(button(container.querySelector('.reply-box')!, ''))
 
     expect(parseReviewMarkup(latestSource).threads[0].messages.at(-1)).toBe('I can add that as a comment, but not edit the claim.')

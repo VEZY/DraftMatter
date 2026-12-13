@@ -9035,8 +9035,20 @@ textarea:focus,
   overflow: hidden;
 }
 
-.review-margin .reply-box input {
-  font-size: 12px;
+.review-margin .reply-box textarea {
+  field-sizing: content;
+  font: inherit;
+  font-size: 13px;
+  min-height: 60px;
+  min-width: 0;
+  max-height: min(45vh, 24rem);
+  flex: 1;
+  background: #fff;
+  border: none;
+  outline: none;
+  resize: vertical;
+  overflow-y: auto;
+  color: #424953;
   line-height: 1.5;
   padding: 8px 10px;
 }

@@ -191,9 +191,9 @@ describe('owner-controlled collaboration checkpoint', () => {
     expect(container.querySelector('.review-actions')).toBeNull()
 
     await act(async () => container.querySelector<HTMLButtonElement>('#review-item-dm-comment-01 .portable-comment-reply-button')!.click())
-    const reply = container.querySelector<HTMLInputElement>('input[aria-label^="Reply to"]')!
+    const reply = container.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply to"]')!
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
       setter?.call(reply, 'Shared browser reply')
       reply.dispatchEvent(new Event('input', { bubbles: true }))
     })
