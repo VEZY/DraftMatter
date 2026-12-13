@@ -21,7 +21,11 @@ for (const width of [1280, 390]) {
     await page.route('https://api.github.com/repos/VEZY/DraftMatter/releases?*', route =>
       route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: [{ tag_name: tag, draft: false, assets }] }))
     await page.goto('/')
-    await page.getByRole('link', { name: 'Download desktop app' }).click()
+    const downloads = width === 390
+      ? page.getByRole('navigation', { name: 'DraftMatter project links' }).getByRole('link', { name: 'Downloads', exact: true })
+      : page.getByRole('navigation', { name: 'DraftMatter website' }).getByRole('link', { name: 'Download desktop app', exact: true })
+    await expect(downloads).toHaveAttribute('href', '#download')
+    await downloads.click()
     await expect(page).toHaveURL('http://127.0.0.1:4186/#download')
     await page.reload()
     await expect(page.getByRole('heading', { name: 'Download DraftMatter Desktop' })).toBeInViewport()
@@ -46,11 +50,13 @@ for (const width of [1280, 390]) {
     })
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
-    const example = page.getByRole('navigation', { name: 'DraftMatter website' }).getByRole('link', { name: 'Try now', exact: true })
+    const example = page.getByRole('link', { name: 'Try now', exact: true })
+    await expect(example).toHaveCount(1)
     await expect(example).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
     await expect(example).toBeInViewport()
     await expect(page.locator('.website-example-note')).toContainText('without an account')
-    await expect(page.locator('.website-example-note')).toContainText('available by invitation')
+    await expect(page.locator('.website-example-note')).toContainText('reload or close this tab')
+    await expect(page.locator('#alpha')).toContainText('available by invitation')
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://www.draftmatter.eu/')
     for (const [title, id] of [
       ['Legal notice', 'mentions-legales'],
