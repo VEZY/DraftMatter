@@ -189,6 +189,24 @@ test.describe('ordinary writing and portable figure files', () => {
     expect(Number(extent?.[1]) / Number(extent?.[2])).toBeCloseTo(3, 4)
   })
 
+  test('distinguishes the desktop example from an edited project ZIP', async ({ page }) => {
+    await page.goto('/demo')
+    const editor = page.locator('.structured-manuscript-editor .ProseMirror')
+    const transfer = page.locator('.example-transfer')
+    await expect(transfer.getByRole('link')).toHaveAttribute('href', 'draftmatter://open?example=inspectable-paper')
+    await expect(transfer.getByRole('button')).toHaveCount(0)
+    await editor.locator('p').first().click()
+    await page.keyboard.type('Test edits in this tab')
+    await transfer.getByRole('button', { name: 'Download edited project (.zip)' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Save project with figures and references' })
+    const downloadEvent = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Choose location…' }).click()
+    const file = await downloadEvent
+    const contents = storedZipFiles(await readFile(await file.path()))
+    expect(contents.get('complete-example.qmd')?.toString('utf8')).toContain('Test edits in this tab')
+    expect(contents.has('data/outcomes.csv')).toBe(true)
+  })
+
   test('downloads a complete example project with data, figures, references, and configuration', async ({ page }) => {
     await page.goto('/draft')
     await page.locator('.project-switcher').click()

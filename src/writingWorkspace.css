@@ -87,8 +87,8 @@
   .app-shell .topbar .review-toggle { font-size: 10px; }
 }
 @media (max-width: 560px) {
-  .app-shell .topbar { grid-template-columns: minmax(90px, 1fr) 34px auto; gap: 6px; padding-inline: 7px; }
-  .app-shell .topbar .wordmark, .app-shell .topbar .topbar-code-workspace, .app-shell .topbar .avatar { display: none; }
+  .app-shell .topbar { grid-template-columns: minmax(0, 1fr) 32px auto; gap: 6px; padding-inline: 7px; }
+  .app-shell .topbar .wordmark, .app-shell .topbar .avatar { display: none; }
   .app-shell .topbar .brand-block { gap: 5px; }
   .app-shell .topbar .project-switcher { max-width: 130px; padding-inline: 5px; }
   .app-shell .topbar .compact-tool { height: 30px; min-width: 30px; width: 30px; }

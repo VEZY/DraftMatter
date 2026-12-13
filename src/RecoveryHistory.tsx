@@ -104,7 +104,7 @@ function previewNode(node: ProseMirrorNode, key: string, depth = 0): ReactNode {
 export function RecoveryManuscriptPreview({ source, title }: { source: string; title?: string }) {
   const document = useMemo(() => parseStructuredManuscript(source).document, [source])
   return <article className="recovery-manuscript-preview" aria-label="Read-only manuscript preview">
-    {title && <h1>{title}</h1>}
+    {title && !(document.firstChild?.type.name === 'heading' && document.firstChild.textContent.trim() === title.trim()) && <h1>{title}</h1>}
     {previewNode(document, 'manuscript')}
   </article>
 }

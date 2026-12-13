@@ -156,7 +156,12 @@
 }
 .tour-practice { display: grid; gap: .55rem; margin-top: 1rem; padding: .8rem; background: #f3f6f3; border-radius: .5rem; font-size: .82rem; }
 .tour-practice label { display: flex; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
-.tour-practice fieldset { min-width: 0; max-height: 18vh; overflow: auto; border: 0; padding: 0; }
+.tour-practice fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.example-tour .zenodo-file-list { max-height: min(24dvh, 12rem); }
+.example-tour .zenodo-preview, .tour-practice > button { border: 1px solid #bdd0c5; background: white; font: 600 13px/1.35 system-ui, sans-serif; justify-content: center; padding: 8px; border-radius: 6px; color: #295442; }
+.example-tour[data-practice="true"] { width: min(460px, calc(100vw - 24px)); }
+.example-tour .tour-practice .zenodo-files p { margin: 6px 0; font-size: 13px; }
+.app-shell:has(.example-tour:is([data-step="blocks"], [data-step="setup"], [data-step="source"])) .execution-browser-boundary { display: none; }
 .example-tour { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .tour-inline-highlight { position: fixed; pointer-events: none; z-index: 60; border-radius: 3px; }
 
@@ -174,3 +179,42 @@
 .tour-preprint-dialog::backdrop { background: rgb(25 36 31 / 45%); }
 .tour-preprint-heading { display: flex; align-items: center; justify-content: space-between; padding: .5rem 1rem; border-bottom: 1px solid var(--line); }
 .tour-preprint-dialog iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+
+.example-tour .tour-controls { display: flex; align-items: center; gap: 4px; }
+.tour-controls select { cursor: pointer; border: 1px solid #bed3c9; border-radius: 6px; background: #fff; padding: 4px; color: #295442; font: 600 12px/1.35 system-ui, sans-serif; min-height: 30px; }
+.example-tour .tour-controls button { width: 30px; height: 30px; }
+.example-tour .tour-controls button:hover { background: #dcebe4; }
+.example-tour[data-minimized="true"] header [aria-expanded] svg { transform: rotate(180deg); }
+.example-tour[data-minimized="true"] > :is(footer, .example-tour-copy) { display: none; }
+.example-tour > footer .example-tour-skip { color: #475b51; }
+.example-tour .example-tour-copy p { color: #455b50; }
+.example-tour { display: flex; flex-direction: column; overflow: hidden; }
+.example-tour > :is(header, footer, .example-tour-progress) { flex-shrink: 0; }
+.example-tour-copy { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.example-tour .tour-practice { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.example-tour .tour-practice input[type="email"] { min-width: 0; flex: 1; }
+@media (max-width: 859px) {
+  .example-tour { width: min(390px, calc(100vw - 20px)); right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); max-height: 39dvh; }
+  .example-tour[data-practice="true"] { max-height: calc(100dvh - 26px); }
+  .example-tour > header { padding: 6px 10px; }
+  .example-tour > header > span { font-size: 10px; letter-spacing: .03em; gap: 4px; }
+  .example-tour-progress { padding: 0 10px; gap: 3px; }
+  .example-tour-copy { padding: 12px 14px; }
+  .example-tour-copy h2 { font-size: 20px; }
+  .example-tour-copy p { margin-top: 6px; font-size: 13px; line-height: 1.4; }
+  .example-tour > footer { padding: 7px 12px; }
+  .app-shell:has(.example-tour[data-practice="false"]) { padding-bottom: var(--tour-inset); }
+  .app-shell:has(.example-tour) :is(.code-workspace-backdrop, .recovery-backdrop) { bottom: var(--tour-inset); }
+  .app-shell:has(.example-tour) .recovery-browser-dialog { max-height: calc(100dvh - var(--tour-inset) - 16px); }
+  .app-shell:has(.example-tour) .recovery-browser-detail { min-height: 0; flex: 1; }
+  .app-shell:has(.example-tour) .recovery-browser-header { padding: 10px 12px; }
+  .app-shell:has(.example-tour) .recovery-preview-heading { padding: 8px; }
+  .app-shell:has(.example-tour) .recovery-browser-footer { padding: 6px 12px; }
+}
+@media (max-width: 520px) {
+  .app-shell:has(.example-tour:is([data-step="preview"], [data-step="changes"])) .recovery-browser-timeline { max-height: 76px; }
+  .app-shell:has(.example-tour) .recovery-browser-body { min-height: 0; }
+}
+@media (max-width: 360px) {
+  .example-tour > header > span svg { display: none; }
+}

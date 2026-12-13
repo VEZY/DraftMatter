@@ -45,6 +45,34 @@
   .floating-writing-toolbar-shell .format-toolbar .style-select { min-width: 98px; }
 }
 
+/* Draw a toolbar in the editor column on narrow displays. Floating preferences
+   remain intact for the next wide layout. */
+@media (max-width: 1120px) {
+  .app-shell .floating-writing-toolbar-shell[data-panel-open="true"],
+  .app-shell:has(.example-tour[data-tools="false"]) .floating-writing-toolbar-shell { display: none; }
+}
 @media (max-width: 700px) {
-  .floating-writing-toolbar-shell .toolbar-insert-menu { left: auto; right: 0; }
+  .app-shell .floating-toolbar-anchor { display: none; }
+  .app-shell .floating-writing-toolbar-shell {
+    position: sticky;
+    top: 0 !important;
+    left: auto !important;
+    width: 100%;
+    max-width: 100%;
+    z-index: 25;
+  }
+  .app-shell .floating-writing-toolbar-shell .floating-toolbar-drag,
+  .app-shell .floating-writing-toolbar-shell .floating-toolbar-position { display: none; }
+  .app-shell .floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar { width: 100%; max-width: none; border-radius: 0; overflow: visible; }
+  .app-shell .floating-writing-toolbar-shell .floating-toolbar-content { max-width: none; flex: 1; }
+  .app-shell .floating-writing-toolbar-shell .floating-toolbar-reveal { margin-top: 0; }
+  .app-shell .floating-writing-toolbar-shell .toolbar-insert-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: auto;
+    bottom: auto;
+    max-width: calc(100vw - 74px);
+    max-height: 42dvh;
+  }
 }

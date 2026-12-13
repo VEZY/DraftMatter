@@ -2425,6 +2425,8 @@ function equationNodeView(initialNode: ProseMirrorNode, view: EditorView, getPos
       updateObjectReferenceButton(references, view, equationLabel, numbered?.number ? `Equation ${numbered.number}` : 'display equation')
     }
     rendered.innerHTML = result.html
+    const display = rendered.querySelector<HTMLElement>('.katex-display')
+    if (display) display.tabIndex = 0
     rendered.hidden = Boolean(result.error)
     error.textContent = result.error ?? ''
     error.hidden = !result.error

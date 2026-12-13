@@ -1687,8 +1687,8 @@ button:disabled {
 .structured-publication-author-list > span:not(:last-child)::after { color: #9ca6a1; content: ','; margin-left: 1px; }
 .structured-publication-author-list strong { color: #35413b; font-weight: 650; }
 .structured-publication-author-list sup,
-.structured-publication-affiliations sup { color: #668071; font-size: 7px; font-weight: 750; line-height: 1; }
-.structured-author-orcid { border: 1px solid #cbd9d1; border-radius: 999px; color: #60806f; font-size: 6px; font-weight: 800; letter-spacing: .04em; margin-left: 3px; padding: 2px 3px 1px; }
+.structured-publication-affiliations sup { color: #42614e; font-size: 9px; font-weight: 750; line-height: 1; }
+.structured-author-orcid { border: 1px solid #cbd9d1; border-radius: 999px; color: #375d49; font-size: 9px; font-weight: 800; letter-spacing: .04em; margin-left: 3px; padding: 2px 3px 1px; }
 
 .structured-publication-affiliations {
   display: grid;
@@ -1698,7 +1698,7 @@ button:disabled {
   padding: 0 !important;
 }
 
-.structured-publication-affiliations li { align-items: baseline; color: #707b75; display: flex; font-size: 8.5px; gap: 5px; line-height: 1.45; }
+.structured-publication-affiliations li { align-items: baseline; color: #526158; display: flex; font-size: 11px; gap: 5px; line-height: 1.45; }
 
 .paper-title {
   color: #202824;
@@ -7715,7 +7715,7 @@ kbd {
   .quick-cite span { color: var(--green-pen); }
   .citation-picker { border-radius: 10px; }
   .picker-body { max-height: calc(100vh - 154px); }
-  .code-workspace-drawer { border-left: 0; width: 100vw; }
+  .code-workspace-drawer { border-left: 0; min-width: 0; width: 100vw; }
   .execution-cell-list { padding-left: 8px; padding-right: 8px; }
   .review-toggle {
     display: inline-flex;
@@ -7792,8 +7792,8 @@ kbd {
   min-width: 0;
 }
 
-.browser-execution-banner strong { font-size: 10px; }
-.browser-execution-banner small { color: #846d4e; font-size: 8.5px; line-height: 1.45; }
+.browser-execution-banner strong { font-size: 13px; }
+.browser-execution-banner small { color: #695539; font-size: 12px; line-height: 1.45; }
 .browser-execution-banner button,
 .browser-execution-banner > a {
   align-items: center;
@@ -7820,7 +7820,7 @@ kbd {
   color: #466052;
 }
 .browser-execution-banner.template .browser-execution-banner-icon { background: #dfebe4; color: #567566; }
-.browser-execution-banner.template small { color: #718078; }
+.browser-execution-banner.template small { color: #475f53; }
 .browser-execution-banner.template button { background: #577565; border-color: #577565; }
 
 .execution-browser-boundary {

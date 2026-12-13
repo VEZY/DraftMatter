@@ -2406,6 +2406,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const openInDesktopHref = executionBoundaryKind === 'shared-browser'
     ? desktopLaunchUrl(new URL(window.location.pathname, window.location.origin).href)
     : null
+  const demoInitialSource = useMemo(() => demoMode ? workingReviewSource(inspectableExample.source) : '', [demoMode])
+  const demoEdited = demoMode && builtInProject === 'inspectable-paper' && manuscriptSource !== demoInitialSource
   const resultDesktopHref = !desktopHost.available && builtInProject ? exampleDesktopUrl : openInDesktopHref
   const [desktopHandoffRequested, setDesktopHandoffRequested] = useState(false)
   const setupCells = executableCells.filter(isSetupCell)
@@ -7182,7 +7184,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         <main className="editor-area" ref={editorAreaRef}>
 
 
-          <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen} openOnTouch={!focusMode}>
+          <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen} openOnTouch={!focusMode}
+            panelOpen={leftPanelOpen && !focusMode}>
             <label className="style-select">
               <span className="visually-hidden">Block style</span>
               <select
@@ -7261,7 +7264,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <section className={`browser-execution-banner ${executionBoundaryKind}`} role="note" aria-label={executionBoundaryKind === 'template' ? 'Example execution requires a project copy' : 'Code execution unavailable in the current document'}>
                 <span className="browser-execution-banner-icon"><Icon name={executionBoundaryKind === 'template' ? 'spark' : 'eye'} size={17} /></span>
                 {executionBoundaryKind === 'template' ? <span>
-                  <strong>{demoMode ? 'Precomputed example' : 'Template example'}</strong><small>{demoMode ? 'Edit the text and try citations. Figures and results are precomputed; code execution is disabled.' : 'Make a project copy to edit or run code.'}</small>
+                  <strong>{demoMode ? 'Precomputed example' : 'Template example'}</strong><small>{demoMode ? demoEdited ? 'The desktop app opens the original example or your existing local copy. Download a ZIP to keep the edits in this tab.' : 'Edit freely here. Open the example on desktop to run the code.' : 'Make a project copy to edit or run code.'}</small>
                 </span> : executionBoundaryKind === 'shared-desktop' ? <span>
                   <strong>Local copy required</strong><small>Create a project copy before running code.</small>
                 </span> : executionBoundaryKind === 'shared-browser' ? <span>
@@ -7272,7 +7275,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {executionBoundaryKind === 'template'
                   ? desktopHost.available
                     ? <button type="button" onClick={beginLocalExecutionCopy}>Make project copy</button>
-                    : <a href={exampleDesktopUrl}>Open example in desktop app</a>
+                    : <div className="example-transfer">
+                        <a href={exampleDesktopUrl}>Open example in desktop app</a>
+                        {demoEdited && <button type="button" onClick={() => download('reviewed')}>Download edited project (.zip)</button>}
+                      </div>
                   : executionBoundaryKind === 'shared-desktop'
                     ? <button type="button" onClick={beginLocalExecutionCopy}>Create local copy</button>
                     : executionBoundaryKind === 'shared-browser' && openInDesktopHref
@@ -7623,7 +7629,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                     <strong>Your copy keeps the full example manuscript, data, figures, and references</strong>
                     {desktopHost.available
                       ? <button className="execution-browser-primary-action" onClick={beginLocalExecutionCopy}>Make project copy…</button>
-                      : <><a className="execution-browser-primary-action" href={exampleDesktopUrl}>Open example in desktop app</a><button onClick={() => download('reviewed')}>Download project source</button><p className="execution-browser-transfer"><Icon name="download" size={13} /> Open the downloaded source in DraftMatter desktop and save it as a project before running code.</p></>}
+                      : <><a className="execution-browser-primary-action" href={exampleDesktopUrl}>Open example in desktop app</a><button onClick={() => download('reviewed')}>Download project source</button><p className="execution-browser-transfer"><Icon name="download" size={13} /> The ZIP includes this tab’s manuscript, references, figures and data. The desktop link opens the original example or your existing local copy.</p></>}
                   </> : executionBoundaryKind === 'shared-desktop' ? <>
                     <strong>Choose how to keep the local execution copy</strong>
                     <button className="execution-browser-primary-action" onClick={beginLocalExecutionCopy}>Create local project…</button>
@@ -8611,7 +8617,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         </div>
       )}
 
-      {exampleTourOpen && <ExampleTour browserDemo={demoMode} projectFiles={completeExampleProjectFiles.map(file => file.path)} renderPublication={async () => {
+      {exampleTourOpen && <ExampleTour browserDemo={demoMode} projectFiles={[...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }]}
+        manuscript={manuscriptSource} renderPublication={async () => {
         const projection = projectCurrentManuscriptSource(manuscriptSource, draft, structuredMode, 'final')
         if (!projection.ok) throw new Error('Resolve overlapping suggestions before previewing the preprint.')
         const [assets, formatted] = await Promise.all([readPublicationAssets(projection.source), preparePublicationCitations(projection.source, citations, citationStyle, citationLocale)])

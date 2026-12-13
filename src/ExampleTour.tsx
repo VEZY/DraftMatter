@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { renderPreprintHeader } from './preprintHeader'
-import { PublicationFrame } from './PublicationFrame'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { PreprintPreview } from './PreprintPreview'
 import { PublicationFileSelection } from './ZenodoSandboxDialog'
 import { Icon } from './Icon'
+import { describePublicationFiles } from './zenodoProjectFiles'
 import './exampleTour.css'
 
 export type TourPanel = 'insert' | 'find' | 'files' | 'copy' | 'setup' | 'blocks' | 'source' | 'result' | 'focus' | 'history' | 'preview' | 'changes' | 'table-edit' | 'table-source' | 'table-reference' | 'export' | 'tracking' | 'suggestion'
@@ -18,7 +18,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Explore this paper',
     detail: 'Explore writing, citations, figures, tables, equations, and review in one manuscript. Code is optional; you can write a complete paper without running it.',
-    demoDetail: 'Why do the two percentages in the abstract differ? Click either number to inspect its calculation. The results table and figure show what changed when the original authors helped.',
+    demoDetail: 'Follow a result from the abstract back to its data and code. Use the chapter menu to jump straight to review, calculations or publication.',
     target: '.structured-manuscript',
   },
   {
@@ -112,7 +112,7 @@ const steps: ReadonlyArray<{
   {
     title: 'Preview an earlier draft',
     detail: 'This example version uses a shorter opening sentence in the abstract. Preview shows how the manuscript read at that point.',
-    panel: 'preview', target: '.recovery-manuscript-preview',
+    panel: 'preview', target: '.recovery-preview-content[role="tabpanel"]',
   },
   {
     title: 'Compare the two versions',
@@ -193,38 +193,54 @@ const steps: ReadonlyArray<{
   },
   {
     title: 'Choose the files to publish',
-    detail: 'HTML and PDF accompany the preprint. Review the project files below to decide what readers can download and rerun. In a real deposit, publishing makes the selected files public and returns a DOI.',
+    detail: 'Zenodo publishes the HTML and PDF with a DOI. Choose the files readers can download to rerun the analysis.',
     target: '.tour-publication-files',
   },
 ]
 
-export function ExampleTour({ onClose, browserDemo = false, projectFiles = [], renderPublication, onPanel }: { onClose: () => void; browserDemo?: boolean; projectFiles?: string[]; renderPublication?: () => Promise<string>; onPanel?: (panel?: TourPanel) => void }) {
+const chapters = [
+  { title: 'Write', start: 0 },
+  { title: 'Review', start: steps.findIndex(step => step.target === '.review-controls') },
+  { title: 'Compute', start: steps.findIndex(step => step.target === '.topbar-code-workspace') },
+  { title: 'Publish', start: steps.findIndex(step => step.target === '.collaboration-toggle') },
+]
+
+export function ExampleTour({ onClose, browserDemo = false, projectFiles = [], manuscript = '', renderPublication, onPanel }: { onClose: () => void; browserDemo?: boolean; projectFiles?: { path: string; content: string }[]; manuscript?: string; renderPublication?: () => Promise<string>; onPanel?: (panel?: TourPanel) => void }) {
   const [index, setIndex] = useState(0)
   const step = steps[index]
+  const [minimized, setMinimized] = useState(false)
+  const card = useRef<HTMLElement>(null)
+  const chapter = chapters.filter(item => item.start <= index).at(-1)!
+  const practice = step.target.startsWith('.tour-')
+  const writingTools = step.target.startsWith('.toolbar-')
+  useLayoutEffect(() => {
+    const element = card.current
+    const shell = element?.closest<HTMLElement>('.app-shell')
+    if (!element || !shell) return
+    const measure = () => shell.style.setProperty('--tour-inset', (element.offsetHeight + 20) + 'px')
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(element)
+    return () => { observer?.disconnect(); shell.style.removeProperty('--tour-inset') }
+  }, [])
+
+  useLayoutEffect(() => {
+    const copy = card.current?.querySelector('.example-tour-copy')
+    if (copy) copy.scrollTop = 0
+  }, [step])
 
   const [email, setEmail] = useState('camille@example.org')
   const [role, setRole] = useState('Editor')
   const [invited, setInvited] = useState(false)
+  const showFiles = step.target === '.tour-publication-files'
+  const choices = useMemo(() => {
+    if (!showFiles) return []
+    const encoder = new TextEncoder()
+    const files = [...projectFiles, { path: 'paper.qmd', content: manuscript }]
+    return describePublicationFiles(new Map(files.map(({ path, content }) =>
+      [path, { size: encoder.encode(content).byteLength, read: async () => content }])), 'paper.qmd', manuscript)
+  }, [showFiles, projectFiles, manuscript])
   const [excluded, setExcluded] = useState(new Set<string>())
-  const [preview, setPreview] = useState('')
-  const previewDialog = useRef<HTMLDialogElement>(null)
-  const [rendering, setRendering] = useState(false)
-  const [previewError, setPreviewError] = useState('')
-  const previewPublication = async () => {
-    if (!renderPublication) return
-    setRendering(true)
-    setPreviewError('')
-    try {
-      const [html, response] = await Promise.all([renderPublication(), fetch(import.meta.env.BASE_URL + 'draftmatter-pencil-lockup.svg')])
-      if (!response.ok) throw new Error('Could not load the preprint logo.')
-      const logoSource = await response.text()
-      const logo = btoa(Array.from(new TextEncoder().encode(logoSource), byte => String.fromCharCode(byte)).join(''))
-      setPreview(renderPreprintHeader(html, logo, 1))
-      previewDialog.current?.showModal()
-    }
-    catch (error) { setPreviewError(error instanceof Error ? error.message : 'Could not render the manuscript.') }
-    finally { setRendering(false) }
-  }
   const panelRef = useRef(onPanel)
   panelRef.current = onPanel
   useEffect(() => {
@@ -263,19 +279,32 @@ export function ExampleTour({ onClose, browserDemo = false, projectFiles = [], r
       highlighted?.classList.remove('example-tour-target')
       highlighted = target
       target.classList.add('example-tour-target')
-      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      if (!card.current?.contains(target)) {
+        const center = ['result', 'table-edit', 'table-source', 'blocks', 'source'].includes(step.panel ?? '')
+        target.scrollIntoView?.({ block: center ? 'center' : 'nearest', inline: 'nearest' })
+      }
     }
     highlight()
     const observer = new MutationObserver(highlight)
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
     return () => { observer.disconnect(); highlighted?.classList.remove('example-tour-target') }
-  }, [step])
+  }, [step, minimized])
 
   return (
-    <aside className={'example-tour' + (['source', 'blocks', 'setup', 'copy'].includes(step.panel ?? '') ? ' beside-code' : '')} aria-labelledby="example-tour-title" aria-live="polite">
+    <aside ref={card} data-practice={practice} data-tools={writingTools} data-minimized={minimized}
+      data-step={step.panel} className={'example-tour' + (['source', 'blocks', 'setup', 'copy'].includes(step.panel ?? '') ? ' beside-code' : '')} aria-labelledby="example-tour-title" aria-live="polite">
       <header>
         <span><Icon name="spark" size={14} />Guided tour · {index + 1} of {steps.length}</span>
-        <button onClick={onClose} aria-label="Skip guided tour"><Icon name="close" size={15} /></button>
+        <div className="tour-controls">
+          <select aria-label="Tour chapter" value={chapter.start} onChange={event => {
+            setIndex(Number(event.target.value))
+            setMinimized(false)
+          }}>
+            {chapters.map(item => <option key={item.start} value={item.start}>{item.title}</option>)}
+          </select>
+          <button type="button" aria-expanded={!minimized} aria-label={minimized ? 'Expand tour' : 'Minimize tour'} onClick={() => setMinimized(value => !value)}><Icon name="chevronDown" size={16} /></button>
+          <button onClick={onClose} aria-label="Skip guided tour"><Icon name="close" size={15} /></button>
+        </div>
       </header>
       <div className="example-tour-progress" aria-hidden="true">
         {steps.map((item, stepIndex) => <span className={stepIndex <= index ? 'current' : ''} key={item.title} />)}
@@ -292,14 +321,8 @@ export function ExampleTour({ onClose, browserDemo = false, projectFiles = [], r
         </form>}
         {step.target === '.tour-zenodo-connect' && <div className="tour-zenodo-connect tour-practice"><small>Practice deposit</small><button onClick={() => setIndex(index + 1)}>Simulate Zenodo authorization</button></div>}
         {step.target === '.tour-publication-files' && <div className="tour-publication-files tour-practice"><small>Practice deposit · no files are uploaded</small>
-          <PublicationFileSelection files={['paper.qmd', 'references.json', ...projectFiles].map(path => ({ path, hint: '' }))} excluded={excluded} setExcluded={setExcluded} busy={rendering} />
-          <button disabled={rendering} onClick={() => void previewPublication()}>{rendering ? 'Rendering manuscript…' : 'Preview publication'}</button>
-          {preview && <small role="status">Practice complete. A real deposit provides a DOI and a public Zenodo record.</small>}
-          <dialog ref={previewDialog} className="tour-preprint-dialog" aria-label="Preprint preview">
-            <div className="tour-preprint-heading"><strong>Preprint preview</strong><button onClick={() => previewDialog.current?.close()} aria-label="Close preview"><Icon name="close" /></button></div>
-            {preview && <PublicationFrame source={preview} title="Practice preprint preview" />}
-          </dialog>
-          {previewError && <small role="alert">{previewError}</small>}
+          <PublicationFileSelection practice files={choices} excluded={excluded} setExcluded={setExcluded} busy={false} />
+          {renderPublication && <PreprintPreview renderPublication={renderPublication} version={1} mode="practice" />}
         </div>}
       </div>
       <footer>

@@ -65,9 +65,10 @@ interface DragState {
   previous: WritingToolbarPreferences
 }
 
-export function FloatingWritingToolbar({ children, expanded = false, openOnTouch = true }: {
+export function FloatingWritingToolbar({ children, expanded = false, openOnTouch = true, panelOpen = false }: {
   children: ReactNode
   expanded?: boolean
+  panelOpen?: boolean
   openOnTouch?: boolean
 }) {
   const [preferences, setPreferences] = useState(() => {
@@ -112,6 +113,17 @@ export function FloatingWritingToolbar({ children, expanded = false, openOnTouch
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
   }, [])
+
+  // Insert can wrap onto a new row on phones, or move when the toolbar is dragged.
+  // Align it to its trigger, shifting only enough to keep the menu on screen.
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const menu = toolbarRef.current?.querySelector<HTMLElement>('.toolbar-insert-menu')
+    if (!menu?.parentElement) return
+    const left = menu.parentElement.getBoundingClientRect().left
+    const rightEdge = document.documentElement.clientWidth - EDGE - menu.offsetWidth
+    menu.style.left = (Math.max(EDGE, Math.min(left, rightEdge)) - left) + 'px'
+  }, [children, expanded, position.x, viewport.width, viewport.toolbarWidth])
 
   useEffect(() => {
     if (dragging) return
@@ -183,6 +195,7 @@ export function FloatingWritingToolbar({ children, expanded = false, openOnTouch
       className="floating-writing-toolbar-shell"
       ref={shellRef}
       data-visible={visible}
+      data-panel-open={panelOpen}
       data-pinned={preferences.pinned}
       data-dock={preferences.dock}
       data-dragging={dragging}
