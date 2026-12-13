@@ -7792,8 +7792,8 @@ kbd {
   min-width: 0;
 }
 
-.browser-execution-banner strong { font-size: 13px; }
-.browser-execution-banner small { color: #695539; font-size: 12px; line-height: 1.45; }
+.browser-execution-banner strong { font-size: 13px; line-height: 18px; }
+.browser-execution-banner small { color: #695539; font-size: 12px; line-height: 17px; }
 .browser-execution-banner button,
 .browser-execution-banner > a {
   align-items: center;

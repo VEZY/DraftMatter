@@ -1,7 +1,10 @@
 /* Keep the paper and the action finder ahead of project machinery. */
 .app-shell .topbar { grid-template-columns: minmax(240px, 1fr) minmax(210px, 320px) minmax(240px, 1fr); column-gap: 24px; }
 .app-shell .topbar .brand-block { gap: 10px; }
-.app-shell .topbar .project-switcher { max-width: 245px; }
+.app-shell .topbar .project-switcher-wrap { min-width: 0; }
+.app-shell .topbar .project-switcher-wrap .project-switcher { max-width: 100%; }
+.app-shell .topbar .project-switcher-wrap .project-switcher > svg { flex-shrink: 0; }
+.app-shell .topbar .project-switcher-wrap { max-width: 245px; }
 .app-shell .topbar .project-dot.saving { background: #b5954a; animation: none; }
 .app-shell .topbar .project-dot.error, .app-shell .topbar .project-dot.conflict, .app-shell .topbar .project-dot.checkpoint-needed { background: #b57b4b; }
 .app-shell .topbar .writing-command { align-items: center; background: #f2f1ec; border: 1px solid var(--workspace-divider); border-radius: 8px; box-shadow: none; color: var(--lead); cursor: pointer; display: flex; font-family: inherit; gap: 10px; height: 37px; justify-content: flex-start; min-width: 0; padding: 0 12px; width: 100%; }
@@ -76,13 +79,14 @@
 @media (max-width: 1200px) {
   .app-shell .topbar { grid-template-columns: minmax(190px, 1fr) minmax(180px, 260px) auto; column-gap: 16px; }
   .app-shell .topbar .wordmark > span:last-child { display: none; }
-  .app-shell .topbar .project-switcher { max-width: 215px; }
+  .app-shell .topbar .project-switcher-wrap { max-width: 215px; }
 }
 @media (max-width: 800px) {
   .app-shell .topbar { grid-template-columns: minmax(140px, 1fr) 38px auto; column-gap: 8px; }
   .app-shell .topbar .writing-command { display: flex; justify-content: center; padding: 0; }
   .app-shell .topbar .writing-command-label, .app-shell .topbar .writing-command .shortcut { display: none; }
-  .app-shell .topbar .project-switcher { display: flex; max-width: 175px; }
+  .app-shell .topbar .project-switcher-wrap { max-width: 175px; }
+  .app-shell .topbar .project-switcher { display: flex; }
   .app-shell .topbar .topbar-actions { gap: 6px; }
   .app-shell .topbar .review-toggle { font-size: 10px; }
 }
@@ -90,7 +94,7 @@
   .app-shell .topbar { grid-template-columns: minmax(0, 1fr) 32px auto; gap: 6px; padding-inline: 7px; }
   .app-shell .topbar .wordmark, .app-shell .topbar .avatar { display: none; }
   .app-shell .topbar .brand-block { gap: 5px; }
-  .app-shell .topbar .project-switcher { max-width: 130px; padding-inline: 5px; }
+  .app-shell .topbar .project-switcher { padding-inline: 5px; }
   .app-shell .topbar .compact-tool { height: 30px; min-width: 30px; width: 30px; }
   .app-shell .topbar .topbar-run-cells .compact-tool { height: 28px; }
   .app-shell .topbar .run-cells-scope { min-width: 21px; width: 21px; }

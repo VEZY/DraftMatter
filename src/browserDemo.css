@@ -95,7 +95,6 @@
   .app-shell .execution-cell-row .managed-code-source { max-height: 34dvh; overflow: auto; }
   .app-shell .topbar .writing-command { position: relative; z-index: 1; }
   .app-shell .topbar .project-switcher { overflow: hidden; }
-  .app-shell .topbar .brand-block { overflow: clip; }
-  .app-shell .topbar .brand-block:has([aria-expanded="true"]) { overflow: visible; }
+  .app-shell .topbar .brand-block { overflow: visible; }
   .app-shell .code-workspace-drawer :is(.execution-cell-row, .managed-code-source, .code-workspace-scroll) { min-width: 0; max-width: 100%; }
 }

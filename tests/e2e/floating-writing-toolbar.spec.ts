@@ -91,7 +91,17 @@ test('drags and docks within the window without changing the manuscript, keeping
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
   await page.setViewportSize({ width: 840, height: 600 })
+  // Below the sidebar breakpoint, navigation overlays the manuscript.
+  await expect(shell(page)).toBeHidden()
+  await page.getByRole('button', { name: 'Hide navigation panel' }).click()
+  await expect(shell(page)).toBeVisible()
+  await expect(shell(page)).toHaveAttribute('data-dock', 'right')
   await assertWithinWindow(page)
+  const [project, finder] = await Promise.all([
+    page.locator('.project-switcher').boundingBox(),
+    page.locator('.writing-command').boundingBox(),
+  ])
+  expect(project!.x + project!.width).toBeLessThanOrEqual(finder!.x)
   expect(await savedSource(page)).toBe(source)
 })
 
