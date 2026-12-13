@@ -94,6 +94,7 @@ describe('rendered portable citation acquisition', () => {
     const search = container.querySelector<HTMLInputElement>('input[aria-label="Search citation sources"]')!
     await enter(search, 'vezy et al. 2020 DynACof')
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 480)) })
+    await act(async () => container.querySelector<HTMLButtonElement>('.search-crossref')!.click())
     await act(async () => container.querySelector<HTMLButtonElement>('.crossref-result')!.click())
   }
 
@@ -104,6 +105,7 @@ describe('rendered portable citation acquisition', () => {
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true })))
     await enter(container.querySelector<HTMLInputElement>('input[aria-label="Search citation sources"]')!, 'DynACof')
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)) })
+    await act(async () => container.querySelector<HTMLButtonElement>('.search-crossref')!.click())
     expect(desktopHost.searchCrossref).toHaveBeenCalled()
     expect(container.querySelector('.crossref-result')).toBeNull()
     await act(async () => finish({ items: [{ itemKey: 'LOCAL', version: 1, itemType: 'journalArticle', title: 'DynACof methods',

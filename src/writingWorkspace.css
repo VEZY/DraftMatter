@@ -226,14 +226,21 @@
 .floating-writing-toolbar-shell .toolbar-insert-menu small { color: #596b60; font-size: 10px; }
 .floating-writing-toolbar-shell .toolbar-insert-menu strong { font-size: 11px; }
 
-.modal-backdrop.citation-backdrop { align-items: center; padding: 12px; box-sizing: border-box; }
-.citation-backdrop .citation-picker { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); width: min(600px, 100%); }
+.modal-backdrop.citation-backdrop { align-items: flex-start; padding: max(12px, calc(50dvh - 320px)) 12px 12px; box-sizing: border-box; }
+.citation-backdrop .citation-picker { display: flex; flex-direction: column; max-height: min(640px, calc(100dvh - 24px)); width: min(600px, 100%); }
 .citation-picker > * { flex: 0 0 auto; }
 .citation-picker .picker-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
 .citation-picker .citation-picked { max-height: 14dvh; overflow-y: auto; }
 .citation-picker .scholar-handoff { justify-content: flex-start; background: transparent; border: 0; padding: 4px 8px; }
 /* Keep the search field and the first result stationary as libraries respond. */
-.citation-backdrop .citation-picker { height: min(640px, calc(100dvh - 24px)); }
+.citation-search-scope { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; background: #f5f8f6; color: #485e51; font-size: 12px; line-height: 1.4; }
+.citation-search-scope .search-crossref { flex: none; font-size: 12px; color: #245c43; padding: 7px 10px; }
+@media (max-width: 480px) {
+  .citation-backdrop .citation-picker .picker-search input { font-size: 16px; }
+  .citation-picker .picker-footer .confirm-citation, .citation-picker .scholar-handoff button { font-size: 12px; min-height: 34px; }
+  .citation-picker .picker-footer { flex-wrap: wrap; }
+  .citation-search-scope { padding: 6px 10px; font-size: 11px; }
+}
 .citation-picker .picker-search { padding: 12px 16px; gap: 12px; }
 .citation-picker .picker-close { display: grid; place-items: center; padding: 6px; border: 0; background: transparent; color: var(--ink-muted); box-shadow: none; }
 .citation-picker .picker-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; }

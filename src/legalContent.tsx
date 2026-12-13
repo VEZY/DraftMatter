@@ -80,7 +80,7 @@ function PrivacyPolicy({ configuration }: { configuration: LegalConfiguration })
     </section>
     <section aria-labelledby="privacy-external">
       <h2 id="privacy-external">External features and AI assistants</h2>
-      <p>Features you choose may contact services separate from DraftMatter’s hosting. An online reference search sends its query or DOI to Crossref; opening a DOI or another link contacts the corresponding website. Connecting Zotero Desktop queries its local library. These services have their own policies.</p>
+      <p>Features you choose may contact services separate from DraftMatter’s hosting. Typing in Cite searches locally. Choosing Search Crossref or requesting a DOI lookup sends the query or DOI to Crossref. Opening a DOI or another link contacts the corresponding website. Connecting Zotero Desktop queries its local library. These services have their own policies.</p>
       <p>AI assistants are optional and configured by you. Project permissions can restrict their access within DraftMatter. An authorised assistant may read accessible content and transmit it to its model provider according to its configuration and terms. Check those terms before granting access to confidential manuscripts or data.</p>
     </section>
     <section aria-labelledby="privacy-retention">

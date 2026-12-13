@@ -2187,51 +2187,43 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
   }, [citationQuery, citationSearchOpen, zoteroRefreshRevision])
 
+  const citationWasOpen = useRef(false)
   useEffect(() => {
     const session = crossrefSessionRef.current!
+    setCrossrefResultQuery(null)
+    setCrossrefCandidates([])
+    setCrossrefState(desktopHost.available ? 'idle' : 'desktop-only')
+    setCrossrefDiagnostics([])
     if (!citationSearchOpen) {
-      session.cancel()
-      setCrossrefResultQuery(null)
       setZoteroResultQuery(null)
-      setCrossrefCandidates([])
       setStagedCitationRecords([])
-      setCrossrefState('idle')
-      return
+      if (active && citationWasOpen.current) structuredEditorRef.current?.focus()
     }
-    if (!desktopHost.available) {
-      setCrossrefCandidates([])
-      setCrossrefState('desktop-only')
-      return
-    }
-    if (citationQuery.trim().length < 2) {
-      session.cancel()
-      setCrossrefCandidates([])
-      setCrossrefDiagnostics([])
-      setCrossrefState('idle')
-      return
-    }
+    citationWasOpen.current = citationSearchOpen
+    return () => session.cancel()
+  }, [active, citationQuery, citationSearchOpen])
 
-    let disposed = false
-    const timeout = window.setTimeout(async () => {
-      setCrossrefState('searching')
-      const result = await session.search(citationQuery)
-      if (disposed || result.stale) return
-      setCrossrefResultQuery(citationQuery)
-      setCrossrefCandidates(result.candidates)
-      setCrossrefDiagnostics(result.diagnostics)
-      setCrossrefState(result.diagnostics.some((diagnostic) => diagnostic.code !== 'crossref-empty') ? 'unavailable' : 'available')
-    }, 420)
-
-    return () => {
-      disposed = true
-      window.clearTimeout(timeout)
-      session.cancel()
-    }
-  }, [citationQuery, citationSearchOpen])
+  const searchCrossref = async () => {
+    if (!desktopHost.available || citationQuery.trim().length < 2 || crossrefState === 'searching') return
+    setCrossrefState('searching')
+    const result = await crossrefSessionRef.current!.search(citationQuery)
+    if (result.stale) return
+    setCrossrefResultQuery(citationQuery)
+    setCrossrefCandidates(result.candidates)
+    setCrossrefDiagnostics(result.diagnostics)
+    setCrossrefState(result.diagnostics.some((diagnostic) => diagnostic.code !== 'crossref-empty') ? 'unavailable' : 'available')
+  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!active) return
+      if (citationSearchOpen) {
+        if (event.key === 'Escape' && !event.isComposing && !citationAcquisitionRunningRef.current) {
+          event.preventDefault()
+          setCitationSearchOpen(false)
+        }
+        return
+      }
       if (recoveryOpen) {
         if (event.key === 'Escape') setRecoveryOpen(false)
         return
@@ -2294,7 +2286,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [active, canRedo, canUndo, draft, executionTrustBusy, juliaPackageBusy, pendingProject, projectBusy, awaitingDesktopLaunch, structuredMode, structuredCitationSelection, findOpen, manuscriptFileActive, recoveryOpen])
+  }, [active, canRedo, canUndo, draft, executionTrustBusy, juliaPackageBusy, pendingProject, projectBusy, awaitingDesktopLaunch, structuredMode, structuredCitationSelection, findOpen, manuscriptFileActive, recoveryOpen, citationSearchOpen])
 
   useEffect(() => {
     if (!commandOpen) return
@@ -8260,12 +8252,26 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             role="dialog"
             aria-modal="true"
             aria-label="Insert citation"
+            onKeyDown={event => {
+              if (event.key !== 'Tab') return
+              const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+                'input:not(:disabled), textarea:not(:disabled), button:not(:disabled), select:not(:disabled), summary, a[href]',
+              )).filter(el => el.tabIndex >= 0 && el.getClientRects().length)
+              const first = controls[0], last = controls.at(-1)
+              if (event.shiftKey ? event.target === first : event.target === last) {
+                event.preventDefault()
+                ;(event.shiftKey ? last : first)?.focus()
+              }
+            }}
           >
             <div className="picker-search"><Icon name="search" /><input
               autoFocus
               value={citationQuery}
+              spellCheck={false}
+              autoComplete="off"
               onChange={(event) => { setCitationQuery(event.target.value); setCitationActiveIndex(0) }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
                 if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                   event.preventDefault()
                   confirmCitationPicker()
@@ -8284,9 +8290,16 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               placeholder="Search authors, titles, years, or DOI…"
               aria-label="Search citation sources"
               aria-activedescendant={pickerResults[citationActiveIndex] ? `citation-result-${pickerResults[citationActiveIndex].citekey}` : undefined}
-            /><button className="picker-close" aria-label="Close citation search" onClick={() => setCitationSearchOpen(false)}><Icon name="close" size={16} /></button></div>
+            /><button className="picker-close" aria-label="Close citation search" disabled={citationAcquisitionState === 'saving'} onClick={() => setCitationSearchOpen(false)}><Icon name="close" size={16} /></button></div>
+            {desktopHost.available && <div className="citation-search-scope">
+              <span id="citation-search-scope">Searching locally · Search Crossref to send your query online.</span>
+              <button type="button" className="search-crossref" aria-describedby="citation-search-scope"
+                onClick={() => void searchCrossref()} disabled={citationQuery.trim().length < 2 || crossrefState === 'searching' || doiLookupState === 'resolving'}>
+                {crossrefState === 'searching' ? 'Searching…' : 'Search Crossref'}
+              </button>
+            </div>}
             <div className="picker-body">
-              {citationResults.length > 0 && <div className="citation-source-group"><span>Local, project & Zotero</span><small>{citationResults.length}</small></div>}
+              {citationResults.length > 0 && <div className="citation-source-group"><span>{desktopHost.available ? 'Local, project & Zotero' : 'Project sources'}</span><small>{citationResults.length}</small></div>}
               {citationResults.map((record) => {
                 const isCited = citationPickerItems.some((item) => item.citekey === record.citekey)
                 const isActive = citationResults[citationActiveIndex]?.citekey === record.citekey
@@ -8327,9 +8340,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   </button>
                 )
               })}
-              {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms, open Zotero, search Crossref, or import a bibliography file.</p></div>}
+              {!pickerResults.length && crossrefState !== 'searching' && <div className="citation-empty"><Icon name="search" size={21} /><strong>No matching sources</strong><p>Try fewer terms or import a bibliography file.</p></div>}
               {zoteroState === 'unavailable' && <small>Zotero unavailable · cached sources shown</small>}
-              {crossrefState === 'unavailable' && <small>Crossref unavailable</small>}
+              {crossrefState === 'unavailable' && <small role="status">Crossref unavailable</small>}
+              {crossrefState === 'available' && zoteroResultQuery === citationQuery && !crossrefRecords.length && <small role="status">No additional matches on Crossref</small>}
               <details className="citation-import-options"><summary>Import a DOI or bibliography file</summary>
               <div className="citation-intake-box">
                 <div className="citation-intake-heading"><span><Icon name="download" size={13} /><strong>Paste or drop a citation</strong></span><button onClick={() => bibliographyInputRef.current?.click()}>Choose file…</button></div>
@@ -8356,7 +8370,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   </div>
                   {citationIntakePreview.diagnostics.length > 0 && <div className="citation-preview-diagnostics">{citationIntakePreview.diagnostics.map((diagnostic) => <p className={diagnostic.level} key={diagnostic.code}><i />{diagnostic.message}</p>)}</div>}
                   {citationIntakePreview.doi && (
-                    <div className="citation-doi-preview"><span className="source-icon">D</span><span><strong>{citationIntakePreview.doi}</strong><small>{citationIntakePreview.records.length ? 'Metadata resolved through Crossref; review the record below.' : 'Metadata has not been resolved; this DOI remains available to retry.'}</small></span><button onClick={() => void resolveCitationDoi()} disabled={doiLookupState === 'resolving'}>{doiLookupState === 'resolving' ? 'Resolving…' : citationIntakePreview.records.length ? 'Resolve again' : 'Retry lookup'}</button></div>
+                    <div className="citation-doi-preview"><span className="source-icon">D</span><span><strong>{citationIntakePreview.doi}</strong><small>{citationIntakePreview.records.length ? 'Metadata resolved through Crossref; review the record below.' : 'Look up this DOI to request metadata from Crossref.'}</small></span><button onClick={() => void resolveCitationDoi()} disabled={doiLookupState === 'resolving' || crossrefState === 'searching'}>{doiLookupState === 'resolving' ? 'Resolving…' : citationIntakePreview.records.length ? 'Resolve again' : 'Look up on Crossref'}</button></div>
                   )}
                   {citationIntakePreview.records.length > 0 && (
                     <>

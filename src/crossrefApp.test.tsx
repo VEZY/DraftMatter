@@ -57,6 +57,8 @@ describe('rendered Crossref citation search', () => {
     await enter(search, 'vezy et al. 2020 DynACof')
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 480)) })
 
+    expect(desktopHost.searchCrossref).not.toHaveBeenCalled()
+    await act(async () => container.querySelector<HTMLButtonElement>('.search-crossref')!.click())
     expect(container.querySelector('.citation-source-group.crossref')?.textContent).toContain('Crossref scholarly search')
     const result = container.querySelector<HTMLButtonElement>('.crossref-result')!
     expect(result.textContent).toContain('DynACof')
@@ -79,7 +81,8 @@ describe('rendered Crossref citation search', () => {
     await act(async () => intake.dispatchEvent(paste))
 
     expect(container.querySelector('.citation-doi-preview')?.textContent).toContain(dynacof.doi)
-    const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry lookup')!
+    expect(desktopHost.searchCrossref).not.toHaveBeenCalled()
+    const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Look up on Crossref')!
     await act(async () => {
       retry.click()
       await new Promise((resolve) => window.setTimeout(resolve, 0))
