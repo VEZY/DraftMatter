@@ -1,4 +1,4 @@
-import { createDeposit, PublicationInputError } from './deposit.mjs'
+import { createDeposit, previousPublication, PublicationInputError } from './deposit.mjs'
 // The sandbox and every authenticated request destination are fixed here.
 import { randomBytes } from 'node:crypto'
 import { stampPreprint, renderPdf } from './render.mjs'
@@ -34,6 +34,8 @@ export function sandboxPublisher({ localOrigin, readerOrigin, clientId, clientSe
     let session = sessions.get(cookie)
     try {
       if (url.pathname === '/api/zenodo/status' && req.method === 'GET') return send(200, { connected: Boolean(session?.token) })
+      if (url.pathname === '/api/zenodo/previous' && req.method === 'GET')
+        return send(200, await previousPublication({ doi: url.searchParams.get('doi'), request }))
       if (url.pathname === '/api/zenodo/connect' && req.method === 'POST') {
         if (!clientId || !clientSecret) return send(503, { error: 'Configure the Zenodo Sandbox OAuth application first.' })
         if (!session) {

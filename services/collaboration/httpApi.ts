@@ -24,7 +24,7 @@ type WorkspaceApi = Pick<PostgresWorkspaceService,
   & Partial<Pick<PostgresWorkspaceService, 'accountIdentity' | 'authorProfile' | 'saveAuthorProfile' | 'searchAuthors' | 'publicAuthor' | 'transferOwnership' | 'exportAccount' | 'requestAccountClosure'>>
 
 export interface CollaborationHttpApiOptions {
-  zenodo?: Pick<ZenodoService, 'status' | 'connect' | 'complete' | 'disconnect' | 'publish'>
+  zenodo?: Pick<ZenodoService, 'status' | 'connect' | 'complete' | 'disconnect' | 'previous' | 'publish'>
   workspaces: WorkspaceApi
   entitlements: Pick<PostgresEntitlementService, 'get'>
   webhooks: Pick<SignedEntitlementWebhookProcessor, 'process'>
@@ -334,9 +334,11 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       if (parts.slice(0,3).join('/') === 'api/account/zenodo' && options.workspaces.accountIdentity) {
         const service = options.zenodo
         const publishing = url.pathname === '/api/account/zenodo/publish' && request.method === 'POST'
-        const { userId } = publishing ? await options.workspaces.getCurrentIdentity(token) : await options.workspaces.accountIdentity(token)
+        const previous = url.pathname === '/api/account/zenodo/previous' && request.method === 'GET'
+        const { userId } = publishing || previous ? await options.workspaces.getCurrentIdentity(token) : await options.workspaces.accountIdentity(token)
         if (parts.length === 3 && request.method === 'GET') return json(200,service ? await service.status(userId) : {available:false,connected:false},headers)
         if (!service) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
+        if (previous) return json(200,await service.previous(url.searchParams.get('doi') ?? ''),headers)
         if (parts.length === 3 && request.method === 'DELETE') return json(200,await service.disconnect(userId),headers)
         if (parts.length === 4 && request.method === 'POST') {
           if (parts[3] === 'connect') return json(200,await service.connect(userId),headers)

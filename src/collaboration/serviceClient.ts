@@ -1,6 +1,7 @@
 import type { PublicationAuthor } from '../publicationMetadata'
 export interface ZenodoStatus { available: boolean; connected: boolean; environment?: 'sandbox' | 'production'; webSettingsUrl?: string }
 export interface PublishedPreprint { conceptDoi?: string; doi: string; reader: string; record: string }
+export interface PreviousPublication { doi: string; title: string; authors: string[]; version: number }
 export type ZenodoAccountClient = Pick<CollaborationServiceClient, 'zenodoStatus' | 'connectZenodo' | 'completeZenodo' | 'disconnectZenodo'>
 export interface DirectoryAuthor { id: string; details: PublicationAuthor; published?: boolean }
 import type {
@@ -175,6 +176,10 @@ export class CollaborationServiceClient {
 
   disconnectZenodo() {
     return this.call('/api/account/zenodo', {method: 'DELETE'})
+  }
+
+  previousPublication(doi: string, signal?: AbortSignal) {
+    return this.call<PreviousPublication>('/api/account/zenodo/previous?doi=' + encoded(doi), {signal})
   }
 
   publishPreprint(paper: {previousVersionDoi?: string; independentFromDoi?: string; projectArchive?: string; html: string; title: string; authors: PublicationAuthor[]}) {

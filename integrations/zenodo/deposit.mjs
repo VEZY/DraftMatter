@@ -37,6 +37,38 @@ export class ReaderUnavailable extends Error {
   }
 }
 
+function versionSeries(previous, doi) {
+  if (!previous?.is_published || previous.pids?.doi?.identifier !== doi || !previous.versions?.is_latest)
+    throw new PublicationInputError('Enter the DOI of the latest published version.')
+  const series = previous.parent?.id
+  const version = previous.versions.index + 1
+  if (!/^\d+$/.test(String(series)) || !Number.isSafeInteger(version) || version < 2)
+    throw new PublicationInputError('Cannot identify the version series.')
+  return { series, version }
+}
+
+// This lookup only reads public metadata. Never forward either account's credentials.
+export async function previousPublication({ production = false, doi, request = fetch }) {
+  const prefix = production ? '10.5281/zenodo.' : '10.5072/zenodo.'
+  if (typeof doi !== 'string' || !doi.startsWith(prefix) || !/^\d{1,20}$/.test(doi.slice(prefix.length)))
+    throw new PublicationInputError('Choose a version DOI from this Zenodo environment.')
+  const provider = production ? 'https://zenodo.org' : 'https://sandbox.zenodo.org'
+  const response = await request(provider + '/api/records/' + doi.slice(prefix.length), {
+    headers: { Accept: 'application/vnd.inveniordm.v1+json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000)
+  })
+  if (response.status === 404) throw new PublicationInputError('No published record found. Check the version DOI.')
+  if (!response.ok) throw new DepositError(response.status)
+  const record = await response.json()
+  const { version } = versionSeries(record, doi)
+  const { title, creators } = record.metadata ?? {}
+  const authors = Array.isArray(creators) ? creators.map(creator => creator?.person_or_org?.name ?? creator?.name) : []
+  if (typeof title !== 'string' || !title.trim() || !authors.length || authors.some(name => typeof name !== 'string' || !name.trim()))
+    throw new PublicationInputError('Cannot verify the title and authors of the previous version.')
+  return { doi, title, authors, version: version - 1 }
+}
+
 export function createDeposit({ production = false, readerOrigin, localOrigin, request = fetch, artifacts }) {
   const provider = production ? 'https://zenodo.org' : 'https://sandbox.zenodo.org'
   const prefix = production ? '10.5281' : '10.5072'
@@ -96,12 +128,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
       const path = '/api/records/' + parent.split('.').pop()
       const native = { headers: { Accept: 'application/vnd.inveniordm.v1+json' } }
       const previous = await api(token, path, native)
-      if (!previous.is_published || previous.pids?.doi?.identifier !== parent || !previous.versions?.is_latest)
-        throw new PublicationInputError('Enter the DOI of the latest published version.')
-      const series = previous.parent?.id
-      const version = previous.versions.index + 1
-      if (!/^\d+$/.test(String(series)) || !Number.isSafeInteger(version) || version < 2)
-        throw new PublicationInputError('Cannot identify the version series.')
+      const { series, version } = versionSeries(previous, parent)
       const created = await api(token, path + '/versions', { ...native, method: 'POST' })
       if (!/^\d+$/.test(String(created.id)) || String(created.parent?.id) !== String(series) ||
           created.is_published || created.versions?.index !== version)

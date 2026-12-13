@@ -87,7 +87,7 @@ import { renderReviewReport } from './reviewExport'
 import { printNativeHtml, renderNativeHtmlExport } from './nativeHtmlExport'
 import { renderDocxExport } from './docxExport'
 import { projectComputationsForPublication } from './publicationComputation'
-import { publicationFiles } from './zenodoProjectFiles'
+import { projectPublicationSource, publicationFiles } from './zenodoProjectFiles'
 import { ZenodoSandboxDialog, type SandboxPaper } from './ZenodoSandboxDialog'
 import { ExternalExportDialog } from './ExternalExportDialog'
 import { ExportFileDialog } from './ExportFileDialog'
@@ -4565,7 +4565,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const exportPublication = async (kind: 'html' | 'pdf' | 'zenodo') => {
-    const projection = projectCurrentManuscriptSource(manuscriptSource, draft, structuredMode, 'final')
+    const projection = projectPublicationSource(structuredMode ? manuscriptSource : reviewedProjection(draft))
     if (!projection.ok) {
       setDiagnostics((current) => [
         ...current.filter((diagnostic) => !diagnostic.code.startsWith('final-projection-')),
@@ -4599,8 +4599,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         for (const image of [...browserProjectImages, ...sharedResources.images]) resources.set(image.path, base64ToBytes(image.base64))
         for (const asset of assets) resources.set(asset.path, asset.bytes)
         if (citations.length) resources.set('references.json', JSON.stringify(citations.map(record => citationRecordToAcquisitionCsl(record, 'references.json')), null, 2))
-        const files = await publicationFiles({ manuscript: desktopSession?.path ?? filename, source: projection.source, root: desktopSession?.root, remote: collaborationFileService, resources })
-        setSandboxPaper({ files, publishedDoi: metadata.preprintDoi, previousVersionDoi: metadata.previousVersionDoi, title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
+        const files = await publicationFiles({ manuscript: desktopSession?.path ?? filename, source: projection.source, root: desktopSession?.root, remote: collaborationFileService, resources, renderedAssets: assets })
+        setSandboxPaper({ files, pending: projection.pending.map(({ id, anchorId }) => ({ id, anchorId })), publishedDoi: metadata.preprintDoi, previousVersionDoi: metadata.previousVersionDoi, title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
         setExportOpen(false)
         return
       }
@@ -6921,7 +6921,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
         </div>
       </header>
-      {sandboxPaper && (import.meta.env.VITE_DM_ZENODO_SANDBOX || collaborationSession?.client) && <ZenodoSandboxDialog client={import.meta.env.VITE_DM_ZENODO_SANDBOX ? undefined : collaborationSession?.client ?? undefined} paper={sandboxPaper} onPublished={doi => {
+      {sandboxPaper && (import.meta.env.VITE_DM_ZENODO_SANDBOX || collaborationSession?.client) && <ZenodoSandboxDialog client={import.meta.env.VITE_DM_ZENODO_SANDBOX ? undefined : collaborationSession?.client ?? undefined} paper={sandboxPaper} review={() => {
+        setSandboxPaper(undefined)
+        setSelectedReviewAuthor(undefined)
+        setTrackedChangesDisplay('all')
+        const first = sandboxPaper.pending[0]
+        selectReviewAnchor(first.anchorId, first.id)
+        requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(first.anchorId))
+      }} onPublished={doi => {
         if (!manuscriptEditAllowedRef.current) return
         const source = storePreprintDoi(manuscriptSourceRef.current, doi)
         updateStructuredManuscript(collaborativeEditorBinding?.publishPortableSource?.(source) ?? source)

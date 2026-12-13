@@ -44,6 +44,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   const doi = '10.5072/zenodo.42'
   const files = new Map()
   let serveLegacy = false
+  let readerFailure
   let creates = 0, publications = 0, failVerification = true
   let metadata = { prereserve_doi: { doi } }
   const record = () => ({ id: 42, doi, conceptdoi: '10.5072/zenodo.41', metadata, files: [...files].map(([key, data]) => ({ key, size: data.length })) })
@@ -58,13 +59,14 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       if (failVerification) { failVerification = false; return new Response(null, {status: 404}) }
       return Response.json(record())
     }
+    if (path === '/api/records/655173') return Response.json({
+      is_published: true, pids: { doi: { identifier: '10.5072/zenodo.655173' } },
+      metadata: {title: 'Previous paper', creators: [{person_or_org: {name: 'Previous Author'}}]},
+      parent: { id: '41' }, versions: { index: 1, is_latest: true }
+    })
     assert.equal(init.headers.Authorization, 'Bearer fixture-token')
     if (path === '/api/records/42/draft') return Response.json({ pids: {} })
     if (path === '/api/records/42/draft/pids/doi') return Response.json({ pids: { doi: { identifier: doi } } })
-    if (path === '/api/records/655173') return Response.json({
-      is_published: true, pids: { doi: { identifier: '10.5072/zenodo.655173' } },
-      parent: { id: '41' }, versions: { index: 1, is_latest: true }
-    })
     if (path === '/api/records/655173/versions' && init.method === 'POST') {
       creates++
       return Response.json({ id: '42', is_published: false, parent: { id: '41' }, versions: { index: 2 } })
@@ -117,6 +119,11 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       return route.fulfill({ body: html, contentType: 'text/html' })
     }
     assert.match(url.pathname, /^\/api\/records\/4[12]$/)
+    if (readerFailure === 'temporary') return route.fulfill({ status: 503, body: '' })
+    if (readerFailure === 'unavailable') return route.fulfill({ status: 404, body: '' })
+    if (readerFailure === 'missing') return route.fulfill({ json: { ...record(), files: [{ key: 'paper.pdf' }] } })
+    if (readerFailure === 'oversized') return route.fulfill({ json: { ...record(), files: [{ key: 'paper.pdf' }, { key: 'paper.html', size: 25 * 1024 * 1024 }] } })
+    if (readerFailure === 'no-link') return route.fulfill({ json: { ...record(), metadata: { ...metadata, related_identifiers: [] } } })
     return route.fulfill({ json: record() })
   })
   assert.equal((await context.request.get(origin + '/api/zenodo/callback?state=bad&code=no')).status(), 403)
@@ -146,6 +153,20 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await expect(dialog.getByLabel('Latest published version DOI')).toHaveCount(0)
   await dialog.getByLabel('Publish the next version').check()
   await expect(dialog.getByLabel('Latest published version DOI')).toHaveValue('10.5072/zenodo.655173')
+  await expect(dialog.locator('.zenodo-previous')).toContainText('Previous paper')
+  await expect(dialog.locator('.zenodo-previous')).toContainText('Previous Author')
+  await dialog.getByLabel(/This is the paper I am updating to version 2/).check()
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await dialog.getByRole('button', {name:'Preview publication'}).click()
+    const preview = page.frameLocator('iframe[title="Publication preview"]')
+    await expect(preview.getByText('Preprint · Version 2')).toBeVisible()
+    await expect(preview.getByText(/Provisional DOI/)).toBeVisible()
+    const bounds = await page.locator('iframe[title="Publication preview"]').boundingBox()
+    assert.ok(bounds.width > width * .8 && bounds.height > 540)
+    await page.getByRole('button', {name:'Close preview'}).click()
+  }
   const archiveRows = dialog.locator('.zenodo-file-list label')
   assert.ok(await archiveRows.count() >= 3)
   assert.equal(await dialog.locator('.zenodo-file-list input:not(:checked)').count(), 0)
@@ -160,6 +181,8 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await popup.close()
   await page.bringToFront()
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(dialog.getByText('Publish preprint')).toBeDisabled()
+  await dialog.getByLabel(/Include pending suggestions/).check()
   await dialog.getByText('Publish preprint').click()
   await expect(dialog.getByRole('alert')).toContainText('not ready', { timeout: 30000 })
   await dialog.getByText('Publish preprint').click()
@@ -174,6 +197,9 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   const directory = archive.subarray(archive.readUInt32LE(archive.length - 6))
   assert.ok(!directory.includes(Buffer.from('data/outcomes.csv')))
   assert.ok(!archive.includes(Buffer.from('.draftmatter-reviews')))
+  const wording = 'when cases that required help from the original authors were included'
+  assert.ok(archive.includes(Buffer.from(wording)))
+  assert.ok(files.get('paper.html').includes(wording))
   assert.equal(creates, 1)
   assert.equal(publications, 1)
   assert.deepEqual(metadata.creators, [{ name: headerAuthor, orcid: '0000-0002-0808-1461', affiliation: 'CIRAD, UMR AMAP, F-34398 Montpellier, France.; AMAP, Univ Montpellier, CIRAD, CNRS, INRAE, IRD, Montpellier, France.' }])
@@ -202,6 +228,33 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await dialog.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await expect(page.getByRole('link', {name: 'Open published PDF'})).toHaveAttribute('href', previewUrl)
+  await page.goto(origin + '/papers')
+  await expect(page.getByText(/For example, 10.5281/)).toBeVisible()
+  const search = page.getByLabel('Open a paper by DOI')
+  await search.fill('10.5072/invalid')
+  await page.getByRole('button', { name: 'Open paper' }).click()
+  await expect(page.getByRole('alert')).toContainText('full Zenodo DOI')
+  await expect(search).toHaveValue('10.5072/invalid')
+  for (const [failure, message] of [
+    ['unavailable', 'record is unavailable'], ['missing', 'no paper.html'], ['oversized', '24 MiB'],
+    ['no-link', 'compatible DraftMatter preprint'], ['temporary', 'Try again in a moment']
+  ]) {
+    readerFailure = failure
+    await page.goto(origin + '/' + doi)
+    await expect(page.getByRole('alert')).toContainText(message)
+    await expect(page.getByText('Zenodo Sandbox · Test deposit')).toBeVisible()
+    await expect(page.getByRole('link', {name:'View Zenodo record'})).toHaveAttribute('href', sandbox + '/records/42')
+    await expect(page.locator('iframe')).toHaveCount(0)
+    if (failure === 'unavailable') {
+      await page.getByRole('button', { name: 'Enter another DOI' }).click()
+      await expect(search).toHaveValue(doi)
+    }
+  }
+  readerFailure = undefined
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.frameLocator('iframe').getByRole('heading', { name: title, exact: true }).first()).toBeVisible()
+  await expect(page.locator('iframe')).toHaveAttribute('sandbox', 'allow-same-origin')
+  assert.ok(await page.locator('.reader-brand').evaluate(el => el.naturalWidth > 0 && el.src.startsWith('data:image/')))
   for (const id of [doi, '10.5072/zenodo.41', doi + '/']) {
     serveLegacy = id.endsWith('/')
     await page.goto(origin + '/' + id)
@@ -223,9 +276,11 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
     const pdf = await loading.promise
     let nextLine = 1
     let numberedPages = 0
+    let text = ''
     for (let pageIndex = 1; pageIndex <= pdf.numPages; pageIndex++) {
       const pdfPage = await pdf.getPage(pageIndex)
       const { items } = await pdfPage.getTextContent()
+      text += items.filter(item => item.transform[4] > 68).map(item => item.str).join(' ')
       const links = await pdfPage.getAnnotations()
       if (bytes === files.get('paper.pdf')) {
         const height = pdfPage.view[3]
@@ -252,6 +307,7 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
       }
     }
     assert.ok(numberedPages > 1 && nextLine > 50)
+    assert.ok(text.replace(/[\s\u00ad-]+/g, '').includes(wording.replace(/\s+/g, '')), 'Confirmed wording must be present in PDF text')
     await loading.destroy()
   }
 })

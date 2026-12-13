@@ -1,0 +1,26 @@
+body { margin: 0; color: #242424; font: 16px/1.5 system-ui, sans-serif; }
+a { color: #365e4a; text-underline-offset: .18em; }
+button, input { font: inherit; }
+button { border: 0; padding: .6rem 0; color: #365e4a; background: transparent; cursor: pointer; }
+.reader-brand { width: 10rem; display: block; }
+.reader-primary { display: inline-block; background: #365e4a; color: white; border-radius: .45rem; padding: .55rem 1rem; text-decoration: none; font-weight: 600; }
+.reader-primary:hover { background: #294a37; }
+.reader-test { display: inline-block; padding: .25rem .55rem; background: #fff3da; color: #734310; border-radius: .4rem; font-size: .85rem; }
+.reader-home { display: grid; place-items: center; min-height: 100dvh; background: #f2f2ef; padding: 1rem; box-sizing: border-box; }
+.reader-home section { background: white; border: 1px solid #d5ddd7; border-radius: 1rem; width: min(100%, 35rem); box-sizing: border-box; min-width: 0; padding: clamp(1.25rem, 5vw, 2.4rem); overflow-wrap: anywhere; }
+.reader-home h1 { margin: 1.7rem 0 1.1rem; font: 600 1.85rem/1.15 Georgia, serif; }
+.reader-home input { display: block; width: 100%; padding: .65rem; border: 1px solid #81948a; border-radius: .45rem; box-sizing: border-box; margin: .4rem 0; }
+.reader-home small { color: #53645b; display: block; margin-bottom: .85rem; }
+.reader-home form .reader-test { display: block; margin-bottom: .85rem; }
+.reader-home [role="alert"] { color: #82421c; }
+.reader-doi { font-family: ui-monospace, monospace; }
+.reader-actions, .paper-reader header { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1.1rem; font-size: .925rem; }
+.paper-reader { display: flex; flex-direction: column; height: 100dvh; }
+.paper-reader header { padding: .7rem 1rem; border-bottom: 1px solid #d5ddd7; }
+.paper-reader .reader-brand { margin-right: auto; width: 8rem; }
+.paper-reader iframe { border: 0; flex: 1; min-height: 0; width: 100%; }
+@media (max-width: 520px) {
+  .paper-reader header { font-size: .83rem; gap: .5rem .7rem; }
+  .paper-reader .reader-test { font-size: .75rem; }
+  .paper-reader .reader-primary { padding: .4rem .7rem; }
+}

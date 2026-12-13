@@ -26,6 +26,12 @@ export class DepositError extends Error {
   status: number
 }
 export class ReaderUnavailable extends Error {}
+export function previousPublication(options: { production?: boolean; doi: string; request?: typeof fetch }): Promise<{
+  doi: string
+  title: string
+  authors: string[]
+  version: number
+}>
 export function createDeposit(config: {
   production?: boolean
   readerOrigin: string

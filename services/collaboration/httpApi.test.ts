@@ -101,7 +101,7 @@ describe('collaboration HTTP API', () => {
   it('allows pending accounts to connect Zenodo and reserves publication for admitted accounts', async () => {
     const zenodo = {
       status: vi.fn(), connect: vi.fn(async () => ({url:'https://zenodo.org/oauth/authorize'})),
-      complete: vi.fn(), disconnect: vi.fn(), publish: vi.fn(),
+      complete: vi.fn(), disconnect: vi.fn(), previous: vi.fn(), publish: vi.fn(),
     }
     const {api,workspaces}=fixture({zenodo})
     const path='/api/account/zenodo'
@@ -111,6 +111,8 @@ describe('collaboration HTTP API', () => {
     expect(zenodo.connect).toHaveBeenCalledWith('pending')
     workspaces.getCurrentIdentity.mockRejectedValue(new WorkspaceAccessError('alpha_access_pending','Awaiting an invitation'))
     expect((await api(request(path+'/publish',options))).status).toBe(403)
+    expect((await api(request(path+'/previous', {headers: options.headers}))).status).toBe(403)
+    expect(zenodo.previous).not.toHaveBeenCalled()
     await expect(api.authorizeBinaryRequest(request(path+'/publish',options))).rejects.toMatchObject({code:'alpha_access_pending'})
     expect(zenodo.publish).not.toHaveBeenCalled()
   })

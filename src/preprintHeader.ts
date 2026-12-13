@@ -1,8 +1,8 @@
-export function renderPreprintHeader(html: string, logo: string, version: number, record?: {reader: string; doi: string}) {
+export function renderPreprintHeader(html: string, logo: string, version: number | undefined, record?: {reader: string; doi: string}) {
   const image = `<img alt="DraftMatter" src="data:image/svg+xml;base64,${logo}">`
   const masthead = `<div class="preprint-masthead">
     <div class="preprint-brand">${record ? `<a href="${record.reader}" aria-label="Read this paper on DraftMatter">${image}</a>` : image}</div>
-    <div class="preprint-details"><span>Preprint · Version ${version}</span>${record ? `<a href="${record.reader}">DOI ${record.doi}</a>` : '<span>DOI assigned on publication</span>'}</div>
+    <div class="preprint-details"><span>Preprint · ${version ? 'Version ' + version : 'Next version'}</span>${record ? `<a href="${record.reader}">DOI ${record.doi}</a>` : '<span>Provisional DOI · assigned on publication</span>'}</div>
   </div>`
   const styles = `.preprint-masthead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1.5rem;padding-bottom:.8rem;margin-bottom:1.6rem;border-bottom:1px solid var(--line);break-inside:avoid;break-after:avoid}
     .preprint-brand img{display:block;width:9rem;height:auto}

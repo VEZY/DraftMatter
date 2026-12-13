@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { createDeposit, DepositError, PublicationInputError, ReaderUnavailable, type Paper } from '../../integrations/zenodo/deposit.mjs'
+import { createDeposit, DepositError, previousPublication, PublicationInputError, ReaderUnavailable, type Paper } from '../../integrations/zenodo/deposit.mjs'
 import { CollaborationHttpError } from './httpApi'
 
 export interface ZenodoConfig {
@@ -130,6 +130,15 @@ export class ZenodoService {
         discard = true
       }
       client.release(discard)
+    }
+  }
+
+  async previous(doi: string) {
+    try {
+      return await previousPublication({ production: this.config.environment === 'production', doi, request: this.request })
+    } catch (error) {
+      if (error instanceof PublicationInputError) throw new CollaborationHttpError(400, 'zenodo-paper', error.message)
+      throw new CollaborationHttpError(502, 'zenodo-previous', 'Could not verify the previous Zenodo record. Try again.')
     }
   }
 

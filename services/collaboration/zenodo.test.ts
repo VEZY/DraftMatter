@@ -59,6 +59,16 @@ async function fixture() {
       expect(fields.get('code')).toBe('test-code')
       return Response.json({ access_token: 'private-original-access', refresh_token: 'private-refresh', expires_in: 1 })
     }
+    if (path === '/api/records/120' || path === '/api/records/121') {
+      expect(init?.method ?? 'GET').toBe('GET')
+      expect(init?.redirect).toBe('error')
+      expect(new Headers(init?.headers).get('authorization')).toBeNull()
+      return Response.json({
+        is_published: true, pids: { doi: { identifier: '10.5281/zenodo.' + path.slice(-3) } },
+        parent: { id: '10' }, versions: { index: 3, is_latest: path.endsWith('121') },
+        metadata: {title: 'Previous paper', creators: [{person_or_org: {name: 'Alice'}}, {name:'Bob'}]}
+      })
+    }
     if (path === '/api/records/42')
       return Response.json({ doi, metadata, files: [{ key: 'paper.pdf' }, { key: 'paper.html' }] })
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer private-refreshed-access')
@@ -102,6 +112,15 @@ async function fixture() {
 }
 
 describe('hosted account Zenodo authorization', () => {
+  it('checks published version metadata without creating a draft or forwarding credentials', async () => {
+    const f = await fixture()
+    await expect(f.service().previous('10.5281/zenodo.121')).resolves.toEqual({
+      doi: '10.5281/zenodo.121', title: 'Previous paper', authors: ['Alice','Bob'], version: 3
+    })
+    for (const invalid of ['10.5281/zenodo.120', '10.5072/zenodo.121', '10.5281/zenodo.121/draft'])
+      await expect(f.service().previous(invalid)).rejects.toMatchObject({ status: 400 })
+    expect(f.counts()).toEqual({ creates: 0, exchanges: 0, uploads: 0 })
+  })
   it('is off until explicitly configured and rejects incomplete credentials', () => {
     expect(zenodoConfig({}, [])).toBeUndefined()
     expect(() => zenodoConfig({ DM_ZENODO_ENVIRONMENT: 'production' }, [])).toThrow('configuration')

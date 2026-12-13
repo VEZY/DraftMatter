@@ -312,7 +312,16 @@ test('editor obtains Zenodo consent on first use and publishes only after an exp
     } else if (path === '/api/account/zenodo') json = {available: true, connected, environment:'production'}
     else if (path === '/api/account/zenodo/publish') {
       expect(connected).toBeTruthy()
-      expect(request.postDataJSON().html).toMatch(/^<!doctype html>/)
+      const {html, projectArchive} = request.postDataJSON()
+      expect(html).toMatch(/^<!doctype html>/)
+      const source = Buffer.from(projectArchive, 'base64').toString('utf8')
+      for (const copy of [html, source]) {
+        // The figure's alt text independently uses the original phrase.
+        expect(copy).toContain('for 22 of 35 when cases that required help from the original authors were included')
+        expect(copy).not.toContain('for 22 of 35 when assistance was included')
+        expect(copy).not.toContain('.dm-proposal')
+        expect(copy).not.toContain('.draftmatter-reviews')
+      }
       publications++
       json = {doi:'10.5281/zenodo.42',record:'https://zenodo.org/records/42', reader:'https://papers.example.test/10.5281/zenodo.42'}
     } else return route.fulfill({status:404,headers:cors,json:{}})
@@ -334,6 +343,23 @@ test('editor obtains Zenodo consent on first use and publishes only after an exp
   const popup = context.waitForEvent('page')
   await dialog.getByRole('button', {name:'Connect Zenodo'}).click()
   await (await popup).getByRole('link', {name:'Authorize DraftMatter'}).click()
+  await expect(dialog.getByRole('button', {name:'Publish preprint'})).toBeDisabled()
+  await expect(dialog).toContainText('1 pending suggestion')
+  const consent = dialog.getByRole('checkbox', {name:/Include pending suggestions/})
+  await consent.check()
+  await dialog.getByRole('button', {name:'Clear selection'}).click()
+  await expect(dialog.locator('.zenodo-metadata')).toContainText('PDF and HTML')
+  await expect(consent).not.toBeChecked()
+  await dialog.getByRole('button', {name:'Select suggested only'}).click()
+  await expect(dialog.getByRole('checkbox', {name:/^README\.md/})).not.toBeChecked()
+  await expect(dialog.getByRole('checkbox', {name:/data\/outcomes.csv/})).toBeChecked()
+  await dialog.getByRole('button', {name:'Select all non-sensitive'}).click()
+  await expect(dialog.getByRole('checkbox', {name:/^README\.md/})).toBeChecked()
+  await expect(dialog.locator('.zenodo-metadata')).toContainText('PDF, HTML and project.zip')
+  await dialog.getByRole('button', {name:'Preview publication'}).click()
+  await expect(page.frameLocator('iframe[title="Publication preview"]').getByText('Preprint · Version 1')).toBeVisible()
+  await page.getByRole('button', {name:'Close preview'}).click()
+  await consent.check()
   await expect(dialog.getByRole('button', {name:'Publish preprint'})).toBeEnabled()
   expect(publications).toBe(0)
   await dialog.getByRole('button', {name:'Publish preprint'}).click()
