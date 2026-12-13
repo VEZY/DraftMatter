@@ -4,7 +4,7 @@ import { createCollaborationHttpApi, type CollaborationHttpApiOptions } from './
 import { CollaborationOperationsDashboard } from './operations'
 import { IdentityAdmission } from './identityAdmission'
 
-function fixture(options: { zenodo?: CollaborationHttpApiOptions['zenodo']; identityAdmission?: IdentityAdmission; registrationEnabled?: boolean; orcidLinkingEnabled?: boolean; identitySecurity?: { requiredAlphaRole: string | null; emailVerificationRequired: boolean } } = {}) {
+function fixture(options: { maxBodyBytes?: number; zenodo?: CollaborationHttpApiOptions['zenodo']; identityAdmission?: IdentityAdmission; registrationEnabled?: boolean; orcidLinkingEnabled?: boolean; identitySecurity?: { requiredAlphaRole: string | null; emailVerificationRequired: boolean } } = {}) {
   const workspaces = {
     accountIdentity: vi.fn(async () => ({userId:'pending', email:'pending@example.test', displayName:'Pending',subject:'pending',sessionId:'session-pending'})),
     getCurrentIdentity: vi.fn(async () => ({ userId: 'owner', displayName: 'Owner Researcher', email: 'owner@example.test' })),
@@ -86,7 +86,7 @@ function fixture(options: { zenodo?: CollaborationHttpApiOptions['zenodo']; iden
       lastSuccessfulBackupAt: '2026-07-15T00:00:00.000Z',
       lastSuccessfulNotificationAt: '2026-07-15T01:00:00.000Z',
     }),
-    maxBodyBytes: 1024,
+    maxBodyBytes: options.maxBodyBytes ?? 1024,
     backups,
     onProjectRestored,
   })
@@ -98,10 +98,42 @@ function request(path: string, options: RequestInit = {}) {
 }
 
 describe('collaboration HTTP API', () => {
+  it('scopes temporary ZIP uploads to the admitted identity and requires binary parts with checksums', async () => {
+    const id = 'a'.repeat(64)
+    const zenodo = {
+      status: vi.fn(), connect: vi.fn(), complete: vi.fn(), disconnect: vi.fn(), previous: vi.fn(), publish: vi.fn(),
+      beginUpload: vi.fn(async () => ({ id })), authorizePart: vi.fn(), putPart: vi.fn(), cancelUpload: vi.fn(),
+    }
+    const { api, workspaces } = fixture({zenodo})
+    const path = '/api/account/zenodo/uploads'
+    const headers = {authorization:'Bearer test-token'}
+    const upload = await api(request(path, {method: 'POST', headers, body: JSON.stringify({size: 4})}))
+    expect(upload.status).toBe(201)
+    expect(await upload.json()).toEqual({id})
+    expect(zenodo.beginUpload).toHaveBeenCalledWith('owner', {size:4})
+    const part = path + '/' + id + '/parts/1'
+    const hash = 'b'.repeat(64)
+    const bytes = new Uint8Array([80,75,3,4])
+    const write = (extra: Record<string,string>) => request(part, {method:'PUT', headers: {...headers,...extra}, body: bytes})
+    expect((await api(write({}))).status).toBe(400)
+    expect((await api(write({'x-draftmatter-sha256':hash}))).status).toBe(415)
+    const binary = {'x-draftmatter-sha256':hash, 'content-type':'application/octet-stream'}
+    expect((await api(write({...binary, 'content-length':'8388609'}))).status).toBe(413)
+    expect(zenodo.putPart).not.toHaveBeenCalled()
+    await expect(api.authorizeBinaryRequest(write(binary))).resolves.toEqual({userId:'owner'})
+    expect(zenodo.authorizePart).toHaveBeenCalledWith('owner', id, 1, hash, undefined)
+    expect((await api(write(binary))).status).toBe(204)
+    expect(zenodo.putPart).toHaveBeenCalledWith('owner', id, 1, hash, bytes)
+    expect((await api(request(path + '/' + id, {method:'DELETE', headers}))).status).toBe(204)
+    expect(zenodo.cancelUpload).toHaveBeenCalledWith('owner', id)
+    expect(workspaces.accountIdentity).not.toHaveBeenCalled()
+  })
+
   it('allows pending accounts to connect Zenodo and reserves publication for admitted accounts', async () => {
     const zenodo = {
       status: vi.fn(), connect: vi.fn(async () => ({url:'https://zenodo.org/oauth/authorize'})),
       complete: vi.fn(), disconnect: vi.fn(), previous: vi.fn(), publish: vi.fn(),
+      beginUpload: vi.fn(), authorizePart: vi.fn(), putPart: vi.fn(), cancelUpload: vi.fn(),
     }
     const {api,workspaces}=fixture({zenodo})
     const path='/api/account/zenodo'
@@ -113,6 +145,8 @@ describe('collaboration HTTP API', () => {
     expect((await api(request(path+'/publish',options))).status).toBe(403)
     expect((await api(request(path+'/previous', {headers: options.headers}))).status).toBe(403)
     expect(zenodo.previous).not.toHaveBeenCalled()
+    expect((await api(request(path+'/uploads', options))).status).toBe(403)
+    expect(zenodo.beginUpload).not.toHaveBeenCalled()
     await expect(api.authorizeBinaryRequest(request(path+'/publish',options))).rejects.toMatchObject({code:'alpha_access_pending'})
     expect(zenodo.publish).not.toHaveBeenCalled()
   })

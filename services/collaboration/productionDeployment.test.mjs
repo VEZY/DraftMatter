@@ -67,6 +67,19 @@ function publicResponses(settings) {
 }
 
 describe('production deployment preflight', () => {
+  it('keeps dotted workspace routes in the app and reserves the larger ZIP body budget for numbered PUTs', () => {
+    const routes = readFileSync(new URL('../../deploy/production/routes.caddy', import.meta.url), 'utf8')
+    const excluded = routes.match(/@staticFile \{[^}]*?not path ([^\n]+)/)?.[1].split(' ')
+    expect(excluded).toEqual(expect.arrayContaining(['/workspace/*', '/workspaces/*']))
+    const matcher = routes.match(/@zenodoPart \{\s+method PUT\s+path_regexp zenodoPart ([^\n]+)/)?.[1]
+    expect(matcher).toBeDefined()
+    const pattern = new RegExp(matcher)
+    const upload = '/api/account/zenodo/uploads/' + 'a'.repeat(64)
+    expect(pattern.test(upload + '/parts/120')).toBe(true)
+    for (const suffix of ['', '/parts/0', '/parts/1/other']) expect(pattern.test(upload + suffix)).toBe(false)
+    expect(routes).toMatch(/handle @zenodoPart \{\s+request_body \{\s+max_size 8388608\s+\}/)
+  })
+
   it('requires browser policy protections and stronger network isolation for the public example', () => {
     expect(browserHeaders()['content-security-policy']).not.toContain('[::1]')
     expect(() => validateBrowserSecurityHeaders(new Response(null, { headers: browserHeaders() }), { authOrigin: environment().AUTH_ORIGIN })).not.toThrow()

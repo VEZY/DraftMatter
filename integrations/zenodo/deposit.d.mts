@@ -2,9 +2,16 @@ export interface Paper {
   previousVersionDoi?: string
   independentFromDoi?: string
   projectArchive?: string
+  projectUploadId?: string
   html: string
   title: string
   authors: Array<string | { name: string; orcid?: string; affiliations?: string[] }>
+}
+export interface StagedArchive {
+  id: string
+  size: number
+  sha256: string
+  open(): AsyncIterable<Uint8Array>
 }
 export interface Publication {
   conceptDoi?: string
@@ -37,10 +44,11 @@ export function createDeposit(config: {
   readerOrigin: string
   localOrigin?: string
   request?: typeof fetch
-  artifacts(paper: Omit<Paper, 'authors'> & { authors: string[] }, result: Publication, version: string): Promise<{ html: string; pdf: Uint8Array }>
+  artifacts(paper: Pick<Paper, 'title' | 'html'> & { authors: string[] }, result: Publication, version: string): Promise<{ html: string; pdf: Uint8Array }>
 }): (params: {
   token: string
   paper: Paper
+  stagedArchive?: StagedArchive
   load(key: string): Promise<Job | undefined>
   save(key: string, job: Job): Promise<void>
 }) => Promise<Publication>

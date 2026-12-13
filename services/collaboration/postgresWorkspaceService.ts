@@ -441,8 +441,8 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     })
   }
 
-  async getCurrentIdentity(token: string): Promise<CollaborationSessionProfile> {
-    const identity = await this.authenticate(token, 'read')
+  async getCurrentIdentity(token: string, category: 'read' | 'files' = 'read'): Promise<CollaborationSessionProfile> {
+    const identity = await this.authenticate(token, category)
     return {
       userId: identity.userId,
       ...(identity.displayName ? { displayName: identity.displayName } : {}),

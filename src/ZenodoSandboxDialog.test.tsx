@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CollaborationServiceClient } from './collaboration/serviceClient'
 import { createReviewChange } from './reviewOperations'
-import { publicationFiles, type PublicationFile } from './zenodoProjectFiles'
-import { ZenodoSandboxDialog } from './ZenodoSandboxDialog'
+import { archiveLimit, publicationFiles, type PublicationFile } from './zenodoProjectFiles'
+import { PublicationFileSelection, ZenodoSandboxDialog } from './ZenodoSandboxDialog'
 
 let container: HTMLDivElement
 let root: ReturnType<typeof createRoot>
@@ -35,32 +35,52 @@ function checkbox(path: string) {
   return [...container.querySelectorAll('label')].find(label => label.textContent?.includes(path))!.querySelector('input')!
 }
 
+it('keeps the archive meter concise in practice and shows public visibility only in the publishing dialog', async () => {
+  const files = [{ path: 'input.csv', hint: 'Mentioned in the manuscript', size: 1024, read: async () => '' }]
+  await act(async () => root.render(<PublicationFileSelection practice files={files} excluded={new Set()} setExcluded={vi.fn()} busy={false} />))
+  expect(container.textContent).not.toMatch(/real deposit|public on Zenodo|bytes|32 MiB|online storage/i)
+  expect(container.querySelector('.zenodo-size')?.textContent).toContain('1 KiB / 1 GB')
+  expect(container.querySelector('meter')?.max).toBe(archiveLimit)
+  expect(container.querySelector('meter')?.value).toBe(1024)
+  expect(container.querySelector('summary')?.textContent).toBe('project.zip contents')
+  await display(files)
+  expect(container.textContent).toContain('Selected files will be public on Zenodo.')
+  expect(container.textContent).not.toMatch(/bytes|32 MiB|online storage/i)
+  expect(container.querySelector('.zenodo-metadata')?.textContent).toContain('PDF, HTML and project.zip')
+  await act(async () => checkbox('input.csv').click())
+  expect(container.querySelector('meter')?.value).toBe(0)
+  expect(container.querySelector('.zenodo-contents')).toBeNull()
+  expect(container.querySelector('.zenodo-metadata')?.textContent).toContain('PDF and HTML')
+})
+
 it('blocks oversize selections before downloads and recovers when enough files are removed', async () => {
   const read = vi.fn(async () => '')
-  const publish = await display([17, 9, 9].map((size, i) => ({ path: 'input' + i + '.md', hint: '', size: size * 1024 * 1024, read })))
+  const publish = await display([archiveLimit + 1, 600_000_000, 500_000_000].map((size, i) => ({ path: 'input' + i + '.csv', hint: '', size, read })))
   expect(publish.disabled).toBe(true)
-  expect(container.textContent).toContain('input0.md exceeds 16 MiB')
-  await act(async () => checkbox('input0.md').click())
-  expect(container.textContent).toContain('18 MiB / 16 MiB')
-  expect(container.textContent).toContain('16 MiB in total')
+  expect(container.textContent).toContain('input0.csv exceeds 1 GB')
+  await act(async () => checkbox('input0.csv').click())
+  expect(container.textContent).toContain('1.1 GB / 1 GB')
+  expect(container.textContent).toContain('1 GB in total')
   expect(publish.disabled).toBe(true)
+  await act(async () => checkbox('input1.csv').click())
   expect(read).not.toHaveBeenCalled()
-  await act(async () => checkbox('input1.md').click())
-  expect(read).toHaveBeenCalledOnce()
   expect(container.querySelector('[role=alert]')).toBeNull()
   expect(publish.disabled).toBe(false)
 })
 
-it('flags the encoded upload limit before reading a large data file even when the file quota fits', async () => {
+it('allows an archive above 16 MiB independently of the HTML budget', async () => {
   const read = vi.fn(async () => '')
   const mib = 1024 * 1024
-  const publish = await display([{ path: 'input.csv', hint: '', size: 16 * mib, read }], 'x'.repeat(3 * mib))
-  expect(container.textContent).toContain('exceeds 24 MiB')
-  expect(publish.disabled).toBe(true)
-  expect(read).not.toHaveBeenCalled()
-  await act(async () => checkbox('input.csv').click())
-  expect(container.querySelector('[role=alert]')).toBeNull()
+  const publish = await display([{ path: 'input.csv', hint: '', size: 80 * mib, read }], 'x'.repeat(3 * mib))
   expect(publish.disabled).toBe(false)
+  expect(container.textContent).toContain('80 MiB / 1 GB')
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('does not ask users to deselect files when the HTML alone is too large', async () => {
+  const publish = await display([], 'x'.repeat(24 * 1024 * 1024))
+  expect(container.textContent).toContain('exceed 24 MiB')
+  expect(publish.disabled).toBe(true)
 })
 
 it('requires consent for open edits in an appendix and keeps sensitive files out of both bulk selections', async () => {
@@ -86,4 +106,21 @@ it('requires consent for open edits in an appendix and keeps sensitive files out
   await act(async () => checkbox('appendix.md').click())
   expect(container.querySelector('.zenodo-pending')).toBeNull()
   expect(publish.disabled).toBe(false)
+})
+
+it('lets the author cancel during verification without submitting a publication', async () => {
+  const read = vi.fn((signal?: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  const publish = await display([{ path: 'data.csv', hint: '', size: 40 * 1024 * 1024, read }])
+  await act(async () => publish.click())
+  expect(read).toHaveBeenCalledOnce()
+  expect(container.textContent).toContain('Checking files')
+  expect(container.querySelector('progress')?.max).toBe(40 * 1024 * 1024)
+  expect(checkbox('data.csv').matches(':disabled')).toBe(true)
+  await act(async () => container.querySelector<HTMLButtonElement>('.zenodo-actions button')!.click())
+  expect(read.mock.calls[0][0]?.aborted).toBe(true)
+  expect(container.textContent).toContain('Transfer cancelled')
+  expect(checkbox('data.csv').matches(':disabled')).toBe(false)
+  expect(container.querySelector('progress')).toBeNull()
 })

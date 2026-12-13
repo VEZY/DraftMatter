@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import type { Pool, PoolClient } from 'pg'
 import { createDeposit, DepositError, previousPublication, PublicationInputError, ReaderUnavailable, type Paper } from '../../integrations/zenodo/deposit.mjs'
 import { CollaborationHttpError } from './httpApi'
+import type { ZenodoUploads } from './zenodoUploads'
 
 export interface ZenodoConfig {
   environment: 'sandbox' | 'production'
@@ -79,6 +80,7 @@ export class ZenodoService {
   constructor(
     private pool: Pool,
     private config: ZenodoConfig,
+    private uploads: ZenodoUploads,
     private request: typeof fetch = fetch
   ) {
     this.origin = config.environment === 'sandbox' ? 'https://sandbox.zenodo.org' : 'https://zenodo.org'
@@ -234,6 +236,7 @@ export class ZenodoService {
   }
   async disconnect(user: string) {
     return this.locked(user, async (client) => {
+      await this.discardUploads(client, user)
       await client.query(
         'DELETE FROM draftmatter_zenodo_connections WHERE user_id=$1 AND environment=$2',
         this.scope(user)
@@ -241,23 +244,69 @@ export class ZenodoService {
       return { connected: false }
     })
   }
+
+  private async discardUploads(client: PoolClient, user: string, id?: string) {
+    try { await this.uploads.remove(client, this.scope(user), id) }
+    catch {
+      // The background sweep will retry. An already verified publication or
+      // an account disconnect must not appear to fail because storage is down.
+      process.stderr.write('DraftMatter will retry temporary Zenodo archive cleanup.\n')
+    }
+  }
+
+  private async connected(db: Pick<PoolClient, 'query'>, user: string) {
+    const result = await db.query(
+      'SELECT encrypted_tokens FROM draftmatter_zenodo_connections WHERE user_id=$1 AND environment=$2',
+      this.scope(user)
+    )
+    if (!result.rows[0]?.encrypted_tokens) throw invalidGrant()
+    return result.rows[0].encrypted_tokens as string
+  }
+
+  async beginUpload(user: string, input: {size: number}) {
+    return this.locked(user, async client => {
+      await this.connected(client, user)
+      return this.uploads.begin(client, this.scope(user), input?.size)
+    })
+  }
+
+  async authorizePart(user: string, id: string, number: number, hash: string, length?: number) {
+    await this.connected(this.pool, user)
+    await this.uploads.checkPart(this.pool, this.scope(user), id, number, hash, length)
+  }
+
+  async putPart(user: string, id: string, number: number, hash: string, bytes: Uint8Array) {
+    return this.locked(user, async client => {
+      await this.connected(client, user)
+      await this.uploads.put(client, this.scope(user), id, number, hash, bytes)
+    })
+  }
+
+  async cancelUpload(user: string, id: string) {
+    return this.locked(user, async client => {
+      await this.connected(client, user)
+      await this.uploads.remove(client, this.scope(user), id)
+    })
+  }
+
   async publish(user: string, paper: Paper) {
     return this.locked(user, async (client) => {
-      const result = await client.query(
-        'SELECT encrypted_tokens FROM draftmatter_zenodo_connections WHERE user_id=$1 AND environment=$2',
-        this.scope(user)
-      )
-      if (!result.rows[0]?.encrypted_tokens) throw invalidGrant()
-      let tokens = decode(result.rows[0].encrypted_tokens, this.config.key, this.aad(user))
+      const encrypted = await this.connected(client, user)
+      if (paper?.projectUploadId !== undefined && paper.projectArchive !== undefined)
+        throw new CollaborationHttpError(400, 'zenodo-paper', 'Supply only one project archive.')
+      const stagedArchive = paper?.projectUploadId === undefined ? undefined
+        : await this.uploads.prepare(client, this.scope(user), paper.projectUploadId)
+      let tokens = decode(encrypted, this.config.key, this.aad(user))
       try {
         if (tokens.expires && tokens.expires <= Date.now() + 60_000) {
           if (!tokens.refresh) throw invalidGrant()
           tokens = await this.exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh })
           await this.storeTokens(client, user, tokens)
         }
-        return await this.deposit({
+        const result = await this.deposit({
           token: tokens.access,
           paper,
+          stagedArchive,
           load: async (hash) =>
             (
               await client.query(
@@ -273,6 +322,8 @@ export class ZenodoService {
             )
           }
         })
+        if (stagedArchive) await this.discardUploads(client, user, stagedArchive.id)
+        return result
       } catch (error) {
         if (error instanceof PublicationInputError) throw new CollaborationHttpError(400, 'zenodo-paper', error.message)
         if (error instanceof ReaderUnavailable) {

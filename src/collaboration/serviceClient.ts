@@ -182,7 +182,7 @@ export class CollaborationServiceClient {
     return this.call<PreviousPublication>('/api/account/zenodo/previous?doi=' + encoded(doi), {signal})
   }
 
-  publishPreprint(paper: {previousVersionDoi?: string; independentFromDoi?: string; projectArchive?: string; html: string; title: string; authors: PublicationAuthor[]}) {
+  publishPreprint(paper: {previousVersionDoi?: string; independentFromDoi?: string; projectArchive?: string; projectUploadId?: string; html: string; title: string; authors: PublicationAuthor[]}) {
     return this.call<PublishedPreprint>('/api/account/zenodo/publish', {method: 'POST', body: JSON.stringify(paper)})
   }
 

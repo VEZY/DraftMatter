@@ -78,7 +78,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
     const response = await request(provider + path, {
       ...init,
       redirect: 'error',
-      signal: AbortSignal.timeout(60000),
+      signal: init.signal ?? AbortSignal.timeout(60000),
       headers: {
         ...init.headers,
         Authorization: 'Bearer ' + token,
@@ -88,7 +88,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
     if (!response.ok) throw new DepositError(response.status)
     return response.json()
   }
-  return async function publish({ token, paper, load, save, resumeDraftId, allowOfflineReader = false }) {
+  return async function publish({ token, paper, stagedArchive, load, save, resumeDraftId, allowOfflineReader = false }) {
     const { html, title, authors } = paper ?? {}
     if (typeof html !== 'string' || !html.startsWith('<!doctype html>') || !html.includes('</header>') ||
         typeof title !== 'string' || !title.trim() || title.length > 2000)
@@ -99,7 +99,13 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
     const authorKey = creators.some(creator => creator.orcid || creator.affiliation) ? creators : displayNames
     const inputs = [html, title, authorKey]
     let archive
-    if (paper.projectArchive !== undefined) {
+    if (paper.projectUploadId !== undefined || stagedArchive !== undefined) {
+      if (paper.projectArchive !== undefined || !stagedArchive || typeof paper.projectUploadId !== 'string' ||
+          !paper.projectUploadId || paper.projectUploadId !== stagedArchive.id || !/^[a-f0-9]{64}$/.test(stagedArchive.sha256) ||
+          !Number.isSafeInteger(stagedArchive.size) || stagedArchive.size < 4 || stagedArchive.size > 1_000_000_000 + 2 * 1024 * 1024)
+        throw new PublicationInputError('Invalid staged project archive.')
+      inputs.push(stagedArchive.sha256)
+    } else if (paper.projectArchive !== undefined) {
       if (typeof paper.projectArchive !== 'string' || paper.projectArchive.length > 23 * 1024 * 1024)
         throw new PublicationInputError('Invalid project archive.')
       archive = Buffer.from(paper.projectArchive, 'base64')
@@ -205,6 +211,33 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
           body
         })
       }
+      if (stagedArchive) {
+        let verified = false
+        const signal = AbortSignal.timeout(15 * 60 * 1000)
+        async function* checkedArchive() {
+          let size = 0
+          const sha = createHash('sha256')
+          for await (const part of stagedArchive.open()) {
+            signal.throwIfAborted()
+            if (!size && (part.length < 4 || new DataView(part.buffer, part.byteOffset, part.byteLength).getUint32(0, true) !== 0x04034b50))
+              throw Error('Invalid ZIP archive.')
+            size += part.byteLength
+            if (size > stagedArchive.size) throw Error('Project ZIP exceeds the declared length.')
+            sha.update(part)
+            yield part
+          }
+          verified = size === stagedArchive.size && sha.digest('hex') === stagedArchive.sha256
+          if (!verified) throw Error('Project ZIP integrity check failed.')
+        }
+        await api(token, job.bucket + '/project.zip', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(stagedArchive.size) },
+          duplex: 'half',
+          body: checkedArchive(),
+          signal
+        })
+        if (!verified) throw Error('The project ZIP transfer was incomplete.')
+      }
       await api(token, job.path + '/actions/publish', { method: 'POST' })
     }
     const publicRecord = await request(provider + '/api/records/' + job.id, { signal: AbortSignal.timeout(15000) })
@@ -214,7 +247,7 @@ export function createDeposit({ production = false, readerOrigin, localOrigin, r
       record.doi !== job.doi ||
       (job.series && record.conceptdoi !== prefix + '/zenodo.' + job.series) ||
       !record.metadata?.related_identifiers?.some((r) => r.identifier === reader) ||
-      !['paper.html', 'paper.pdf', ...(archive ? ['project.zip'] : [])].every((name) => record.files?.some((f) => f.key === name))
+      !['paper.html', 'paper.pdf', ...(archive || stagedArchive ? ['project.zip'] : [])].every((name) => record.files?.some((f) => f.key === name))
     )
       throw Error('Public files or return link could not be verified.')
     if (doiPattern.test(record.conceptdoi)) {

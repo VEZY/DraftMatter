@@ -5,12 +5,9 @@ import { useZenodoConnection } from './ZenodoConnection'
 import { publishedPdfUrl, type PublicationAuthor } from './publicationMetadata'
 import { Icon } from './Icon'
 import { PreprintPreview } from './PreprintPreview'
-import { archiveLimit, preparePublicationFiles, publicationArchive, type PreparedPublicationFile, type PublicationFile } from './zenodoProjectFiles'
-import { storedZipByteLength } from './zipArchive'
+import { archiveLimit, preparePublicationFiles, type PreparedPublicationFile, type PublicationFile } from './zenodoProjectFiles'
+import { publicationRequestSize, publishWithProject, requestSizeWarning, type DepositProgress } from './zenodoUpload'
 import './zenodoPublication.css'
-
-const requestLimit = 24 * 1024 * 1024
-const requestSizeWarning = 'The publication exceeds 24 MiB including the HTML and encoded ZIP. Deselect files or reduce the manuscript assets.'
 
 export interface SandboxPaper {
   publishedDoi?: string
@@ -23,6 +20,7 @@ export interface SandboxPaper {
 }
 
 function formatSize(bytes: number) {
+  if (bytes >= 1_000_000_000) return Number((bytes / 1_000_000_000).toFixed(3)) + ' GB'
   if (bytes < 1024) return bytes + ' B'
   const unit = bytes < 1024 * 1024 ? 'KiB' : 'MiB'
   return Number((bytes / (unit === 'KiB' ? 1024 : 1024 * 1024)).toFixed(2)) + ' ' + unit
@@ -39,14 +37,13 @@ export function PublicationFileSelection({ files, excluded, setExcluded, busy, p
 }) {
   const selected = files.filter(file => !excluded.has(file.path))
   const total = selected.reduce((sum, file) => sum + (file.size ?? 0), 0)
+  const sizeLabel = formatSize(total) + ' / ' + formatSize(archiveLimit)
   const optional = selected.filter(file => !file.hint && !file.sensitive).length
   const sensitive = selected.filter(file => file.sensitive).length
   const select = (include: (file: FileChoice) => boolean) => setExcluded(new Set(files.filter(file => !include(file)).map(file => file.path)))
   return <fieldset className="zenodo-files" disabled={busy}>
     <legend>Project files</legend>
-    {practice
-      ? <p>In a real deposit, checked files become public in <code>project.zip</code>.</p>
-      : <p>Checked files will be public in <code>project.zip</code>. Suggestions are estimates. Readers may need other files to rerun the paper.</p>}
+    {!practice && <p>Selected files will be public on Zenodo.</p>}
     <div className="zenodo-selection">
       <button type="button" onClick={() => select(file => !!file.hint && !file.sensitive)}>Select suggested only</button>
       <button type="button" onClick={() => select(file => !file.sensitive)}>Select all non-sensitive</button>
@@ -60,25 +57,24 @@ export function PublicationFileSelection({ files, excluded, setExcluded, busy, p
         setExcluded(next)
       }} />
       <span>{file.path}
-        {file.sensitive && <small>Potentially sensitive · review before sharing publicly</small>}
+        {file.sensitive && <small>Potentially sensitive</small>}
         {file.hint && <small>{file.hint}</small>}
       </span>
-      {file.size !== undefined && <span className="zenodo-file-size" title={file.size + ' bytes'}>{formatSize(file.size)}</span>}
+      {file.size !== undefined && <span className="zenodo-file-size">{formatSize(file.size)}</span>}
     </label>)}</div>
     <div className="zenodo-size" aria-live="polite">
       <span>{selected.length} of {files.length} selected</span>
       {files.every(file => file.size !== undefined) && <>
-        <span>{formatSize(total)} / 16 MiB</span>
-        <meter aria-label="Project archive size" min={0} max={archiveLimit} value={Math.min(total, archiveLimit)} />
-        <small>{total.toLocaleString('en-US')} bytes before packaging. The 16 MiB total is separate from online storage and the 32 MiB sync limit per file.</small>
+        <span>{sizeLabel}</span>
+        <meter aria-label="Project archive size" aria-valuetext={sizeLabel} min={0} max={archiveLimit} value={Math.min(total, archiveLimit)} />
       </>}
     </div>
     {selected.length > 0 && <details className="zenodo-contents">
-      <summary>View project.zip contents · {optional} optional · {sensitive} potentially sensitive</summary>
+      <summary>project.zip contents{optional > 0 && ` · ${optional} optional`}</summary>
       <ul>{selected.map(file => <li key={file.path}>{file.path}{file.sensitive ? ' · Potentially sensitive' : !file.hint ? ' · Optional' : ''}</li>)}</ul>
     </details>}
-    {sensitive > 0 && <p className="zenodo-warning">Potentially sensitive files are selected. Check their contents before making them public.</p>}
-    {files.some(file => file.hint && excluded.has(file.path)) && <p role="status">Some suggested files are excluded. Readers may need them to rerun the paper.</p>}
+    {sensitive > 0 && <p className="zenodo-warning" role="alert">Review {sensitive} potentially sensitive {sensitive === 1 ? 'file' : 'files'} before sharing.</p>}
+    {files.some(file => file.hint && excluded.has(file.path)) && <p role="status">Readers may need the excluded files to rerun the analysis.</p>}
   </fieldset>
 }
 
@@ -165,16 +161,20 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
     ...(nextVersion ? { previousVersionDoi: parent } : linked ? { independentFromDoi: linked } : {}),
     ...(!client && { allowOfflineReader }),
   }), [paper, nextVersion, parent, linked, client, allowOfflineReader])
-  // Base64 carries three bytes per four characters and never needs JSON escaping.
-  // Account for packaging before asking for confirmation or downloading large files.
-  const bodyBytes = useMemo(() => new Blob([JSON.stringify(publication)]).size, [publication])
-  const requestTooLarge = prepared && bodyBytes + (prepared.length
-    ? ',"projectArchive":""'.length + 4 * Math.ceil(storedZipByteLength(prepared) / 3)
-    : 0) > requestLimit
+  const requestTooLarge = useMemo(() => publicationRequestSize(publication, selected.length > 0).tooLarge, [publication, selected.length])
+  const active = useRef<AbortController | null>(null)
+  const [progress, setProgress] = useState<DepositProgress>()
   const canPublish = prepared && !requestTooLarge && (!pending || confirmed) && (!nextVersion || (previous.record && confirmedParent === previous.record))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<PublishedPreprint>()
+  useEffect(() => {
+    setBusy(false)
+    setProgress(undefined)
+    setError('')
+    setResult(undefined)
+    return () => { active.current?.abort(); active.current = null }
+  }, [client, paper])
   useEffect(() => {
     if (client) return
     let active = true
@@ -191,25 +191,32 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
     return () => { active = false; window.removeEventListener('focus', check) }
   }, [client])
   async function publish() {
-    if (!prepared || !canPublish || !connected || busy) return
+    if (!prepared || !canPublish || !connected || active.current) return
+    const controller = new AbortController()
+    active.current = controller
     setBusy(true)
     setError('')
     try {
-      const submission = { ...publication, projectArchive: await publicationArchive(prepared, confirmed) }
-      const body = JSON.stringify(submission)
-      if (new Blob([body]).size > requestLimit) throw Error(requestSizeWarning)
-      let data: PublishedPreprint
-      if (client) data = await client.publishPreprint(submission)
-      else {
-        const response = await fetch('/api/zenodo/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
-        const payload = await response.json()
-        if (!response.ok) throw Error(payload.error)
-        data = payload
-      }
+      const data = await publishWithProject(client, publication, prepared, confirmed, controller.signal, next => {
+        if (active.current === controller) setProgress(next)
+      })
+      if (active.current !== controller) return
       setResult(data)
       onPublished(data.doi)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Publication failed.'); if (client) void hosted.check() }
-    finally { setBusy(false) }
+    } catch (reason) {
+      if (active.current !== controller) return
+      if (controller.signal.aborted) setError('Transfer cancelled. Nothing was published.')
+      else {
+        setError(reason instanceof Error ? reason.message : 'Publication failed.')
+        if (client) void hosted.check()
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null
+        setBusy(false)
+        setProgress(undefined)
+      }
+    }
   }
   return <dialog ref={modal} className="zenodo-publication" aria-labelledby="zenodo-title" onCancel={event => {
     event.preventDefault()
@@ -258,7 +265,7 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
         {hosted.working && <button onClick={hosted.cancel}>Cancel connection</button>}
         {hosted.notice && <p role="alert">{hosted.notice} {!hosted.status && <button onClick={() => void hosted.check()}>Retry</button>}</p>}
         {!client && (allowOfflineReader || error.startsWith('The public DraftMatter reader is unavailable.')) &&
-          <label className="zenodo-override"><input type="checkbox" checked={allowOfflineReader} onChange={event => setAllowOfflineReader(event.target.checked)} />
+          <label className="zenodo-override"><input type="checkbox" disabled={busy} checked={allowOfflineReader} onChange={event => setAllowOfflineReader(event.target.checked)} />
             Use the planned reader URL for this test</label>}
         {prepared && pending > 0 && <div className="zenodo-pending">
           <strong>{pending} pending {pending === 1 ? 'suggestion' : 'suggestions'}</strong>
@@ -270,7 +277,13 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
       </>}
     </div>
     <footer className="zenodo-actions">
-      {result ? <>
+      {progress && progress.phase !== 'publishing' ? <>
+        <div className="zenodo-transfer">
+          <span role="status">{progress.phase === 'checking' ? 'Checking files' : 'Uploading files'} · {formatSize(progress.completed)} of {formatSize(progress.total)}</span>
+          <progress aria-label="Project file transfer" value={progress.completed} max={Math.max(1, progress.total)} />
+        </div>
+        <button type="button" onClick={() => active.current?.abort()}>Cancel transfer</button>
+      </> : result ? <>
         <a href={publishedPdfUrl(result.doi)} target="_blank" rel="noreferrer">Open published PDF</a>
         {!allowOfflineReader && <a href={result.reader} target="_blank" rel="noreferrer">Read on DraftMatter</a>}
         <a className="zenodo-primary" href={result.record} target="_blank" rel="noreferrer">View Zenodo record <Icon name="arrowRight" size={16} /></a>

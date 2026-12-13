@@ -37,8 +37,8 @@ import papers/{$DM_PAPERS_SITE:off}.caddy
 	}
 	@staticFile {
 		path_regexp staticFile \.[A-Za-z0-9]+$
-		# Dotted project IDs are valid application routes, not static files.
-		not path /index.html /workspace/* /local/* /learn/*
+		# Workspace and project IDs can contain dots.
+		not path /index.html /workspace/* /workspaces/* /local/* /learn/*
 	}
 	handle @staticFile {
 		header Cache-Control "public, max-age=3600"
@@ -78,6 +78,16 @@ import papers/{$DM_PAPERS_SITE:off}.caddy
 	handle @zenodoPublish {
 		request_body {
 			max_size 25165824
+		}
+		reverse_proxy collaboration:1234
+	}
+	@zenodoPart {
+		method PUT
+		path_regexp zenodoPart ^/api/account/zenodo/uploads/[a-f0-9]{64}/parts/[1-9][0-9]{0,2}$
+	}
+	handle @zenodoPart {
+		request_body {
+			max_size 8388608
 		}
 		reverse_proxy collaboration:1234
 	}

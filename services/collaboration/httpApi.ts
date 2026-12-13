@@ -24,7 +24,8 @@ type WorkspaceApi = Pick<PostgresWorkspaceService,
   & Partial<Pick<PostgresWorkspaceService, 'accountIdentity' | 'authorProfile' | 'saveAuthorProfile' | 'searchAuthors' | 'publicAuthor' | 'transferOwnership' | 'exportAccount' | 'requestAccountClosure'>>
 
 export interface CollaborationHttpApiOptions {
-  zenodo?: Pick<ZenodoService, 'status' | 'connect' | 'complete' | 'disconnect' | 'previous' | 'publish'>
+  zenodo?: Pick<ZenodoService, 'status' | 'connect' | 'complete' | 'disconnect' | 'previous' | 'publish'
+    | 'beginUpload' | 'authorizePart' | 'putPart' | 'cancelUpload'>
   workspaces: WorkspaceApi
   entitlements: Pick<PostgresEntitlementService, 'get'>
   webhooks: Pick<SignedEntitlementWebhookProcessor, 'process'>
@@ -105,6 +106,10 @@ function pathParts(pathname: string) {
 }
 
 function binaryRoute(method: string, parts: string[]) {
+  if (method === 'PUT' && parts.length === 7 && parts.slice(0, 4).join('/') === 'api/account/zenodo/uploads'
+    && /^[a-f0-9]{64}$/.test(parts[4]) && parts[5] === 'parts' && /^[1-9]\d{0,2}$/.test(parts[6])) {
+    return { direction: 'zenodo-upload' as const, uploadId: parts[4], partNumber: Number(parts[6]) }
+  }
   if (parts[0] !== 'api' || parts[1] !== 'workspaces' || parts[3] !== 'projects' || parts[5] !== 'files') return undefined
   if (method === 'PUT' && parts.length === 10 && parts[6] === 'uploads' && parts[8] === 'parts' && /^[1-9]\d{0,3}$/.test(parts[9])) {
     return { direction: 'upload' as const, workspaceId: parts[2], projectId: parts[4], uploadId: parts[7], partNumber: Number(parts[9]) }
@@ -155,7 +160,7 @@ async function boundedBinaryBody(request: Request, maximum: number) {
 export function collaborationRequestBodyLimit(method: string, requestUrl: string, jsonMaximum = 64 * 1024) {
   if (method === 'POST' && new URL(requestUrl, 'http://localhost').pathname === '/api/account/zenodo/publish') return 24 * 1024 * 1024
   const route = binaryRoute(method, pathParts(new URL(requestUrl, 'http://localhost').pathname))
-  return route?.direction === 'upload'
+  return route?.direction === 'upload' || route?.direction === 'zenodo-upload'
     ? PROJECT_FILE_CHUNK_BYTES : jsonMaximum
 }
 
@@ -335,9 +340,25 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
         const service = options.zenodo
         const publishing = url.pathname === '/api/account/zenodo/publish' && request.method === 'POST'
         const previous = url.pathname === '/api/account/zenodo/previous' && request.method === 'GET'
-        const { userId } = publishing || previous ? await options.workspaces.getCurrentIdentity(token) : await options.workspaces.accountIdentity(token)
+        const uploads = parts[3] === 'uploads'
+        const { userId } = uploads ? await options.workspaces.getCurrentIdentity(token, 'files')
+          : publishing || previous ? await options.workspaces.getCurrentIdentity(token) : await options.workspaces.accountIdentity(token)
         if (parts.length === 3 && request.method === 'GET') return json(200,service ? await service.status(userId) : {available:false,connected:false},headers)
         if (!service) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
+        if (uploads) {
+          if (parts.length === 4 && request.method === 'POST')
+            return json(201, await service.beginUpload(userId, await body(request, maximum)), headers)
+          if (parts.length === 5 && /^[a-f0-9]{64}$/.test(parts[4]) && request.method === 'DELETE') {
+            await service.cancelUpload(userId, parts[4])
+            return new Response(null, { status: 204, headers })
+          }
+          const route = binaryRoute(request.method, parts)
+          if (route?.direction === 'zenodo-upload') {
+            const hash = uploadHeaders(request)
+            await service.putPart(userId, route.uploadId, route.partNumber, hash, await boundedBinaryBody(request, PROJECT_FILE_CHUNK_BYTES))
+            return new Response(null, { status: 204, headers })
+          }
+        }
         if (previous) return json(200,await service.previous(url.searchParams.get('doi') ?? ''),headers)
         if (parts.length === 3 && request.method === 'DELETE') return json(200,await service.disconnect(userId),headers)
         if (parts.length === 4 && request.method === 'POST') {
@@ -559,9 +580,20 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       && options.accountArchive && options.workspaces.accountIdentity) return options.workspaces.accountIdentity(bearer(request))
     if (request.method === 'POST' && new URL(request.url).pathname === '/api/account/zenodo/publish') {
       if (!options.zenodo) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
-      return options.workspaces.getCurrentIdentity(bearer(request))
+      const { userId } = await options.workspaces.getCurrentIdentity(bearer(request))
+      if (!(await options.zenodo.status(userId)).connected)
+        throw new CollaborationHttpError(409, 'zenodo-reconnect', 'Connect your Zenodo account again.')
+      return { userId }
     }
     const route = binaryRoute(request.method, pathParts(new URL(request.url).pathname))
+    if (route?.direction === 'zenodo-upload') {
+      if (!options.zenodo) throw new CollaborationHttpError(503,'zenodo-unavailable','Zenodo is not configured on this server.')
+      const { userId } = await options.workspaces.getCurrentIdentity(bearer(request), 'files')
+      const hash = uploadHeaders(request)
+      const length = request.headers.get('content-length')
+      await options.zenodo.authorizePart(userId, route.uploadId, route.partNumber, hash, length === null ? undefined : Number(length))
+      return { userId }
+    }
     if (!route || !options.files) throw new CollaborationHttpError(404, 'not-found', 'The requested file endpoint was not found.')
     const token = bearer(request)
     let userId: string
@@ -638,6 +670,7 @@ async function forwardNodeHttpRequest(
   handler: (request: Request) => Promise<Response>,
   maximum: number,
   interrupted: () => boolean,
+  onBodyReceived?: () => void,
 ) {
   const bodyMaximum = collaborationRequestBodyLimit(request.method ?? 'GET', request.url ?? '/', maximum)
   if (Number(request.headers['content-length'] ?? 0) > bodyMaximum) throw new CollaborationHttpError(413, 'request-too-large', 'The request body is too large.')
@@ -655,6 +688,7 @@ async function forwardNodeHttpRequest(
   if (interrupted()) return
   const bodyBytes = chunks.length ? Buffer.concat(chunks) : undefined
   chunks.length = 0
+  onBodyReceived?.()
   const result = await handler(nodeWebRequest(request, bodyBytes))
   await writeNodeResponse(result, response, interrupted)
 }
@@ -756,7 +790,17 @@ export async function handleNodeHttpRequest(
         else admission.principals.delete(identity.userId)
       }
     }
-    await forwardNodeHttpRequest(request, response, handler, maximum, interrupted)
+    await forwardNodeHttpRequest(request, response, handler, maximum, interrupted, publishing ? () => {
+      // The upload from this client still has the normal body deadline. Only
+      // rendering and streaming the prepared ZIP to Zenodo need more time.
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        timedOut = true
+        void reject(new CollaborationHttpError(504, 'zenodo-timeout', 'The deposit is unconfirmed. Retry with the same manuscript.'))
+          .catch(() => { if (!response.destroyed) response.destroy() })
+      }, 20 * 60 * 1000)
+      timer.unref()
+    } : undefined)
   } catch (error) {
     // Resumable aborts and safe API failures never create an unhandled rejection.
     try { await reject(error) } catch { if (!response.destroyed) response.destroy() }

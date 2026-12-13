@@ -1,4 +1,5 @@
 import { ZenodoService, zenodoConfig } from './zenodo'
+import { ZenodoUploads } from './zenodoUploads'
 import { accountExport } from './accountExport'
 import { keycloakAccountAdmin, processAccountErasures } from './accountErasure'
 import { Pool } from 'pg'
@@ -69,8 +70,9 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     await objects.healthCheck()
   }
   const zenodo = zenodoConfig(process.env, config.allowedOrigins)
+  const zenodoUploads = new ZenodoUploads(objects, config.objectStorage.prefix)
   const api = createCollaborationHttpApi({
-    zenodo: zenodo && new ZenodoService(pool,zenodo),
+    zenodo: zenodo && new ZenodoService(pool, zenodo, zenodoUploads),
     workspaces,
     entitlements,
     webhooks,
@@ -116,6 +118,14 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     }).finally(() => { accountWork = undefined })
   }
   let maintenanceTimer: NodeJS.Timeout | undefined
+  let uploadTimer: NodeJS.Timeout | undefined
+  let uploadCleanup: Promise<void> | undefined
+  const sweepUploads = () => {
+    if (uploadCleanup) return
+    uploadCleanup = zenodoUploads.cleanup(pool).catch(() => {
+      process.stderr.write('Temporary Zenodo archive cleanup failed. The worker will retry.\n')
+    }).finally(() => { uploadCleanup = undefined })
+  }
   let notificationTimer: NodeJS.Timeout | undefined
   return {
     pool,
@@ -140,6 +150,9 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
       void files.cleanupExpiredUploads().catch(() => {
         process.stderr.write(`${JSON.stringify({ level: 'error', event: 'collaboration.file_cleanup_failed' })}\n`)
       })
+      sweepUploads()
+      uploadTimer = setInterval(sweepUploads, 5 * 60 * 1000)
+      uploadTimer.unref()
       maintenanceTimer = setInterval(() => {
         void maintenance.runOnce().catch(() => {
           process.stderr.write(`${JSON.stringify({ level: 'error', event: 'collaboration.maintenance_failed' })}\n`)
@@ -172,6 +185,8 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
       let timeout: NodeJS.Timeout | undefined
       try {
         if (accountTimer) clearInterval(accountTimer)
+        if (uploadTimer) clearInterval(uploadTimer)
+        await uploadCleanup
         await accountWork
         if (maintenanceTimer) clearInterval(maintenanceTimer)
         maintenanceTimer = undefined

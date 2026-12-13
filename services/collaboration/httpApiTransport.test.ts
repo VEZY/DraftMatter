@@ -3,9 +3,11 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest, type ClientRequest, type ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDeposit } from '../../integrations/zenodo/deposit.mjs'
+import { createStoredZip } from '../../src/zipArchive'
 import { PROJECT_FILE_CHUNK_BYTES, type ProjectFileScope, type ProjectFileUpload } from '../../src/collaboration/projectFiles'
 import { WorkspaceAccessError, type ProjectAuthorizationService } from '../../src/collaboration/workspaceService'
-import { collaborationRequestBodyLimit, createCollaborationHttpApi, handleNodeHttpRequest, type CollaborationHttpApiOptions } from './httpApi'
+import { CollaborationHttpError, collaborationRequestBodyLimit, createCollaborationHttpApi, handleNodeHttpRequest, type CollaborationHttpApiOptions } from './httpApi'
 import { CollaborationOperationsDashboard } from './operations'
 
 const base = '/api/workspaces/forest/projects/paper/files'
@@ -17,6 +19,48 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const cleanups: Array<() => Promise<unknown> | void> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
+it('sends the staged ZIP over Node fetch with its exact content length and no chunked transfer encoding', async () => {
+  const zip = createStoredZip([{ name: 'data.csv', bytes: 'time,value\n0,1\n' }])
+  const received = createHash('sha256')
+  let length: string | undefined, encoding: string | undefined
+  const server = createServer(async (req, res) => {
+    length = req.headers['content-length']
+    encoding = req.headers['transfer-encoding']
+    for await (const chunk of req) received.update(chunk)
+    res.end('{}')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  cleanups.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw Error('Expected a loopback port.')
+  const doi = '10.5072/zenodo.42'
+  const reader = 'https://reader.example.test'
+  const publish = createDeposit({
+    readerOrigin: reader, localOrigin: reader,
+    request: async (target, init) => {
+      const path = new URL(String(target)).pathname
+      if (path === '/api/files/abcd/project.zip') return fetch('http://127.0.0.1:' + address.port + path, init)
+      if (path === '/api/records/42') return Response.json({
+        doi, metadata: {related_identifiers: [{identifier: reader + '/' + doi}]},
+        files: ['paper.html', 'paper.pdf', 'project.zip'].map(key => ({ key })),
+      })
+      return Response.json({})
+    },
+    artifacts: async paper => ({ html: paper.html, pdf: new Uint8Array() }),
+  })
+  const id = 'a'.repeat(64)
+  await publish({
+    token: 'fixture', paper: { html: '<!doctype html><header></header>', authors: ['Ada'], title: 'Paper', projectUploadId: id },
+    stagedArchive: { id, size: zip.length, sha256: sha256(zip), async *open() { yield zip.subarray(0, 10); yield zip.subarray(10) } },
+    load: async () => ({ id: 42, doi, bucket: '/api/files/abcd', path: '/api/deposit/depositions/42' }),
+    save: async () => {},
+  })
+  expect(length).toBe(String(zip.length))
+  expect(encoding).toBeUndefined()
+  expect(received.digest('hex')).toBe(sha256(zip))
+})
+
 async function eventually(check: () => boolean) {
   const deadline = Date.now() + 2_000
   while (!check()) {
@@ -25,7 +69,7 @@ async function eventually(check: () => boolean) {
   }
 }
 
-async function fixture(options: { timeoutMs?: number; downloadBytes?: Uint8Array; pendingRead?: () => Promise<void> } = {}) {
+async function fixture(options: { timeoutMs?: number; downloadBytes?: Uint8Array; pendingRead?: () => Promise<void>; zenodo?: CollaborationHttpApiOptions['zenodo'] } = {}) {
   const identity = (token: string, edit = false) => {
     if (token === 'invalid') throw new WorkspaceAccessError('unauthenticated', 'Invalid fixture identity.')
     if (token === 'viewer' && edit) throw new WorkspaceAccessError('forbidden', 'Editing is not permitted.')
@@ -56,7 +100,8 @@ async function fixture(options: { timeoutMs?: number; downloadBytes?: Uint8Array
   })
   const api = createCollaborationHttpApi({
     accountArchive: async () => new Response(Uint8Array.from(downloadBytes)).body!,
-    workspaces: { authorizeProject, accountIdentity: async (token: string) => ({ userId: identity(token) }) } as unknown as CollaborationHttpApiOptions['workspaces'],
+    zenodo: options.zenodo,
+    workspaces: { authorizeProject, accountIdentity: async (token: string) => ({ userId: identity(token) }), getCurrentIdentity: async (token: string) => ({ userId: identity(token, true) }) } as unknown as CollaborationHttpApiOptions['workspaces'],
     fileAuthorization: { authorizeProject },
     files: { getUpload, putPart, readPart, readPreview } as unknown as NonNullable<CollaborationHttpApiOptions['files']>,
     entitlements: { get: vi.fn() }, webhooks: { process: vi.fn() }, readiness: async () => undefined,
@@ -112,6 +157,33 @@ async function fixture(options: { timeoutMs?: number; downloadBytes?: Uint8Array
 }
 
 describe('Node project file transport admission', () => {
+  it('authenticates and authorizes Zenodo ZIP parts before reading bytes, sharing admission with project transfers', async () => {
+    const path = '/api/account/zenodo/uploads/' + 'a'.repeat(64) + '/parts/1'
+    const zenodo = {
+      status: vi.fn(), connect: vi.fn(), complete: vi.fn(), disconnect: vi.fn(), previous: vi.fn(), publish: vi.fn(),
+      beginUpload: vi.fn(), putPart: vi.fn(), cancelUpload: vi.fn(),
+      authorizePart: vi.fn(async (user: string) => {
+        if (user !== 'alice') throw new CollaborationHttpError(404, 'zenodo-upload', 'Unavailable.')
+      }),
+    }
+    const { start } = await fixture({zenodo})
+    expect(collaborationRequestBodyLimit('PUT', path)).toBe(PROJECT_FILE_CHUNK_BYTES)
+    expect(collaborationRequestBodyLimit('POST', path)).toBe(64 * 1024)
+    expect((await start({path, end: false}).result).status).toBe(401)
+    expect((await start({path, token:'viewer', end: false}).result).status).toBe(403)
+    expect((await start({path, token:'bob', end: false}).result).status).toBe(404)
+    expect((await start({path, token:'alice', length:PROJECT_FILE_CHUNK_BYTES + 1, end: false}).result).status).toBe(413)
+    const pending = [start({path, token:'alice.old', end:false}), start({path, token:'alice.new', end:false})]
+    await eventually(() => zenodo.authorizePart.mock.calls.length === 3)
+    expect((await start({token:'alice', bytes:new Uint8Array([1])}).result).status).toBe(429)
+    expect(zenodo.putPart).not.toHaveBeenCalled()
+    for (const item of pending) item.request.destroy()
+    await delay(20)
+    const bytes = new Uint8Array(1024 * 120)
+    expect((await start({path, token:'alice', bytes}).result).status).toBe(204)
+    expect(zenodo.putPart).toHaveBeenCalledOnce()
+  })
+
   it('rejects header-only anonymous/invalid/readonly uploads before body reads or file persistence', async () => {
     const { start, getUpload, putPart } = await fixture()
     const anonymous = await Promise.all(Array.from({ length: 8 }, () => start({ end: false }).result))

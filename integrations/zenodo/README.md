@@ -36,12 +36,24 @@ in memory for up to eight hours. If the operator restarts during a deposit, chec
 the author's Zenodo uploads before starting another. Sandbox records and test DOIs
 can be removed by Zenodo. Deposits include final HTML and PDF. When files are selected, project.zip preserves their relative paths and contains the clean version of any Markdown manuscript.
 
+DraftMatter accepts up to 1 GB of selected project files per deposit. It checks
+the selection before upload. Markdown files larger than 32 MiB with embedded
+review records require a clean copy. Small ZIPs can travel inline. Larger ZIPs
+transfer in verified 8 MiB parts, independently of the 24 MiB request limit for
+the HTML manuscript and metadata. The deposit sends a single `project.zip` to
+Zenodo. Cancel a transfer before the publication request starts to abort it.
+
 Run `npm run test:zenodo` for the isolated browser test. Its provider is simulated;
 the real Chromium PDF renderer, example export and reader are exercised.
 
 ## Hosted accounts and real preprints
 
 For the single-host deployment, follow the [reader and renderer setup](../../deploy/single-host/zenodo/README.md).
+For multipart deposits deploy migration `016_zenodo_uploads.sql`, the file
+object store, the collaboration service and its proxy routes together. Hosted
+transfers use private temporary objects. Abandoned uploads expire after one
+hour of inactivity. The loopback server uses a temporary file per session.
+
 Hosted publishing is optional. The collaboration service uses one grant for each
 DraftMatter account and Zenodo environment. Authors can connect while waiting for
 their alpha invitation. Publishing requires an admitted account and an explicit

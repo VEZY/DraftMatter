@@ -45,7 +45,6 @@ dialog.zenodo-publication {
 .zenodo-file-size { margin-left: auto; white-space: nowrap; font-size: .78rem; color: #53645b; }
 .zenodo-size { display: flex; flex-wrap: wrap; gap: .3rem .6rem; justify-content: space-between; align-items: baseline; margin-top: .7rem; font-size: .83rem; }
 .zenodo-size meter { width: 100%; }
-.zenodo-size small { color: #53645b; font-size: .78rem; }
 .zenodo-contents { margin-top: .7rem; font-size: .82rem; overflow-wrap: anywhere; }
 .zenodo-contents summary { cursor: pointer; }
 .zenodo-contents ul { max-height: 10rem; overflow-y: auto; padding-left: 1.2rem; }
@@ -66,3 +65,7 @@ dialog.zenodo-publication {
 .zenodo-history input { accent-color: #395e47; }
 .zenodo-history input:not([type]) { width: 100%; box-sizing: border-box; padding: .5rem; }
 .zenodo-history p { font-size: .84rem; margin: .5rem 0; color: #53645b; }
+
+.zenodo-actions:has(.zenodo-transfer) { position: sticky; bottom: 0; background: white; }
+.zenodo-transfer { flex: 1 1 14rem; min-width: 0; font-size: .85rem; color: #355843; }
+.zenodo-transfer progress { display: block; width: 100%; margin-top: .35rem; accent-color: #395e47; }

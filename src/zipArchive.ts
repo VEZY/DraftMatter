@@ -3,13 +3,6 @@ export interface StoredZipFile {
   bytes: Uint8Array | string
 }
 
-interface ZipEntry {
-  name: string
-  bytes: Uint8Array
-  crc: number
-  offset: number
-}
-
 const encoder = new TextEncoder()
 
 // Each uncompressed entry has a local and central header, both with its UTF-8 name.
@@ -18,12 +11,15 @@ export function storedZipByteLength(files: readonly { path: string; size: number
   return files.reduce((bytes, file) => bytes + file.size + 30 + 46 + 2 * encoder.encode(file.path).byteLength, 22)
 }
 
-function crc32(bytes: Uint8Array) {
-  let crc = 0xffffffff
-  for (const byte of bytes) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
-  }
+const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+  for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0)
+  return value
+})
+
+/** Pass the previous result when a file spans several reads. */
+export function crc32(bytes: Uint8Array, previous = 0) {
+  let crc = previous ^ 0xffffffff
+  for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255]
   return (crc ^ 0xffffffff) >>> 0
 }
 
@@ -46,71 +42,69 @@ function safeArchiveName(name: string) {
   return name
 }
 
-/** Build a deterministic, uncompressed ZIP archive without platform or timestamp metadata. */
-export function createStoredZip(files: StoredZipFile[]): Uint8Array<ArrayBuffer> {
+// Build the same headers for streamed and in-memory exports. Stable ZIP bytes
+// keep a retry on the original publication even if the transfer method changes.
+export function storedZipLayout(files: readonly { path: string; size: number; crc: number }[]) {
   if (files.length > 65_535) throw new Error('A ZIP archive cannot contain more than 65,535 files.')
-  const entries: ZipEntry[] = []
-  const localParts: Uint8Array[] = []
+  const headers: Uint8Array[] = []
+  const directory: Uint8Array[] = []
   const seen = new Set<string>()
   let offset = 0
-  for (const file of files) {
-    const filename = safeArchiveName(file.name)
+  let centralSize = 0
+  for (const { path, size, crc } of files) {
+    const filename = safeArchiveName(path)
     if (seen.has(filename)) throw new Error(`Duplicate ZIP entry: ${filename}.`)
     seen.add(filename)
     const name = encoder.encode(filename)
-    const bytes = typeof file.bytes === 'string' ? encoder.encode(file.bytes) : file.bytes
-    const crc = crc32(bytes)
+    if (!Number.isSafeInteger(size) || size < 0 || size > 0xffffffff) throw new Error('Invalid ZIP entry size.')
     const header = new Uint8Array(30 + name.length)
     const view = new DataView(header.buffer)
     write32(view, 0, 0x04034b50)
     write16(view, 4, 20)
     write16(view, 6, 0x0800)
-    write16(view, 8, 0)
     write32(view, 14, crc)
-    write32(view, 18, bytes.length)
-    write32(view, 22, bytes.length)
+    write32(view, 18, size)
+    write32(view, 22, size)
     write16(view, 26, name.length)
     header.set(name, 30)
-    entries.push({ name: filename, bytes, crc, offset })
-    localParts.push(header, bytes)
-    offset += header.length + bytes.length
-  }
+    headers.push(header)
 
-  const centralParts: Uint8Array[] = []
-  let centralSize = 0
-  for (const entry of entries) {
-    const name = encoder.encode(entry.name)
-    const header = new Uint8Array(46 + name.length)
-    const view = new DataView(header.buffer)
-    write32(view, 0, 0x02014b50)
-    write16(view, 4, 20)
-    write16(view, 6, 20)
-    write16(view, 8, 0x0800)
-    write16(view, 10, 0)
-    write32(view, 16, entry.crc)
-    write32(view, 20, entry.bytes.length)
-    write32(view, 24, entry.bytes.length)
-    write16(view, 28, name.length)
-    write32(view, 38, 0)
-    write32(view, 42, entry.offset)
-    header.set(name, 46)
-    centralParts.push(header)
-    centralSize += header.length
+    const central = new Uint8Array(46 + name.length)
+    const record = new DataView(central.buffer)
+    write32(record, 0, 0x02014b50)
+    write16(record, 4, 20)
+    central.set(header.subarray(4, 30), 6)
+    write32(record, 42, offset)
+    central.set(name, 46)
+    directory.push(central)
+    centralSize += central.length
+    offset += header.length + size
   }
-
+  if (offset + centralSize + 22 > 0xffffffff) throw new Error('Archive too large for ZIP32.')
   const end = new Uint8Array(22)
   const endView = new DataView(end.buffer)
   write32(endView, 0, 0x06054b50)
-  write16(endView, 8, entries.length)
-  write16(endView, 10, entries.length)
+  write16(endView, 8, files.length)
+  write16(endView, 10, files.length)
   write32(endView, 12, centralSize)
   write32(endView, 16, offset)
-  const total = offset + centralSize + end.length
-  const archive = new Uint8Array(total)
+  directory.push(end)
+  return { headers, directory, size: offset + centralSize + end.length }
+}
+
+/** Build a deterministic, uncompressed ZIP archive without platform or timestamp metadata. */
+export function createStoredZip(files: StoredZipFile[]): Uint8Array<ArrayBuffer> {
+  const contents = files.map(file => typeof file.bytes === 'string' ? encoder.encode(file.bytes) : file.bytes)
+  const { headers, directory, size } = storedZipLayout(files.map(({ name }, i) => ({
+    path: name, size: contents[i].length, crc: crc32(contents[i]),
+  })))
+  const archive = new Uint8Array(size)
   let cursor = 0
-  for (const part of [...localParts, ...centralParts, end]) {
+  function append(part: Uint8Array) {
     archive.set(part, cursor)
     cursor += part.length
   }
+  contents.forEach((bytes, i) => { append(headers[i]); append(bytes) })
+  directory.forEach(append)
   return archive
 }

@@ -74,7 +74,14 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
     if (path === '/api/deposit/depositions/42' && !init.method) return Response.json({
       id: 42, submitted: Boolean(publications), files: [], links: { bucket: sandbox + '/api/files/abcd' }
     })
-    if (path.startsWith('/api/files/abcd/')) files.set(path.split('/').pop(), init.body)
+    if (path.startsWith('/api/files/abcd/')) {
+      const name = path.split('/').pop()
+      if (name === 'project.zip') {
+        const parts = []
+        for await (const chunk of init.body) parts.push(chunk)
+        files.set(name, Buffer.concat(parts))
+      } else files.set(name, init.body)
+    }
     else if (path.endsWith('/actions/publish')) publications++
     else if (init.method === 'PUT') metadata = JSON.parse(init.body).metadata
     return Response.json({ submitted: Boolean(publications), metadata })
@@ -128,6 +135,17 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   })
   assert.equal((await context.request.get(origin + '/api/zenodo/callback?state=bad&code=no')).status(), 403)
   await page.goto(origin + '/demo')
+  // Add a synthetic supplement to this tab only, beyond the old inline ZIP limit.
+  await page.evaluate(async () => {
+    const { inspectableExample } = await import('/src/builtInExamples.ts')
+    inspectableExample.files.push({ path: 'data/large.csv', content: 'x'.repeat(17 * 1024 * 1024) })
+  })
+  const uploaded = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && request.url().includes('/api/zenodo/uploads/')) {
+      uploaded.push(request.url().split('/').pop())
+    }
+  })
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   await expect(page.getByRole('checkbox', { name: /Require current/ })).toBeChecked()
   // Intercept the system dialog while exercising the ordinary PDF menu entry.
@@ -186,12 +204,15 @@ test('example manuscript → delegated connection → sandbox deposit → DOI re
   await dialog.getByText('Publish preprint').click()
   await expect(dialog.getByRole('alert')).toContainText('not ready', { timeout: 30000 })
   await dialog.getByText('Publish preprint').click()
-  await expect(dialog.getByRole('status')).toContainText(doi)
+  await expect(dialog.locator('.zenodo-receipt')).toContainText(doi, { timeout: 30000 })
   await expect(dialog.locator('details, input[type=checkbox]')).toHaveCount(0)
   await page.setViewportSize({ width: 390, height: 750 })
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
   const archive = files.get('project.zip')
   assert.equal(archive.readUInt32LE(0), 0x04034b50)
+  assert.deepEqual(uploaded, ['1', '2', '3', '1', '2', '3'])
+  assert.ok(archive.includes(Buffer.from('data/large.csv')))
+  assert.ok(archive.length > 17 * 1024 * 1024)
   assert.ok(archive.includes(Buffer.from('Project.toml')))
   // Filenames also occur in manuscript text; inspect the central directory.
   const directory = archive.subarray(archive.readUInt32LE(archive.length - 6))

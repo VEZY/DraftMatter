@@ -6,7 +6,20 @@ import { desktopHost } from './desktopHost'
 import conflict from './fixtures/portable/25-review-identical.qmd?raw'
 import { renderNativeHtmlExport } from './nativeHtmlExport'
 import { createReviewChange, decideReviewChange } from './reviewOperations'
-import { preparePublicationFiles, projectPublicationSource, publicationArchive, publicationFiles, shareablePublicationPath } from './zenodoProjectFiles'
+import { preparePublicationFiles, projectPublicationSource, type PreparedPublicationFile, publicationFiles, shareablePublicationPath } from './zenodoProjectFiles'
+
+import { publishWithProject } from './zenodoUpload'
+
+// Observe the original small-paper wire format through the same submission path as the dialog.
+async function publicationArchive(files: PreparedPublicationFile[], includePending = false) {
+  let archive: string | undefined
+  const client = new CollaborationServiceClient('https://example.test', 'fixture', async (_, init) => {
+    archive = JSON.parse(String(init?.body)).projectArchive
+    return Response.json({ doi: 'test' })
+  })
+  await publishWithProject(client, { html: '', title: '', authors: [] }, files, includePending, new AbortController().signal, () => {})
+  return archive
+}
 
 it('separates environment and manuscript hints from ordinary shareable files', async () => {
   const paths = ['renv.lock', 'pyproject.toml', 'Manifest.toml', 'data/raw.csv', 'notes.txt']
@@ -98,14 +111,13 @@ it('predicts the encoded ZIP size with Unicode filenames before creating it', as
 })
 
 it('checks individual and combined sizes before reading, then verifies the actual bytes', async () => {
-  const mib = 1024 * 1024
-  const read = vi.fn(async () => new Uint8Array(17 * mib))
-  const first = { path: 'input.csv', hint: '', size: 9 * mib, read }
+  const read = vi.fn(async () => new Uint8Array(2048))
+  const first = { path: 'input.csv', hint: '', size: 501_000_000, read }
   const second = { ...first, path: 'more.csv' }
-  await expect(preparePublicationFiles([{ ...first, size: 17 * mib }])).rejects.toThrow('input.csv exceeds 16 MiB')
-  await expect(preparePublicationFiles([first, second])).rejects.toThrow('16 MiB in total')
+  await expect(preparePublicationFiles([{ ...first, size: 1_000_000_001 }])).rejects.toThrow('input.csv exceeds 1 GB')
+  await expect(preparePublicationFiles([first, second])).rejects.toThrow('1 GB in total')
   const prepared = await preparePublicationFiles([second])
   expect(read).not.toHaveBeenCalled()
-  await expect(publicationArchive(prepared)).rejects.toThrow('16 MiB')
+  await expect(publicationArchive(prepared)).rejects.toThrow('File changed')
   expect(read).toHaveBeenCalledOnce()
 })
