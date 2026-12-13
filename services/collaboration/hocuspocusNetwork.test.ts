@@ -13,7 +13,7 @@ import { CollaborativeReviewBinding } from '../../src/sharedEditor/collaborative
 import { PROJECT_RESOURCES_ROOT, publishProjectResources, readProjectResources, sharedImage } from '../../src/sharedEditor/projectResources'
 import { reviewDecisionConflicts } from '../../src/sharedEditor/reviewDecisions'
 import { FileCollaborationStore } from './fileStore'
-import { collaborationDocumentName, createDraftMatterHocuspocusServer } from './hocuspocusServer'
+import { collaborationDocumentName, createDraftMatterHocuspocusServer, disconnectAffectedSessions } from './hocuspocusServer'
 
 const roots: string[] = []
 
@@ -52,6 +52,51 @@ function provider(url: string, name: string, token: string, document: Y.Doc) {
 }
 
 describe('live Hocuspocus collaboration', () => {
+  it('resets just the affected sessions when project, workspace or account access changes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'draftmatter-role-change-'))
+    roots.push(root)
+    let id = 0
+    const authorization = new AuthenticatedWorkspaceService({
+      secret: Uint8Array.from({ length: 32 }, (_, i) => i + 1), idFactory: () => `grant-${++id}`,
+    })
+    const owner = await authorization.createSessionForVerifiedIdentity({ userId: 'owner', sessionId: 'alice' })
+    const editor = await authorization.createSessionForVerifiedIdentity({ userId: 'editor', sessionId: 'bob' })
+    for (const workspace of ['forest', 'river']) {
+      await authorization.createWorkspace(owner, { id: workspace, name: workspace })
+      await authorization.createProject(owner, workspace, { id: 'paper', name: 'Paper' })
+      const invitation = await authorization.createInvitation(owner, workspace, { role: 'editor' })
+      await authorization.acceptInvitation(editor, invitation.token)
+    }
+    await authorization.createProject(owner, 'forest', { id: 'notes', name: 'Notes' })
+    const persistence = new FileCollaborationStore({ root, idFactory: () => `state-${++id}` })
+    const server = createDraftMatterHocuspocusServer({ authorization, persistence, port: 0 })
+    await server.listen()
+    const clients = ['forest:paper', 'forest:notes', 'river:paper'].flatMap(name =>
+      [owner, editor].map(token => provider(server.webSocketURL, name, token, new Y.Doc())))
+    const connections = (name: string) => server.hocuspocus.documents.get(name)?.getConnections() ?? []
+    try {
+      await Promise.all(clients.map(client => client.synced))
+      const [forest, notes, river] = ['forest:paper', 'forest:notes', 'river:paper'].map(connections)
+      const owners = (list: typeof forest) => list.filter(c => c.context.userId === 'owner')
+      expect(forest).toHaveLength(2)
+      disconnectAffectedSessions(server, { workspaceId: 'forest', projectId: 'paper', userId: 'editor' })
+      expect(connections('forest:paper')).toEqual(owners(forest))
+      expect(connections('forest:notes')).toEqual(notes)
+      expect(connections('river:paper')).toEqual(river)
+      disconnectAffectedSessions(server, { workspaceId: 'forest', userId: 'editor' })
+      expect(connections('forest:notes')).toEqual(owners(notes))
+      expect(connections('river:paper')).toEqual(river)
+      disconnectAffectedSessions(server, { workspaceId: 'forest' })
+      expect(connections('forest:paper')).toHaveLength(0)
+      expect(connections('river:paper')).toEqual(river)
+      disconnectAffectedSessions(server, { userId: 'editor' })
+      expect(connections('river:paper')).toEqual(owners(river))
+    } finally {
+      clients.forEach(({ connection }) => { connection.destroy(); connection.document.destroy() })
+      await server.destroy()
+    }
+  })
+
   it('reconnects two authenticated editors and persists their converged offline edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'draftmatter-live-collaboration-'))
     roots.push(root)

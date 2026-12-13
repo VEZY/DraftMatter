@@ -37,6 +37,23 @@ export interface CollaborationConnectionContext extends CollaborationProjectScop
   credentialExpiresAt?: number
 }
 
+// A role grant/withdrawal affects a single project, membership the workspace,
+// and account erasure every workspace of that identity. Never reset other rooms.
+export function disconnectAffectedSessions(
+  server: Server<CollaborationConnectionContext>,
+  scope: { workspaceId: string; userId?: string; projectId?: string } | { userId: string },
+) {
+  for (const document of server.hocuspocus.documents.values()) {
+    for (const connection of document.getConnections()) {
+      const session: CollaborationConnectionContext = connection.context
+      if ('workspaceId' in scope && scope.workspaceId !== session.workspaceId) continue
+      if ('projectId' in scope && scope.projectId !== undefined && scope.projectId !== session.projectId) continue
+      if (scope.userId !== undefined && scope.userId !== session.userId) continue
+      connection.close({ code: 4205, reason: 'Project access changed. Reconnect to check your permissions.' })
+    }
+  }
+}
+
 export interface DraftMatterHocuspocusOptions {
   authorization: ProjectAuthorizationService
   persistence: CollaborationPersistence

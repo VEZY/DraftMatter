@@ -114,7 +114,7 @@ interface PostgresWorkspaceServiceOptions {
   clock?: () => number
   idFactory?: () => string
   rateLimits?: Partial<Record<'read' | 'write' | 'invite' | 'files', WorkspaceRateLimit>>
-  onMembershipRevoked?: (workspaceId: string, userId: string) => void | Promise<void>
+  onMembershipRevoked?: (workspaceId: string, userId: string, projectId?: string) => void | Promise<void>
 }
 
 function safeId(value: string, label: string) {
@@ -773,7 +773,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
         ...(member.display_name ? { displayName: member.display_name } : {}),
       } satisfies WorkspaceProjectAccess
     })
-    await this.onMembershipRevoked?.(workspaceId, userId)
+    await this.onMembershipRevoked?.(workspaceId, userId, projectId)
     return updated
   }
 
@@ -806,7 +806,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
         ...(member.display_name ? { displayName: member.display_name } : {}),
       } satisfies WorkspaceProjectAccess
     })
-    await this.onMembershipRevoked?.(workspaceId, userId)
+    await this.onMembershipRevoked?.(workspaceId, userId, projectId)
     return updated
   }
 

@@ -4,7 +4,7 @@ import { keycloakAccountAdmin, processAccountErasures } from './accountErasure'
 import { Pool } from 'pg'
 import { PostgresEntitlementService, SignedEntitlementWebhookProcessor } from './entitlements'
 import type { CollaborationServiceConfig } from './config'
-import { createDraftMatterHocuspocusServer } from './hocuspocusServer'
+import { createDraftMatterHocuspocusServer, disconnectAffectedSessions } from './hocuspocusServer'
 import { createCollaborationHttpApi, handleNodeHttpRequest } from './httpApi'
 import { runCollaborationMigrations } from './migrations'
 import { CollaborationMaintenanceCoordinator } from './maintenance'
@@ -36,9 +36,9 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     pool,
     identity,
     entitlements,
-    // Membership and project-role changes are rare; disconnecting rooms guarantees
-    // that stale capabilities stop immediately. Authorized clients reconnect normally.
-    onMembershipRevoked: () => server?.hocuspocus.closeConnections(),
+    onMembershipRevoked: (workspaceId, userId, projectId) => {
+      if (server) disconnectAffectedSessions(server, workspaceId ? { workspaceId, userId, projectId } : { userId })
+    },
   })
   const webhooks = new SignedEntitlementWebhookProcessor({ pool, secret: config.webhookSecret })
   const fileAuthorization: ProjectAuthorizationService = { authorizeProject: (token, workspaceId, projectId, capability) => workspaces.authorizeProjectFileTransfer(token, workspaceId, projectId, capability) }
@@ -59,7 +59,7 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
     persistence,
     objects,
     objectPrefix: config.objectStorage.prefix,
-    onWorkspaceDeleted: () => server?.hocuspocus.closeConnections(),
+    onWorkspaceDeleted: workspaceId => { if (server) disconnectAffectedSessions(server, { workspaceId }) },
     notificationDelivery,
     publicAppUrl: config.notificationDelivery?.appUrl,
     fileTransfers: files,

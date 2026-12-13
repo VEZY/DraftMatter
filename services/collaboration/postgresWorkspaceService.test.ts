@@ -41,7 +41,7 @@ class FixtureIdentity implements CollaborationIdentityVerifier {
   }
 }
 
-async function database(onMembershipRevoked?: (workspaceId: string, userId: string) => void) {
+async function database(onMembershipRevoked?: (workspaceId: string, userId: string, projectId?: string) => void) {
   const pool = memoryPool()
   await runCollaborationMigrations(pool)
   let id = 0
@@ -193,7 +193,7 @@ describe('PostgreSQL workspace authorization', () => {
 
   it('persists tenant-scoped project roles and cancels reviews that a downgrade would strand', async () => {
     const policyChanges: string[] = []
-    const { pool, service } = await database((workspaceId, userId) => policyChanges.push(`${workspaceId}:${userId}`))
+    const { pool, service } = await database((workspaceId, userId, projectId) => policyChanges.push(`${workspaceId}:${userId}:${projectId}`))
     await service.createWorkspace('owner', { id: 'forest', name: 'Forest study' })
     await service.createProject('owner', 'forest', { id: 'paper', name: 'Canopy response' })
     await service.createProject('owner', 'forest', { id: 'appendix', name: 'Appendix' })
@@ -211,7 +211,7 @@ describe('PostgreSQL workspace authorization', () => {
       effectiveRole: 'viewer',
       displayName: 'Editor',
     })
-    expect(policyChanges).toEqual(['forest:editor'])
+    expect(policyChanges).toEqual(['forest:editor:paper'])
     await expect(service.authorizeProject('editor', 'forest', 'paper', 'edit')).rejects.toMatchObject({ code: 'forbidden' })
     await expect(service.authorizeProject('editor', 'forest', 'appendix', 'edit')).resolves.toMatchObject({ role: 'editor' })
     expect(await service.listProjects('editor', 'forest')).toEqual([
