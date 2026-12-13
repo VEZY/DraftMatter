@@ -220,6 +220,25 @@ describe('Node project file transport admission', () => {
     for (const item of [...alice, ...others]) item.request.destroy()
   })
 
+  it('admits only file versions explicitly shared with an external reviewer, including previews', async () => {
+    const { start, authorizeProject, readPart, readPreview } = await fixture()
+    const guest = { userId: 'guest', sessionId: 'guest', role: 'commenter', capability: 'read', reviewOnly: true } as const
+    for (const reviewFileIds of [undefined, [], ['another-version']]) {
+      authorizeProject.mockResolvedValue({ ...guest, reviewFileIds })
+      for (const path of [previewPath, downloadPath]) {
+        expect((await start({ token: 'guest', method: 'GET', path }).result).status).toBe(404)
+      }
+    }
+    expect(readPart).not.toHaveBeenCalled()
+    expect(readPreview).not.toHaveBeenCalled()
+    authorizeProject.mockResolvedValue({ ...guest, reviewFileIds: ['version'] })
+    for (const path of [previewPath, downloadPath]) {
+      expect((await start({ token: 'guest', method: 'GET', path }).result).status).toBe(200)
+    }
+    expect(readPart).toHaveBeenCalledOnce()
+    expect(readPreview).toHaveBeenCalledOnce()
+  })
+
   it('holds download admission until bytes finish or the slow reader closes the connection', async () => {
     const { start, slowDownload, readPart } = await fixture({ downloadBytes: new Uint8Array(PROJECT_FILE_CHUNK_BYTES).fill(19) })
     const first = await slowDownload('alice.old')

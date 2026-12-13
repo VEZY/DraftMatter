@@ -35,6 +35,8 @@ export interface CollaborationConnectionContext extends CollaborationProjectScop
   role: WorkspaceRole
   /** A server-controlled deadline, derived only after token authorization. */
   credentialExpiresAt?: number
+  /** A verified external review grant can end before the account session. */
+  reviewExpiresAt?: number
 }
 
 // A role grant/withdrawal affects a single project, membership the workspace,
@@ -850,6 +852,8 @@ function candidateDiagnostic(document: Y.Doc, candidate: Y.Doc, update: Uint8Arr
   if (hasDeferredUpdate(candidate)) return 'update-invalid'
   if (role === 'commenter') {
     if (changedUnknownRoot || !protectedStateUnchanged(document, candidate)) return 'protected-state-changed'
+    // Even an author-only update would prevent the owner from seeding an empty room.
+    if (collaborationDocumentIsEmpty(document) && !collaborationDocumentIsEmpty(candidate)) return 'protected-state-changed'
     return commenterMapsAllowed(document, candidate, userId) ? null : 'comment-record-invalid'
   }
   if (resourcesDiagnostic(candidate)) return 'review-record-invalid'
@@ -1028,6 +1032,7 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
     repeatedRefresh?: ReturnType<typeof setInterval>
   }>()
   const expiredCredentials = () => new CollaborationTransportError(4401, 'Collaboration credentials expired. Sign in again or reconnect with a refreshed session.')
+  const expiredReview = () => new CollaborationTransportError(4403, 'Review access has expired. Ask the owner for a new invitation.')
   const clearCredentialTimers = (connection: Connection<CollaborationConnectionContext>) => {
     const timers = credentialTimers.get(connection)
     if (!timers) return
@@ -1038,7 +1043,7 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
   }
   const armCredentialDeadline = (connection: Connection<CollaborationConnectionContext>, context: CollaborationConnectionContext) => {
     if (!connection.document.hasConnection(connection)) return
-    const expiresAt = context.credentialExpiresAt!
+    const expiresAt = Math.min(context.credentialExpiresAt!, context.reviewExpiresAt ?? Infinity)
     // Returning the same still-valid token must never extend its deadline or
     // create an increasingly fast refresh loop near expiration.
     if (credentialTimers.get(connection)?.expiresAt === expiresAt) return
@@ -1046,7 +1051,7 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
     const remaining = Math.max(0, expiresAt - clock())
     const expiry = setTimeout(() => {
       clearCredentialTimers(connection)
-      connection.close(expiredCredentials())
+      connection.close(context.reviewExpiresAt === expiresAt ? expiredReview() : expiredCredentials())
     }, remaining)
     // Ask inside the browser's 30-second refresh window, before the hard expiry.
     const refreshDelay = Math.min(tokenRefreshMs, Math.max(1, remaining - Math.min(25_000, remaining / 2)))
@@ -1095,6 +1100,8 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
     const token = socketAccessToken(credential)
     if (token === undefined) throw new CollaborationTransportError(4406, collaborationUpgradeMessage)
     const access = await options.authorization.authorizeProject(token, scope.workspaceId, scope.projectId, 'read')
+    const reviewExpiresAt = access.reviewOnly ? Date.parse(access.accessExpiresAt ?? '') : undefined
+    if (reviewExpiresAt !== undefined && (access.role !== 'commenter' || !Number.isFinite(reviewExpiresAt) || reviewExpiresAt <= clock())) throw expiredReview()
     let readOnly = access.role === 'viewer'
     if (!readOnly) {
       try {
@@ -1113,7 +1120,7 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
       const expiration = decodeJwt(token).exp
       if (typeof expiration === 'number' && Number.isSafeInteger(Math.floor(expiration * 1000))) credentialExpiresAt = Math.min(credentialExpiresAt, Math.floor(expiration * 1000))
     } catch { /* The authorization service may use an opaque token. */ }
-    return { ...scope, userId: access.userId, sessionId: access.sessionId, role: access.role, credentialExpiresAt }
+    return { ...scope, userId: access.userId, sessionId: access.sessionId, role: access.role, credentialExpiresAt, reviewExpiresAt }
   }
   const configuration: Partial<ServerConfiguration<CollaborationConnectionContext>> = {
     port: options.port ?? 0,
@@ -1191,6 +1198,10 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
       return context
     },
     async beforeHandleMessage({ context, connection, documentName }) {
+      if (context.reviewExpiresAt !== undefined && context.reviewExpiresAt <= clock()) {
+        connection.close(expiredReview())
+        throw expiredReview()
+      }
       if (context.credentialExpiresAt !== undefined && context.credentialExpiresAt <= clock()) {
         connection.close(expiredCredentials())
         throw expiredCredentials()
@@ -1216,6 +1227,7 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
       releases.set(connection, release)
       try {
         if (context.credentialExpiresAt !== undefined && context.credentialExpiresAt <= clock()) throw expiredCredentials()
+        if (context.reviewExpiresAt !== undefined && context.reviewExpiresAt <= clock()) throw expiredReview()
         if (options.authorization.reauthorizeProject) {
           await options.authorization.reauthorizeProject(
             context,
@@ -1259,6 +1271,7 @@ export function createDraftMatterHocuspocusServer(options: DraftMatterHocuspocus
         : reconstructDiagnostic(document, payload, context.role, context.userId)
       if (diagnostic) throw new Error(`Collaboration review records must preserve immutable history and verified attribution (${diagnostic}).`)
       if (!await flushLocalChanges(documentName, document)) throw storageUnavailable()
+      if (context.reviewExpiresAt !== undefined && (context.reviewExpiresAt <= clock() || !document.hasConnection(connection))) throw expiredReview()
       try {
         // Hocuspocus applies and acknowledges only after this awaited hook returns.
         // Fail before integration/broadcast, leaving the provider's update unacknowledged.

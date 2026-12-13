@@ -23,6 +23,7 @@ describe('collaboration migration packaging', () => {
     expect(copied).toEqual(expected)
     expect(copied).toContain('010_project_files.sql')
     expect(copied).toContain('011_alpha_backup_retention.sql')
+    expect(copied).toContain('017_project_reviewers.sql')
     expect((await readdir(targetDirectory)).sort()).toEqual(expected)
     for (const file of expected) expect(await readFile(join(targetDirectory, file))).toEqual(await readFile(new URL(file, sourceDirectory)))
   })

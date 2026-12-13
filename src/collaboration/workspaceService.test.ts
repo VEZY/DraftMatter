@@ -57,6 +57,28 @@ describe('authenticated collaboration workspace service', () => {
     await expect(service.authorizeProject(owner, 'forest', 'paper', 'checkpoint')).resolves.toMatchObject({ role: 'owner' })
   })
 
+  it('updates inherited access for current and future papers while retaining even a matching explicit role', async () => {
+    const { service } = fixture()
+    const owner = await session(service, 'owner')
+    const lin = await session(service, 'lin')
+    await service.createWorkspace(owner, { id: 'lab', name: 'Lab' })
+    for (const id of ['forest', 'water']) await service.createProject(owner, 'lab', { id, name: id })
+    const invitation = await service.createInvitation(owner, 'lab', { role: 'commenter' })
+    await service.acceptInvitation(lin, invitation.token)
+    await service.setProjectRole(owner, 'lab', 'forest', 'lin', 'commenter')
+    await expect(service.setWorkspaceRole(lin, 'lab', 'lin', 'editor')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.setWorkspaceRole(owner, 'lab', 'owner', 'viewer')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.setWorkspaceRole(owner, 'lab', 'lin', 'owner' as never)).rejects.toMatchObject({ code: 'invalid-request' })
+    await expect(service.setWorkspaceRole(owner, 'lab', 'missing', 'editor')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.setWorkspaceRole(owner, 'lab', 'lin', 'editor')).resolves.toMatchObject({ userId: 'lin', role: 'editor' })
+    await service.createProject(owner, 'lab', { id: 'soil', name: 'Soil' })
+    await expect(service.authorizeProject(lin, 'lab', 'forest', 'edit')).rejects.toMatchObject({ code: 'forbidden' })
+    for (const id of ['water', 'soil']) await expect(service.authorizeProject(lin, 'lab', id, 'edit')).resolves.toMatchObject({ role: 'editor' })
+    await service.clearProjectRole(owner, 'lab', 'forest', 'lin')
+    await expect(service.authorizeProject(lin, 'lab', 'forest', 'edit')).resolves.toMatchObject({ role: 'editor' })
+    expect(await service.listAuditEvents(owner, 'lab')).toContainEqual(expect.objectContaining({ action: 'member.role.changed', targetId: 'lin' }))
+  })
+
   it('makes cross-tenant and nonexistent project access indistinguishable', async () => {
     const { service } = fixture()
     const alice = await session(service, 'alice')

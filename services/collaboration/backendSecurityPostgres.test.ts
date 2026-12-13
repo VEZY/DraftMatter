@@ -27,7 +27,7 @@ async function fixture() {
   const identities: string[] = [owner]
   const identity = { async verify(token: string) {
     if (!identities.includes(token)) identities.push(token)
-    return { userId: token, sessionId: `session-${token}`, issuer: 'https://security.example.test', subject: token }
+    return { userId: token, sessionId: `session-${token}`, issuer: 'https://security.example.test', subject: token, email: `${token}@example.test` }
   } }
   const workspaces = new PostgresWorkspaceService({ pool: first, identity })
   const otherWorkspaces = new PostgresWorkspaceService({ pool: second, identity })
@@ -46,6 +46,30 @@ async function fixture() {
 }
 
 describe('PostgreSQL security budget concurrency', () => {
+  it.skipIf(!databaseUrl)('activates a paper review once across independent pools and revokes it without workspace membership', async () => {
+    const test = await fixture()
+    const { workspaceId, projectId } = test.scope
+    const reviewer = `reviewer-${test.suffix}`
+    try {
+      const { token, invitation } = await test.workspaces.createReviewerInvitation(test.owner, workspaceId, projectId, {
+        email: `${reviewer}@example.test`, accessDays: 14,
+      })
+      await expect(test.workspaces.acceptInvitation(`other-${test.suffix}`, token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+      await test.workspaces.getCurrentIdentity(reviewer)
+      const results = await Promise.allSettled([test.workspaces, test.otherWorkspaces].map(service =>
+        service.acceptInvitation(reviewer, token)))
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      expect(results.find(result => result.status === 'rejected')).toMatchObject({ reason: { code: 'invitation-unavailable' } })
+      expect(await test.workspaces.listProjects(reviewer, workspaceId)).toMatchObject([{ id: projectId, role: 'commenter' }])
+      expect(await test.workspaces.listMembers(test.owner, workspaceId)).toHaveLength(1)
+      const access = await test.otherWorkspaces.authorizeProject(reviewer, workspaceId, projectId, 'comment')
+      expect(access.reviewOnly).toBe(true)
+      await expect(test.otherWorkspaces.authorizeProject(reviewer, workspaceId, test.otherScope.projectId, 'read')).rejects.toMatchObject({ code: 'not-found' })
+      await test.workspaces.revokeReviewerInvitation(test.owner, workspaceId, projectId, invitation.id)
+      await expect(test.otherWorkspaces.reauthorizeProject(access, workspaceId, projectId, 'read')).rejects.toMatchObject({ code: 'not-found' })
+    } finally { await test.dispose() }
+  })
+
   it.skipIf(!databaseUrl)('establishes one provider account for concurrent first-login profile and workspace requests', async () => {
     const test = await fixture()
     try {

@@ -29,6 +29,9 @@ export interface ProjectAuthorization {
   sessionId: string
   role: WorkspaceRole
   capability: ProjectCapability
+  reviewOnly?: boolean
+  accessExpiresAt?: string
+  reviewFileIds?: string[]
 }
 
 export interface ProjectAuthorizationService {
@@ -66,6 +69,9 @@ export interface WorkspaceMembership {
   userId: string
   role: WorkspaceRole
   joinedAt: string
+  /** Present only on the receipt for an external review, which grants no workspace membership. */
+  projectId?: string
+  accessExpiresAt?: string
 }
 
 export interface WorkspaceInvitation {
@@ -79,6 +85,16 @@ export interface WorkspaceInvitation {
   acceptedAt?: string
   acceptedBy?: string
   revokedAt?: string
+}
+
+export interface ProjectReviewerInvitation extends WorkspaceInvitation {
+  projectId: string
+  email: string
+  role: 'commenter'
+  accessDays: number
+  accessExpiresAt?: string
+  displayName?: string
+  fileIds?: string[]
 }
 
 export interface WorkspaceAuditEvent {
@@ -511,6 +527,22 @@ export class AuthenticatedWorkspaceService implements ProjectAuthorizationServic
     if (!invitation || invitation.workspaceId !== workspaceId) throw new WorkspaceAccessError('not-found', 'The collaboration invitation was not found.')
     invitation.revokedAt = iso(this.clock())
     this.audit(workspaceId, claims.sub, 'invitation.revoked', invitation.id)
+  }
+
+  async setWorkspaceRole(token: string, workspaceId: string, userId: string, role: Exclude<WorkspaceRole, 'owner'>) {
+    const claims = await this.authenticate(token)
+    this.rateLimit(claims, 'write')
+    this.requireWorkspaceAccess(workspaceId, claims.sub, 'manage-members')
+    safeId(userId, 'User ID')
+    if (!['editor', 'commenter', 'viewer'].includes(role)) throw new WorkspaceAccessError('invalid-request', 'Workspace role is invalid.')
+    const member = this.membership(workspaceId, userId)
+    if (!member) throw new WorkspaceAccessError('not-found', 'The workspace member was not found.')
+    if (member.role === 'owner') throw new WorkspaceAccessError('forbidden', 'Use ownership transfer to change the workspace owner.')
+    if (member.role !== role) {
+      this.audit(workspaceId, claims.sub, 'member.role.changed', userId, { previousRole: member.role, role })
+      member.role = role
+    }
+    return clone(member)
   }
 
   async revokeMember(token: string, workspaceId: string, userId: string) {

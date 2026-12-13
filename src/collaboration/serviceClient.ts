@@ -7,6 +7,7 @@ export interface DirectoryAuthor { id: string; details: PublicationAuthor; publi
 import type {
   CreatedInvitation,
   CollaborationSessionProfile,
+  ProjectReviewerInvitation,
   WorkspaceAuditEvent,
   WorkspaceInvitation,
   WorkspaceMembership,
@@ -27,6 +28,7 @@ export interface CollaborationServiceUrls {
 
 export interface WorkspaceSummary extends WorkspaceRecord {
   role: WorkspaceRole
+  reviewOnly?: boolean
 }
 
 export interface WorkspaceDeletion {
@@ -231,6 +233,20 @@ export class CollaborationServiceClient {
     return this.call<WorkspaceProjectAccess>(`/api/workspaces/${encoded(workspaceId)}/projects/${encoded(projectId)}/access/${encoded(userId)}`, { method: 'DELETE' })
   }
 
+  async listReviewerInvitations(workspaceId: string, projectId: string) {
+    return (await this.call<{ invitations: ProjectReviewerInvitation[] }>(`/api/workspaces/${encoded(workspaceId)}/projects/${encoded(projectId)}/reviewer-invitations`)).invitations
+  }
+
+  createReviewerInvitation(workspaceId: string, projectId: string, request: Pick<ProjectReviewerInvitation, 'email' | 'accessDays' | 'fileIds'>) {
+    return this.call<{ invitation: ProjectReviewerInvitation; token: string }>(`/api/workspaces/${encoded(workspaceId)}/projects/${encoded(projectId)}/reviewer-invitations`, {
+      method: 'POST', body: JSON.stringify(request),
+    })
+  }
+
+  revokeReviewerInvitation(workspaceId: string, projectId: string, invitationId: string) {
+    return this.call<void>(`/api/workspaces/${encoded(workspaceId)}/projects/${encoded(projectId)}/reviewer-invitations/${encoded(invitationId)}`, { method: 'DELETE' })
+  }
+
   async listReviewParticipants(workspaceId: string, projectId: string) {
     return (await this.call<{ participants: WorkspaceReviewParticipant[] }>(`/api/workspaces/${encoded(workspaceId)}/projects/${encoded(projectId)}/review-participants`)).participants
   }
@@ -264,7 +280,11 @@ export class CollaborationServiceClient {
   }
 
   async listMembers(workspaceId: string) {
-    return (await this.call<{ members: WorkspaceMembership[] }>(`/api/workspaces/${encoded(workspaceId)}/members`)).members
+    return (await this.call<{ members: (WorkspaceMembership & { displayName?: string })[] }>(`/api/workspaces/${encoded(workspaceId)}/members`)).members
+  }
+
+  setWorkspaceRole(workspaceId: string, userId: string, role: Exclude<WorkspaceRole, 'owner'>) {
+    return this.call<WorkspaceMembership>(`/api/workspaces/${encoded(workspaceId)}/members/${encoded(userId)}`, { method: 'POST', body: JSON.stringify({ role }) })
   }
 
   removeMember(workspaceId: string, userId: string) {

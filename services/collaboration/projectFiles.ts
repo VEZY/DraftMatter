@@ -96,9 +96,11 @@ export class PostgresProjectFileService {
     this.totalQuotaBytes = options.totalQuotaBytes
   }
 
-  private async authorized(token: string, scope: ProjectFileScope, capability: 'read' | 'edit') {
+  private async authorized(token: string, scope: ProjectFileScope, capability: 'read' | 'edit', versionId?: string) {
     scopeKey(scope)
-    return this.authorization.authorizeProject(token, scope.workspaceId, scope.projectId, capability)
+    const access = await this.authorization.authorizeProject(token, scope.workspaceId, scope.projectId, capability)
+    if (access.reviewOnly && (capability !== 'read' || (versionId !== undefined && !access.reviewFileIds?.includes(versionId)))) throw notFound()
+    return access
   }
   private async locked<T>(scope: ProjectFileScope, run: (client: PoolClient) => Promise<T>, maintenance = false, totalReservation = false) {
     const release = await acquire(this.pool, scopeKey(scope))
@@ -177,6 +179,18 @@ export class PostgresProjectFileService {
     return this.locked(scope, async (client) => {
       const rows = (await client.query<FileRow>("SELECT * FROM draftmatter_project_files WHERE workspace_id = $1 AND project_id = $2 AND state NOT IN ('cancelled', 'deleted') ORDER BY created_at DESC, id DESC LIMIT 1000", [scope.workspaceId, scope.projectId])).rows
       const parts = (await client.query<PartRow>('SELECT file_id, part_number, size, sha256, etag FROM draftmatter_project_file_parts WHERE workspace_id = $1 AND project_id = $2 ORDER BY part_number', [scope.workspaceId, scope.projectId])).rows
+      if (access.reviewOnly) {
+        // Build the catalogue from the pinned versions only. Real heads, tombstones,
+        // quota totals and unfinished uploads would reveal unshared project data.
+        const allowed = new Set(access.reviewFileIds)
+        const files = rows.filter(row => row.state === 'ready' && allowed.has(row.id))
+          .map(row => this.descriptor(row, parts.filter(part => part.file_id === row.id)))
+        return {
+          files, uploads: [],
+          heads: files.map(file => ({ path: file.path, versionId: file.id, deleted: false })),
+          quota: { limitBytes: PROJECT_FILE_QUOTA_BYTES, usedBytes: files.reduce((total, file) => total + file.size, 0), reservedBytes: 0 },
+        }
+      }
       const ready = (row: FileRow) => row.state === 'ready' || row.state === 'deleting'
       const heads = (await client.query<{ path: string; version_id: string; deleted: boolean }>('SELECT path, version_id, deleted FROM draftmatter_project_file_heads WHERE workspace_id = $1 AND project_id = $2 ORDER BY path', [scope.workspaceId, scope.projectId])).rows
       return {
@@ -325,7 +339,7 @@ export class PostgresProjectFileService {
 
   async readPart(token: string, scope: ProjectFileScope, versionId: string, number: number): Promise<{ bytes: Uint8Array; sha256: string }> {
     partNumber(number)
-    await this.authorized(token, scope, 'read')
+    await this.authorized(token, scope, 'read', versionId)
     return this.locked(scope, async (client) => {
       const row = await this.row(client, scope, versionId)
       if (row.state !== 'ready') throw notFound()
@@ -340,7 +354,7 @@ export class PostgresProjectFileService {
   /** Read a bounded prefix, verifying each ordinary storage part before returning it. */
   async readPreview(token: string, scope: ProjectFileScope, versionId: string, maximum: number): Promise<{ bytes: Uint8Array; sha256: string; size: number; versionId: string }> {
     if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > PROJECT_FILE_PREVIEW_MAX_BYTES) throw new ProjectFileError('invalid-preview-limit', 400, 'Choose a preview limit between 1 byte and 32 MiB.')
-    await this.authorized(token, scope, 'read')
+    await this.authorized(token, scope, 'read', versionId)
     return this.locked(scope, async (client) => {
       const row = await this.row(client, scope, versionId)
       if (row.state !== 'ready') throw notFound()

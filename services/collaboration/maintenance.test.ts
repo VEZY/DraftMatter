@@ -1,5 +1,5 @@
 import { DataType, newDb } from 'pg-mem'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { CollaborationIdentityVerifier } from '../../src/collaboration/workspaceService'
 import { CollaborationMaintenanceCoordinator } from './maintenance'
@@ -39,6 +39,34 @@ const identity: CollaborationIdentityVerifier = {
 }
 
 describe('managed collaboration maintenance', () => {
+  it('delivers review requests only while the external reviewer still has access to that paper', async () => {
+    const pool = memoryPool()
+    await runCollaborationMigrations(pool)
+    let now = Date.parse('2026-01-01T00:00:00Z')
+    const clock = () => now
+    const workspaces = new PostgresWorkspaceService({ pool, identity, clock })
+    const objects = new MemoryObjectStorage()
+    const deliver = vi.fn(async () => {})
+    const maintenance = new CollaborationMaintenanceCoordinator({
+      pool, objects, clock, persistence: new PostgresCollaborationStore({ pool, objects, clock }),
+      notificationDelivery: { deliver }, publicAppUrl: 'https://app.example.org',
+    })
+    await workspaces.createWorkspace('owner', { id: 'lab', name: 'Lab' })
+    for (const id of ['active', 'expired']) {
+      await workspaces.createProject('owner', 'lab', { id, name: id })
+      const { token } = await workspaces.createReviewerInvitation('owner', 'lab', id, {
+        email: 'alex@example.org', accessDays: id === 'active' ? 30 : 1,
+      })
+      await workspaces.acceptInvitation('alex', token)
+      await workspaces.createReviewRequest('owner', 'lab', id, { reviewerId: 'alex', message: 'Please review.' })
+    }
+    now += 2 * 86400000
+    await maintenance.processNotificationDeliveries()
+    expect(deliver).toHaveBeenCalledTimes(1)
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ projectName: 'active', to: 'alex@example.org' }))
+    await pool.end()
+  })
+
   it('backs up, verifies, retains, and completely deletes due workspaces', async () => {
     const pool = memoryPool()
     await runCollaborationMigrations(pool)

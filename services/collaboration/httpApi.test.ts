@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { WorkspaceAccessError, type ProjectCapability } from '../../src/collaboration/workspaceService'
+import { WorkspaceAccessError, type ProjectCapability, type ProjectReviewerInvitation } from '../../src/collaboration/workspaceService'
 import { createCollaborationHttpApi, type CollaborationHttpApiOptions } from './httpApi'
 import { CollaborationOperationsDashboard } from './operations'
 import { IdentityAdmission } from './identityAdmission'
@@ -21,8 +21,17 @@ function fixture(options: { maxBodyBytes?: number; zenodo?: CollaborationHttpApi
     })),
     acceptInvitation: vi.fn(async () => ({ workspaceId: 'forest', userId: 'editor', role: 'editor' as const, joinedAt: '2026-07-15T00:00:00.000Z' })),
     revokeInvitation: vi.fn(async () => undefined),
+    listReviewerInvitations: vi.fn(async (): Promise<ProjectReviewerInvitation[]> => []),
+    createReviewerInvitation: vi.fn(async (_token: string, workspaceId: string, projectId: string, request: { email: string; accessDays: number; fileIds?: string[] }) => ({
+      invitation: { id: 'guest-01', workspaceId, projectId, role: 'commenter' as const, ...request, createdAt: '2026-07-15T00:00:00.000Z', expiresAt: '2026-07-22T00:00:00.000Z', createdBy: 'owner' },
+      token: 'secret-reviewer-token',
+    })),
+    revokeReviewerInvitation: vi.fn(async () => undefined),
     revokeMember: vi.fn(async () => undefined),
     listMembers: vi.fn(async () => []),
+    setWorkspaceRole: vi.fn(async (_token: string, workspaceId: string, userId: string, role: 'editor' | 'commenter' | 'viewer') => ({
+      workspaceId, userId, role, joinedAt: '2026-07-15T00:00:00.000Z',
+    })),
     listInvitations: vi.fn(async () => []),
     listAuditEvents: vi.fn(async () => []),
     listProjectAccess: vi.fn(async () => [{ userId: 'editor', workspaceRole: 'editor' as const, projectRole: 'viewer' as const, effectiveRole: 'viewer' as const }]),
@@ -262,6 +271,66 @@ describe('collaboration HTTP API', () => {
     expect(workspaces.updateOnboardingProgress).toHaveBeenCalledWith('oidc-token', { completedTaskIds: ['create-or-open'], dismissed: true })
   })
 
+  it('creates, lists and revokes single-paper invitations separately from workspace invitations', async () => {
+    const { api, workspaces } = fixture()
+    const headers = { authorization: 'Bearer oidc-token', 'content-type': 'application/json' }
+    const path = '/api/workspaces/forest/projects/paper/reviewer-invitations'
+    const email = 'guest@example.org'
+    const fileIds = ['file-data-v3', 'file-script-v1']
+    expect((await api(request(path))).status).toBe(401)
+    const response = await api(request(path, { method: 'POST', headers, body: JSON.stringify({ email: ' ' + email + ' ', accessDays: 30, fileIds }) }))
+    expect(response.status).toBe(201)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const created = await response.json() as { invitation: ProjectReviewerInvitation; token: string }
+    expect(created).toMatchObject({ invitation: { workspaceId: 'forest', projectId: 'paper', role: 'commenter', email, accessDays: 30, fileIds }, token: 'secret-reviewer-token' })
+    expect(workspaces.createReviewerInvitation).toHaveBeenCalledWith('oidc-token', 'forest', 'paper', { email, accessDays: 30, fileIds })
+    workspaces.listReviewerInvitations.mockResolvedValueOnce([created.invitation])
+    const listed = await api(request(path, { headers }))
+    expect(await listed.json()).toEqual({ invitations: [created.invitation] })
+    expect(workspaces.listReviewerInvitations).toHaveBeenCalledWith('oidc-token', 'forest', 'paper')
+    const revoked = await api(request(path + '/guest-01', { method: 'DELETE', headers }))
+    expect(revoked.status).toBe(204)
+    expect(workspaces.revokeReviewerInvitation).toHaveBeenCalledWith('oidc-token', 'forest', 'paper', 'guest-01')
+    expect(workspaces.createInvitation).not.toHaveBeenCalled()
+    expect(workspaces.listInvitations).not.toHaveBeenCalled()
+    expect(workspaces.revokeInvitation).not.toHaveBeenCalled()
+    workspaces.listReviewerInvitations.mockRejectedValueOnce(new WorkspaceAccessError('forbidden', 'Only owners can manage invitations.'))
+    expect((await api(request(path, { headers }))).status).toBe(403)
+  })
+
+  it('rejects unbound, role-bearing or out-of-range reviewer invitations before creating a link', async () => {
+    const { api, workspaces } = fixture({ maxBodyBytes: 64 * 1024 })
+    const headers = { authorization: 'Bearer oidc-token', 'content-type': 'application/json' }
+    const path = '/api/workspaces/forest/projects/paper/reviewer-invitations'
+    const post = (body: unknown) => api(request(path, { method: 'POST', headers, body: JSON.stringify(body) }))
+    const email = 'guest@example.org'
+    for (const body of [
+      null, [], {}, { email }, { accessDays: 1 }, { email, accessDays: 30, role: 'editor' },
+      { email, accessDays: 30, role: 'commenter' }, { email, accessDays: 30, projectId: 'other' },
+      ...[null, '', 'not-an-email', [email], 'a'.repeat(320) + '@example.org'].map(email => ({ email, accessDays: 1 })),
+      ...[null, '30', 0, 0.5, 1.5, 366].map(accessDays => ({ email, accessDays })),
+      ...[null, 'file-1', ['one', 'one'], ['file-2', 42], [['file-3']], [''], ['../data.csv']].map(fileIds => ({ email, accessDays: 30, fileIds })),
+      { email, accessDays: 30, fileIds: Array.from({ length: 1001 }, (_, index) => 'file-' + index) },
+    ]) expect((await post(body)).status).toBe(400)
+    expect(workspaces.createReviewerInvitation).not.toHaveBeenCalled()
+    for (const accessDays of [1, 365]) expect((await post({ email, accessDays })).status).toBe(201)
+    expect(workspaces.createReviewerInvitation).toHaveBeenLastCalledWith('oidc-token', 'forest', 'paper', { email, accessDays: 365 })
+  })
+
+  it('does not turn a paper-scoped request into workspace membership on the workspace endpoint', async () => {
+    const { api, workspaces } = fixture()
+    const invite = (extra: object) => api(request('/api/workspaces/forest/invitations', {
+      method: 'POST', headers: { authorization: 'Bearer oidc-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'commenter', email: 'alex@example.org', ...extra }),
+    }))
+    for (const extra of [{ accessDays: 30 }, { projectId: 'paper' }, { fileIds: [] }]) {
+      expect((await invite(extra)).status).toBe(400)
+    }
+    expect(workspaces.createInvitation).not.toHaveBeenCalled()
+    expect((await invite({ expiresInMs: 86400000 })).status).toBe(201)
+    expect(workspaces.createInvitation).toHaveBeenCalledOnce()
+  })
+
   it('routes project review requests, decisions, and user notification acknowledgements', async () => {
     const { api, workspaces } = fixture()
     const headers = { authorization: 'Bearer oidc-token', 'content-type': 'application/json' }
@@ -297,6 +366,24 @@ describe('collaboration HTTP API', () => {
     const read = await api(request('/api/workspaces/forest/projects/paper/notifications/notification-01/read', { method: 'POST', headers }))
     expect(read.status).toBe(200)
     expect(workspaces.markProjectNotificationRead).toHaveBeenCalledWith('oidc-token', 'forest', 'paper', 'notification-01')
+  })
+
+  it('changes an existing workspace membership without granting ownership or accepting invalid roles', async () => {
+    const { api, workspaces } = fixture()
+    const headers = { authorization: 'Bearer oidc-token', 'content-type': 'application/json' }
+    const change = (body: unknown) => api(request('/api/workspaces/forest/members/editor', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    }))
+    for (const body of [null, {}, { role: 'owner' }, { role: 'inherit' }, { role: ['viewer'] }]) {
+      expect((await change(body)).status).toBe(400)
+    }
+    expect(workspaces.setWorkspaceRole).not.toHaveBeenCalled()
+    const changed = await change({ role: 'commenter' })
+    expect(changed.status).toBe(200)
+    expect(await changed.json()).toMatchObject({ workspaceId: 'forest', userId: 'editor', role: 'commenter' })
+    expect(workspaces.setWorkspaceRole).toHaveBeenCalledWith('oidc-token', 'forest', 'editor', 'commenter')
+    workspaces.setWorkspaceRole.mockRejectedValueOnce(new WorkspaceAccessError('forbidden', 'Only owners can manage roles.'))
+    expect((await change({ role: 'viewer' })).status).toBe(403)
   })
 
   it('routes owner-controlled project role overrides', async () => {

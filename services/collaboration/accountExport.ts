@@ -19,9 +19,15 @@ export function accountExport(pool: Pool, workspaces: PostgresWorkspaceService, 
     async function* lines() {
       yield {type:'account', records, provider}
       for (const workspace of catalogue) {
+        // A reviewer can read the live paper, not the team's archived history.
+        if ('reviewOnly' in workspace && workspace.reviewOnly) continue
         for (const project of await workspaces.listProjects(token,workspace.id)) {
           const scope = {workspaceId: workspace.id, projectId: project.id}
-          await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+          const requireMember = async () => {
+            const access = await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            if (access.reviewOnly) throw new WorkspaceAccessError('forbidden', 'Workspace membership is required to export project history.')
+          }
+          await requireMember()
           yield {type:'project',...scope,name:project.name}
           const checkpoints = await pool.query<{id:string; snapshot_id:string; name:string; created_at:Date}>(
             'SELECT id,snapshot_id,name,created_at FROM draftmatter_recovery_checkpoints WHERE workspace_id=$1 AND project_id=$2 ORDER BY created_at,id',
@@ -33,14 +39,14 @@ export function accountExport(pool: Pool, workspaces: PostgresWorkspaceService, 
             [scope.workspaceId,scope.projectId],
           )
           for (const snapshot of snapshots.rows) {
-            await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            await requireMember()
             const {bytes} = await objects.get(snapshot.object_key)
             if (createHash('sha256').update(bytes).digest('hex') !== snapshot.sha256) throw new Error('Snapshot integrity check failed.')
             yield {type:'snapshot', ...scope, id:snapshot.id, sequence:snapshot.through_sequence, createdAt:snapshot.created_at, base64:Buffer.from(bytes).toString('base64')}
           }
           let sequence = '0'
           while (true) {
-            await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            await requireMember()
             const result = await pool.query<{sequence:string; received_at:Date; payload:Buffer}>(
               'SELECT sequence,received_at,payload FROM draftmatter_collaboration_updates WHERE workspace_id=$1 AND project_id=$2 AND sequence>$3 ORDER BY sequence LIMIT 1',
               [scope.workspaceId,scope.projectId,sequence],
@@ -56,7 +62,7 @@ export function accountExport(pool: Pool, workspaces: PostgresWorkspaceService, 
             [scope.workspaceId,scope.projectId],
           )
           for (const {id,path,size,mediaType} of versions.rows) {
-            await workspaces.authorizeProject(token,scope.workspaceId,scope.projectId,'read')
+            await requireMember()
             const {rows:parts} = await pool.query<{partNumber:number;size:number;sha256:string}>(
               `SELECT part_number AS "partNumber",size,sha256 FROM draftmatter_project_file_parts
                 WHERE workspace_id=$1 AND project_id=$2 AND file_id=$3 ORDER BY part_number`,

@@ -92,6 +92,32 @@ describe('browser collaboration service client', () => {
     expect(vi.mocked(request).mock.calls[0][1]?.body).toBe(JSON.stringify({ role: 'commenter', email: 'reviewer@example.org' }))
   })
 
+  it('keeps reviewer invitations scoped to one paper and forwards the limited receipt on acceptance', async () => {
+    const input = { email: 'alex@example.org', accessDays: 30, fileIds: ['file-1'] }
+    const invitation = { ...input, id: 'guest:1', workspaceId: 'forest', projectId: 'paper:2', role: 'commenter' }
+    const receipt = { workspaceId: 'forest', projectId: 'paper:2', role: 'commenter', accessExpiresAt: '2026-08-15T00:00:00.000Z' }
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ invitation, token: 'review.temporary-link' }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ invitations: [invitation] }))
+      .mockResolvedValueOnce(Response.json(receipt))
+      .mockResolvedValueOnce(Response.json({ workspaces: [{ id: 'forest', role: 'commenter', reviewOnly: true }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const client = new CollaborationServiceClient('https://collab.example.org', 'access-token', request)
+    const created = await client.createReviewerInvitation('forest', 'paper:2', input)
+    expect(created.invitation).toEqual(invitation)
+    await expect(client.listReviewerInvitations('forest', 'paper:2')).resolves.toEqual([invitation])
+    await expect(client.acceptInvitation(created.token)).resolves.toEqual(receipt)
+    await expect(client.listWorkspaces()).resolves.toEqual([{ id: 'forest', role: 'commenter', reviewOnly: true }])
+    await client.revokeReviewerInvitation('forest', 'paper:2', 'guest:1')
+    const path = 'https://collab.example.org/api/workspaces/forest/projects/paper%3A2/reviewer-invitations'
+    expect(request).toHaveBeenNthCalledWith(1, path, expect.objectContaining({ method: 'POST', body: JSON.stringify(input) }))
+    expect(request).toHaveBeenNthCalledWith(2, path, expect.anything())
+    expect(request).toHaveBeenNthCalledWith(3, 'https://collab.example.org/api/invitations/accept', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ token: 'review.temporary-link' }),
+    }))
+    expect(request).toHaveBeenNthCalledWith(5, path + '/guest%3A1', expect.objectContaining({ method: 'DELETE' }))
+  })
+
   it('reads, schedules, and cancels the owner-controlled workspace deletion window', async () => {
     const deletion = { id: 'delete-1', workspaceId: 'forest', requestedBy: 'owner', requestedAt: '2026-07-15T00:00:00.000Z', executeAfter: '2026-07-22T00:00:00.000Z', status: 'scheduled' }
     const request = vi.fn<typeof fetch>()
@@ -149,6 +175,14 @@ describe('browser collaboration service client', () => {
     expect(request).toHaveBeenNthCalledWith(3, 'https://collab.example.org/api/workspaces/forest/projects/paper/review-requests/review-1/decision', expect.objectContaining({ method: 'POST' }))
     expect(request).toHaveBeenNthCalledWith(5, 'https://collab.example.org/api/workspaces/forest/projects/paper/notifications/notice-1/read', expect.objectContaining({ method: 'POST' }))
     expect(request).toHaveBeenNthCalledWith(6, 'https://collab.example.org/api/workspaces/forest/projects/paper/review-requests/review-1', expect.objectContaining({ method: 'DELETE' }))
+  })
+
+  it('changes the member default without targeting an individual paper', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ workspaceId: 'lab', userId: 'user:1', role: 'commenter' }))
+    const client = new CollaborationServiceClient('https://collab.example.org', 'access-token', request)
+    await expect(client.setWorkspaceRole('lab', 'user:1', 'commenter')).resolves.toMatchObject({ role: 'commenter' })
+    expect(request).toHaveBeenCalledWith('https://collab.example.org/api/workspaces/lab/members/user%3A1',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ role: 'commenter' }) }))
   })
 
   it('manages effective project roles through scoped owner routes', async () => {

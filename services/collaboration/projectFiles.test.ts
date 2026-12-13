@@ -7,6 +7,8 @@ import { DataType, newDb } from 'pg-mem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROJECT_FILE_CHUNK_BYTES, PROJECT_FILE_PREVIEW_MAX_BYTES, PROJECT_FILE_QUOTA_BYTES } from '../../src/collaboration/projectFiles'
 import { runCollaborationMigrations } from './migrations'
+import { accountExport } from './accountExport'
+import { MemoryObjectStorage } from './objectStorage'
 import { PostgresWorkspaceService } from './postgresWorkspaceService'
 import { PostgresProjectFileService, validateProjectFilePath } from './projectFiles'
 import { MemoryProjectFileStorage } from './projectFileStorage'
@@ -35,7 +37,7 @@ async function fixture(storage = new MemoryProjectFileStorage(), totalQuotaBytes
   }
   await runCollaborationMigrations(pool, migrations)
   let now = Date.parse('2026-11-11T12:00:00Z'), nextId = 0
-  const workspaces = new PostgresWorkspaceService({ pool, identity: { async verify(token) { return { userId: token, sessionId: `session-${token}` } } } })
+  const workspaces = new PostgresWorkspaceService({ pool, identity: { async verify(token) { return { userId: token, sessionId: `session-${token}`, email: `${token}@example.test` } } } })
   if (migrationsThrough) {
     await pool.query("INSERT INTO draftmatter_users(id) VALUES ('owner'),('editor'),('reader')")
     await pool.query('INSERT INTO draftmatter_workspaces(id,name) VALUES ($1,$1),($2,$2)', [scope.workspaceId, otherScope.workspaceId])
@@ -67,6 +69,49 @@ async function fixture(storage = new MemoryProjectFileStorage(), totalQuotaBytes
 }
 
 describe('durable shared project files', () => {
+  it('pins only the invited versions, without exposing other files, uploads, updated heads or project history', async () => {
+    const { pool, workspaces, files, upload } = await fixture()
+    const pinned = await upload(Uint8Array.of(1, 2, 3))
+    const hidden = await upload(Uint8Array.of(4, 5), 'unshared.csv')
+    const grant = await workspaces.createReviewerInvitation('owner', scope.workspaceId, scope.projectId,
+      { email: 'guest@example.test', accessDays: 14, fileIds: [pinned.id] })
+    const newer = await upload(Uint8Array.of(6))
+    await files.begin('owner', scope, { path: 'preparing.csv', size: 99, mediaType: 'text/csv' })
+    await workspaces.acceptInvitation('guest', grant.token)
+    expect(await files.list('guest', scope)).toEqual({
+      files: [pinned], heads: [{ path: pinned.path, versionId: pinned.id, deleted: false }], uploads: [],
+      quota: { limitBytes: PROJECT_FILE_QUOTA_BYTES, usedBytes: pinned.size, reservedBytes: 0 },
+    })
+    expect((await files.readPreview('guest', scope, pinned.id, 2)).bytes).toEqual(Uint8Array.of(1, 2))
+    expect((await files.readPart('guest', scope, pinned.id, 1)).bytes).toEqual(Uint8Array.of(1, 2, 3))
+    for (const id of [hidden.id, newer.id]) {
+      await expect(files.readPreview('guest', scope, id, 100)).rejects.toMatchObject({ status: 404 })
+      await expect(files.readPart('guest', scope, id, 1)).rejects.toMatchObject({ status: 404 })
+    }
+    await expect(files.deleteVersion('guest', scope, pinned.id)).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(files.list('guest', otherScope)).rejects.toMatchObject({ code: 'not-found' })
+    // The account archive reads the complete project history via direct SQL.
+    // Only the account records themselves are stubbed (pg-mem has no REPEATABLE READ).
+    vi.spyOn(workspaces, 'exportAccount').mockResolvedValue({})
+    const archive = await accountExport(pool, workspaces, new MemoryObjectStorage(), files)('guest')
+    expect((await new Response(archive).text()).trim().split('\n').map(line => JSON.parse(line).type)).toEqual(['account', 'complete'])
+    await files.deleteVersion('owner', scope, pinned.id)
+    expect(await files.list('guest', scope)).toMatchObject({ files: [], heads: [], uploads: [], quota: { usedBytes: 0 } })
+    await workspaces.revokeReviewerInvitation('owner', scope.workspaceId, scope.projectId, grant.invitation.id)
+    await expect(files.list('guest', scope)).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('shares no project files when a reviewer was invited without an attachment', async () => {
+    const { files, workspaces, upload } = await fixture()
+    const file = await upload(Uint8Array.of(1))
+    const grant = await workspaces.createReviewerInvitation('owner', scope.workspaceId, scope.projectId,
+      { email: 'guest@example.test', accessDays: 14 })
+    await workspaces.acceptInvitation('guest', grant.token)
+    expect(await files.list('guest', scope)).toMatchObject({ files: [], heads: [], uploads: [], quota: { usedBytes: 0, reservedBytes: 0 } })
+    await expect(files.readPreview('guest', scope, file.id, 1)).rejects.toMatchObject({ status: 404 })
+    await expect(files.readPart('guest', scope, file.id, 1)).rejects.toMatchObject({ status: 404 })
+  })
+
   it('bounds larger previews to 32 MiB and verifies each 8 MiB storage part before returning bytes', async () => {
     const { files, storage, upload } = await fixture()
     const bytes = new Uint8Array(PROJECT_FILE_PREVIEW_MAX_BYTES + 17).fill(9)
@@ -416,7 +461,7 @@ describe('durable shared project files', () => {
       ('forest','paper','file-old','data/old.csv',0,'text/csv','owner','2026-11-10T12:00:00Z','2026-11-10T12:00:00Z','ready','old'),
       ('forest','paper','file-deleted','data/old.csv',0,'text/csv','owner','2026-11-11T12:00:00Z','2026-11-11T12:00:00Z','deleted','deleted'),
       ('forest','paper','file-current','data/current.csv',0,'text/csv','owner','2026-11-11T12:00:00Z','2026-11-11T12:00:00Z','ready','current')`)
-    expect((await runCollaborationMigrations(pool)).applied).toEqual(['012', '013', '014', '015'])
+    expect((await runCollaborationMigrations(pool)).applied).toEqual(['012', '013', '014', '015', '016', '017'])
     expect((await files.list('reader', scope)).heads).toEqual([
       { path: 'data/current.csv', versionId: 'file-current', deleted: false },
       { path: 'data/old.csv', versionId: 'deleted-file-deleted', deleted: true },

@@ -50,6 +50,162 @@ async function database(onMembershipRevoked?: (workspaceId: string, userId: stri
 }
 
 describe('PostgreSQL workspace authorization', () => {
+  it('grants an external reviewer only the invited paper and explicitly pinned versions, never workspace membership', async () => {
+    const disconnected = vi.fn()
+    const { pool, service } = await database(disconnected)
+    await service.createWorkspace('owner', { id: 'forest', name: 'Forest' })
+    for (const id of ['one', 'two']) await service.createProject('owner', 'forest', { id, name: id })
+    await service.acceptInvitation('editor', (await service.createInvitation('owner', 'forest', { role: 'editor' })).token)
+    for (const [id, project, path, state] of [
+      ['old', 'one', 'data.csv', 'ready'], ['data', 'one', 'data.csv', 'ready'], ['other', 'two', 'test.csv', 'ready'],
+      ['partial', 'one', 'upload.csv', 'uploading'], ['removed', 'one', 'removed.csv', 'ready'],
+    ]) {
+      await pool.query(`INSERT INTO draftmatter_project_files
+        (workspace_id, project_id, id, path, size, media_type, created_by, created_at, updated_at, state, object_key)
+        VALUES ('forest', $1, $2, $3, 10, 'text/csv', 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, $4, $2)`,
+      [project, id, path, state])
+      if (id !== 'old') await pool.query(`INSERT INTO draftmatter_project_file_heads
+        (workspace_id, project_id, path, version_id, deleted) VALUES ('forest', $1, $2, $3, $4)`,
+      [project, path, id, id === 'removed'])
+    }
+    const request = { email: ' Reviewer@Example.org ', accessDays: 30, fileIds: ['data'] }
+    for (const fileIds of [['old'], ['other'], ['partial'], ['removed'], ['missing'], ['data', 'data']]) {
+      await expect(service.createReviewerInvitation('owner', 'forest', 'one', { ...request, fileIds })).rejects.toMatchObject({ code: 'invalid-request' })
+    }
+    await expect(service.createReviewerInvitation('editor', 'forest', 'one', request)).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.createReviewerInvitation('owner', 'forest', 'one', { ...request, email: 'editor@example.org' })).rejects.toMatchObject({ code: 'invalid-request' })
+    const invite = await service.createReviewerInvitation('owner', 'forest', 'one', request)
+    expect(invite.invitation).toMatchObject({ projectId: 'one', email: 'reviewer@example.org', role: 'commenter', accessDays: 30, fileIds: ['data'] })
+    expect(invite.token).toMatch(/^review\./)
+    await expect(service.listWorkspaces('reviewer')).resolves.toEqual([])
+    await expect(service.acceptInvitation('stranger', invite.token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+    const receipt = await service.acceptInvitation('reviewer', invite.token)
+    expect(receipt).toMatchObject({ role: 'commenter', projectId: 'one', workspaceId: 'forest', userId: 'reviewer' })
+    expect(Date.parse(receipt.accessExpiresAt!) - Date.parse(receipt.joinedAt)).toBe(30 * 86_400_000)
+    await expect(service.acceptInvitation('reviewer', invite.token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+    await expect(service.createReviewerInvitation('owner', 'forest', 'one', request)).rejects.toMatchObject({ code: 'invalid-request' })
+    expect((await service.listMembers('owner', 'forest')).map(row => row.userId).sort()).toEqual(['editor', 'owner'])
+    const invitations = await service.listReviewerInvitations('owner', 'forest', 'one')
+    expect(invitations).toMatchObject([{ ...invite.invitation, acceptedBy: 'reviewer', displayName: 'Reviewer' }])
+    expect(JSON.stringify(invitations)).not.toContain(invite.token)
+    await expect(service.listInvitations('owner', 'forest')).resolves.toHaveLength(1)
+    await expect(service.listWorkspaces('reviewer')).resolves.toMatchObject([{ id: 'forest', role: 'commenter', reviewOnly: true }])
+    await expect(service.listProjects('reviewer', 'forest')).resolves.toMatchObject([{ id: 'one', role: 'commenter' }])
+    await expect(service.getProject('reviewer', 'forest', 'one')).resolves.toMatchObject({ role: 'commenter' })
+    const access = { role: 'commenter', reviewOnly: true, accessExpiresAt: receipt.accessExpiresAt, reviewFileIds: ['data'] }
+    const reviewer = await service.authorizeProject('reviewer', 'forest', 'one', 'comment')
+    expect(reviewer).toMatchObject(access)
+    await expect(service.reauthorizeProject(reviewer, 'forest', 'one', 'comment')).resolves.toMatchObject(access)
+    await expect(service.authorizeProjectFileTransfer('reviewer', 'forest', 'one', 'read')).resolves.toMatchObject(access)
+    await expect(service.listReviewParticipants('reviewer', 'forest', 'one')).resolves.toMatchObject([{ userId: 'reviewer' }])
+    await expect(service.listReviewParticipants('editor', 'forest', 'one')).resolves.toContainEqual(expect.objectContaining({ userId: 'reviewer', role: 'commenter' }))
+    for (const capability of ['edit', 'manage-members', 'checkpoint'] as const) {
+      await expect(service.authorizeProject('reviewer', 'forest', 'one', capability)).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    await expect(service.listReviewerInvitations('reviewer', 'forest', 'one')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.revokeReviewerInvitation('editor', 'forest', 'one', invite.invitation.id)).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.revokeReviewerInvitation('owner', 'forest', 'two', invite.invitation.id)).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.listMembers('reviewer', 'forest')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.createProject('reviewer', 'forest', { id: 'three', name: 'Three' })).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.getProject('reviewer', 'forest', 'two')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.authorizeProjectFileTransfer('reviewer', 'forest', 'two', 'read')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.reauthorizeProject(reviewer, 'forest', 'two', 'read')).rejects.toMatchObject({ code: 'not-found' })
+    const review = { reviewerId: 'reviewer', message: 'Please check the analysis.' }
+    await expect(service.createReviewRequest('owner', 'forest', 'two', review)).rejects.toMatchObject({ code: 'invalid-request' })
+    const assigned = await service.createReviewRequest('editor', 'forest', 'one', review)
+    await service.createReviewRequest('owner', 'forest', 'one', review)
+    await service.decideReviewRequest('reviewer', 'forest', 'one', assigned.id, { decision: 'approved' })
+    await service.revokeReviewerInvitation('owner', 'forest', 'one', invite.invitation.id)
+    expect(disconnected).toHaveBeenCalledWith('forest', 'reviewer', 'one')
+    await expect(service.reauthorizeProject(reviewer, 'forest', 'one', 'read')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.listProjects('reviewer', 'forest')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.listWorkspaces('reviewer')).resolves.toEqual([])
+    expect((await service.listReviewRequests('owner', 'forest', 'one')).map(row => row.status).sort()).toEqual(['approved', 'cancelled'])
+    expect(JSON.stringify(await service.listAuditEvents('owner', 'forest'))).not.toContain(invite.token)
+    await pool.end()
+  })
+
+  it('uses independent invitation and access deadlines, never giving an expired guest a seat or a live session', async () => {
+    const { pool } = await database()
+    let now = Date.parse('2026-03-01T10:00:00Z')
+    const service = new PostgresWorkspaceService({ pool, identity: new FixtureIdentity(), clock: () => now })
+    await service.createWorkspace('owner', { id: 'forest', name: 'Forest' })
+    await service.createProject('owner', 'forest', { id: 'paper', name: 'Paper' })
+    const request = { email: 'reviewer@example.org', accessDays: 1 }
+    for (const invalid of [{ email: '' }, { email: 'name' }, { accessDays: 0 }, { accessDays: 0.1 }, { accessDays: 366 }]) {
+      await expect(service.createReviewerInvitation('owner', 'forest', 'paper', { ...request, ...invalid })).rejects.toMatchObject({ code: 'invalid-request' })
+    }
+    const first = await service.createReviewerInvitation('owner', 'forest', 'paper', request)
+    await service.revokeReviewerInvitation('owner', 'forest', 'paper', first.invitation.id)
+    await expect(service.acceptInvitation('reviewer', first.token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+    const second = await service.createReviewerInvitation('owner', 'forest', 'paper', request)
+    now += 7 * 86_400_000
+    await expect(service.acceptInvitation('reviewer', second.token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+    const third = await service.createReviewerInvitation('owner', 'forest', 'paper', request)
+    now += 6 * 86_400_000
+    await service.acceptInvitation('reviewer', third.token)
+    const auth = await service.authorizeProject('reviewer', 'forest', 'paper', 'comment')
+    expect(auth.reviewFileIds).toEqual([])
+    now += 86_400_000
+    await expect(service.reauthorizeProject(auth, 'forest', 'paper', 'comment')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.listWorkspaces('reviewer')).resolves.toEqual([])
+    await expect(service.listReviewParticipants('owner', 'forest', 'paper')).resolves.toHaveLength(1)
+    const fourth = await service.createReviewerInvitation('owner', 'forest', 'paper', request)
+    await service.acceptInvitation('reviewer', fourth.token)
+    await expect(service.authorizeProject('reviewer', 'forest', 'paper', 'comment')).resolves.toMatchObject({ reviewOnly: true })
+    await pool.end()
+  })
+
+  it('counts one seat per person across multiple reviews and retires paper grants on workspace admission', async () => {
+    const { pool, service } = await database()
+    await service.createWorkspace('owner', { id: 'forest', name: 'Forest' })
+    for (const id of ['one', 'two', 'three']) await service.createProject('owner', 'forest', { id, name: id })
+    await pool.query("UPDATE draftmatter_entitlements SET seat_limit = 2 WHERE workspace_id = 'forest'")
+    const request = { email: 'guest@example.org', accessDays: 30 }
+    const invite = (project: string) => service.createReviewerInvitation('owner', 'forest', project, request)
+    await service.acceptInvitation('guest', (await invite('one')).token)
+    await service.acceptInvitation('guest', (await invite('two')).token)
+    const pending = await invite('three')
+    await expect(service.listWorkspaces('guest')).resolves.toHaveLength(1)
+    await expect(service.listProjects('guest', 'forest')).resolves.toHaveLength(2)
+    const other = await service.createReviewerInvitation('owner', 'forest', 'one', { ...request, email: 'other@example.org' })
+    await expect(service.acceptInvitation('other', other.token)).rejects.toMatchObject({ code: 'forbidden' })
+    const full = await service.createInvitation('owner', 'forest', { role: 'viewer' })
+    await expect(service.acceptInvitation('other', full.token)).rejects.toMatchObject({ code: 'forbidden' })
+    await service.acceptInvitation('guest', full.token)
+    await expect(service.acceptInvitation('guest', pending.token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+    await expect(service.authorizeProject('guest', 'forest', 'one', 'comment')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.listProjects('guest', 'forest')).resolves.toHaveLength(3)
+    await service.revokeMember('owner', 'forest', 'guest')
+    await expect(service.listWorkspaces('guest')).resolves.toEqual([])
+    await expect(service.listProjects('guest', 'forest')).rejects.toMatchObject({ code: 'not-found' })
+    await service.acceptInvitation('other', other.token)
+    await pool.end()
+  })
+
+  it('requires a verified email on acceptance and allows revocation while the workspace is read-only', async () => {
+    const { pool, service } = await database()
+    await service.createWorkspace('owner', { id: 'forest', name: 'Forest' })
+    await service.createProject('owner', 'forest', { id: 'one', name: 'One' })
+    const request = { email: 'guest@example.org', accessDays: 14 }
+    const first = await service.createReviewerInvitation('owner', 'forest', 'one', request)
+    const second = await service.createReviewerInvitation('owner', 'forest', 'one', { ...request, email: 'other@example.org' })
+    // A stored profile address cannot substitute for a verified one on the current identity.
+    await service.getCurrentIdentity('guest')
+    const withoutEmail = new PostgresWorkspaceService({
+      pool,
+      identity: { async verify(token) { return { userId: token, sessionId: 'without-email' } } },
+    })
+    await expect(withoutEmail.acceptInvitation('guest', first.token)).rejects.toMatchObject({ code: 'invitation-unavailable' })
+    await service.acceptInvitation('guest', first.token)
+    await pool.query("UPDATE draftmatter_entitlements SET status = 'suspended' WHERE workspace_id = 'forest'")
+    await expect(service.acceptInvitation('other', second.token)).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.authorizeProject('guest', 'forest', 'one', 'comment')).rejects.toMatchObject({ code: 'forbidden' })
+    await service.revokeReviewerInvitation('owner', 'forest', 'one', first.invitation.id)
+    await expect(service.authorizeProject('guest', 'forest', 'one', 'read')).rejects.toMatchObject({ code: 'not-found' })
+    await pool.end()
+  })
+
   it('retries a first-login secondary-index race only for the exact same provider-bound account', async () => {
     const { pool, service } = await database()
     await service.getCurrentIdentity('owner')
@@ -130,7 +286,11 @@ describe('PostgreSQL workspace authorization', () => {
     expect(revocations).toEqual(['forest:editor'])
     await expect(service.authorizeProject('editor', 'forest', 'paper', 'read')).rejects.toMatchObject({ code: 'not-found' })
     await expect(service.reauthorizeProject({ userId: 'editor', sessionId: 'session-editor' }, 'forest', 'paper', 'edit')).rejects.toMatchObject({ code: 'not-found' })
-    expect(await service.listMembers('owner', 'forest')).toHaveLength(2)
+    const members = await service.listMembers('owner', 'forest')
+    expect(members).toHaveLength(2)
+    expect(members).toContainEqual(expect.objectContaining({ userId: 'commenter', displayName: 'Commenter' }))
+    expect(members.some(member => 'email' in member)).toBe(false)
+    await expect(service.listMembers('commenter', 'forest')).rejects.toMatchObject({ code: 'forbidden' })
     const audit = await service.listAuditEvents('owner', 'forest')
     expect(audit.map((event) => event.action)).toEqual(expect.arrayContaining([
       'workspace.created',
@@ -188,6 +348,72 @@ describe('PostgreSQL workspace authorization', () => {
     // The membership/entitlement query still runs on every frame, not a stale cache.
     await pool.query(`UPDATE draftmatter_entitlements SET status = 'suspended' WHERE workspace_id = 'forest'`)
     await expect(service.reauthorizeProject(identity, 'forest', 'paper', 'edit')).rejects.toMatchObject({ code: 'forbidden' })
+    await pool.end()
+  })
+
+  it('changes only inherited roles and cancels only reviews that lose commenting access', async () => {
+    const changed = vi.fn()
+    const { pool, service } = await database(changed)
+    await service.createWorkspace('owner', { id: 'forest', name: 'Forest' })
+    for (const id of ['one', 'two', 'three']) await service.createProject('owner', 'forest', { id, name: id })
+    const invite = await service.createInvitation('owner', 'forest', { role: 'commenter' })
+    const original = await service.acceptInvitation('reviewer', invite.token)
+    const review = { reviewerId: 'reviewer', message: 'Please review' }
+    await service.setProjectRole('owner', 'forest', 'two', 'reviewer', 'commenter')
+    await service.setProjectRole('owner', 'forest', 'three', 'reviewer', 'editor')
+    const inherited = await service.createReviewRequest('owner', 'forest', 'one', review)
+    const explicit = await service.createReviewRequest('owner', 'forest', 'two', review)
+    changed.mockClear()
+    const updated = await service.setWorkspaceRole('owner', 'forest', 'reviewer', 'viewer')
+    expect(updated).toEqual({ ...original, role: 'viewer', displayName: 'Reviewer' })
+    expect(changed).toHaveBeenCalledWith('forest', 'reviewer')
+    await service.setWorkspaceRole('owner', 'forest', 'reviewer', 'viewer')
+    expect(changed).toHaveBeenCalledOnce()
+
+    const restarted = new PostgresWorkspaceService({ pool, identity: new FixtureIdentity() })
+    expect((await restarted.listWorkspaces('reviewer'))[0].role).toBe('viewer')
+    expect(await restarted.listReviewRequests('owner', 'forest', 'one')).toMatchObject([{ id: inherited.id, status: 'cancelled' }])
+    expect(await restarted.listReviewRequests('owner', 'forest', 'two')).toMatchObject([{ id: explicit.id, status: 'open' }])
+    expect(await restarted.listProjectNotifications('owner', 'forest', 'one')).toContainEqual(
+      expect.objectContaining({ reviewRequestId: inherited.id, kind: 'review-cancelled' }))
+    await expect(restarted.authorizeProject('reviewer', 'forest', 'one', 'comment')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(restarted.authorizeProject('reviewer', 'forest', 'two', 'comment')).resolves.toMatchObject({ role: 'commenter' })
+    await expect(restarted.authorizeProject('reviewer', 'forest', 'three', 'edit')).resolves.toMatchObject({ role: 'editor' })
+    await expect(restarted.createReviewRequest('owner', 'forest', 'three', review)).resolves.toMatchObject({ status: 'open' })
+    const audit = await restarted.listAuditEvents('owner', 'forest')
+    expect(audit.filter(event => event.action === 'member.role.changed')).toMatchObject([{
+      actorId: 'owner', targetId: 'reviewer', metadata: { previousRole: 'commenter', role: 'viewer' },
+    }])
+    await restarted.setWorkspaceRole('owner', 'forest', 'reviewer', 'editor')
+    await restarted.createProject('owner', 'forest', { id: 'later', name: 'New paper' })
+    await expect(restarted.authorizeProject('reviewer', 'forest', 'later', 'edit')).resolves.toMatchObject({ role: 'editor' })
+    await expect(restarted.authorizeProject('reviewer', 'forest', 'two', 'edit')).rejects.toMatchObject({ code: 'forbidden' })
+    await restarted.setProjectRole('owner', 'forest', 'one', 'reviewer', 'viewer')
+    await expect(restarted.createReviewRequest('owner', 'forest', 'one', review)).rejects.toMatchObject({ code: 'invalid-request' })
+    await pool.end()
+  })
+
+  it('only lets the current owner change active non-owner members within a writable workspace', async () => {
+    const changed = vi.fn()
+    const { pool, service } = await database(changed)
+    await service.createWorkspace('owner', { id: 'forest', name: 'Forest' })
+    await service.createWorkspace('other', { id: 'elsewhere', name: 'Other' })
+    for (const user of ['editor', 'guest']) {
+      await service.acceptInvitation(user, (await service.createInvitation('owner', 'forest', { role: 'editor' })).token)
+    }
+    await expect(service.setWorkspaceRole('owner', 'forest', 'owner', 'viewer')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.setWorkspaceRole('owner', 'forest', 'guest', 'owner' as 'editor')).rejects.toMatchObject({ code: 'invalid-request' })
+    await expect(service.setWorkspaceRole('editor', 'forest', 'guest', 'viewer')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.setWorkspaceRole('other', 'forest', 'guest', 'viewer')).rejects.toMatchObject({ code: 'not-found' })
+    await expect(service.setWorkspaceRole('owner', 'forest', 'other', 'viewer')).rejects.toMatchObject({ code: 'not-found' })
+    await service.transferOwnership('owner', 'forest', 'editor')
+    await expect(service.setWorkspaceRole('owner', 'forest', 'guest', 'viewer')).rejects.toMatchObject({ code: 'forbidden' })
+    expect(changed).not.toHaveBeenCalled()
+    await service.revokeMember('editor', 'forest', 'guest')
+    await expect(service.setWorkspaceRole('editor', 'forest', 'guest', 'viewer')).rejects.toMatchObject({ code: 'not-found' })
+    await pool.query("UPDATE draftmatter_entitlements SET status = 'suspended' WHERE workspace_id = 'forest'")
+    await expect(service.setWorkspaceRole('editor', 'forest', 'owner', 'viewer')).rejects.toMatchObject({ code: 'forbidden' })
+    expect(changed).toHaveBeenCalledOnce()
     await pool.end()
   })
 

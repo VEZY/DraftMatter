@@ -14,7 +14,8 @@ import { IDENTITY_ADMISSION_PATH, type IdentityAdmission } from './identityAdmis
 type WorkspaceApi = Pick<PostgresWorkspaceService,
   'getCurrentIdentity' | 'createWorkspace' | 'listWorkspaces' | 'createProject' | 'getProject' | 'listProjects'
   | 'createInvitation' | 'acceptInvitation' | 'revokeInvitation' | 'revokeMember'
-  | 'listMembers' | 'listInvitations' | 'listAuditEvents'
+  | 'createReviewerInvitation' | 'listReviewerInvitations' | 'revokeReviewerInvitation'
+  | 'listMembers' | 'setWorkspaceRole' | 'listInvitations' | 'listAuditEvents'
   | 'listProjectAccess' | 'setProjectRole' | 'clearProjectRole'
   | 'listReviewParticipants' | 'listReviewRequests' | 'createReviewRequest' | 'decideReviewRequest' | 'cancelReviewRequest'
   | 'listProjectNotifications' | 'markProjectNotificationRead'>
@@ -88,6 +89,37 @@ async function body<T>(request: Request, maximum: number) {
   } catch {
     throw new CollaborationHttpError(400, 'invalid-json', 'The request body must be valid JSON.')
   }
+}
+
+async function requestedRole(request: Request, maximum: number) {
+  const role = (await body<{ role?: unknown } | null>(request, maximum))?.role
+  if (role !== 'editor' && role !== 'commenter' && role !== 'viewer') {
+    throw new CollaborationHttpError(400, 'invalid-request', 'Choose editor, commenter or viewer.')
+  }
+  return role
+}
+
+async function reviewerInvitationRequest(request: Request, maximum: number) {
+  const data = await body<Record<string, unknown> | null>(request, maximum)
+  if (!data || typeof data !== 'object' || Object.keys(data).some(key => !['email', 'accessDays', 'fileIds'].includes(key))) {
+    throw new CollaborationHttpError(400, 'invalid-request', 'A reviewer invitation accepts only an email, an access duration and optional file versions.')
+  }
+  const email = typeof data.email === 'string' ? data.email.trim() : ''
+  if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new CollaborationHttpError(400, 'invalid-request', 'Enter a valid reviewer email address.')
+  }
+  const { accessDays } = data
+  if (typeof accessDays !== 'number' || !Number.isInteger(accessDays) || accessDays < 1 || accessDays > 365) {
+    throw new CollaborationHttpError(400, 'invalid-request', 'Choose between 1 and 365 whole days of reviewer access.')
+  }
+  const { fileIds } = data
+  if (fileIds === undefined) return { email, accessDays }
+  if (!Array.isArray(fileIds) || fileIds.length > 1000 ||
+      fileIds.some(id => typeof id !== 'string' || !/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(id)) ||
+      new Set(fileIds).size !== fileIds.length) {
+    throw new CollaborationHttpError(400, 'invalid-request', 'Choose up to 1000 distinct file versions.')
+  }
+  return { email, accessDays, fileIds }
 }
 
 function pathParts(pathname: string) {
@@ -485,11 +517,24 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
           const projectId = parts[4]
           if (parts.length === 6 && request.method === 'GET') return json(200, { access: await options.workspaces.listProjectAccess(token, workspaceId, projectId) }, headers)
           if (parts.length === 7 && request.method === 'POST') {
-            const requestBody = await body<{ role?: 'editor' | 'commenter' | 'viewer' }>(request, maximum)
-            if (!requestBody.role) throw new CollaborationHttpError(400, 'invalid-request', 'A project role is required.')
-            return json(200, await options.workspaces.setProjectRole(token, workspaceId, projectId, parts[6], requestBody.role), headers)
+            const role = await requestedRole(request, maximum)
+            return json(200, await options.workspaces.setProjectRole(token, workspaceId, projectId, parts[6], role), headers)
           }
           if (parts.length === 7 && request.method === 'DELETE') return json(200, await options.workspaces.clearProjectRole(token, workspaceId, projectId, parts[6]), headers)
+        }
+        if (parts[5] === 'reviewer-invitations') {
+          const projectId = parts[4]
+          if (parts.length === 6 && request.method === 'GET') {
+            return json(200, { invitations: await options.workspaces.listReviewerInvitations(token, workspaceId, projectId) }, headers)
+          }
+          if (parts.length === 6 && request.method === 'POST') {
+            const invitation = await reviewerInvitationRequest(request, maximum)
+            return json(201, await options.workspaces.createReviewerInvitation(token, workspaceId, projectId, invitation), headers)
+          }
+          if (parts.length === 7 && request.method === 'DELETE') {
+            await options.workspaces.revokeReviewerInvitation(token, workspaceId, projectId, parts[6])
+            return new Response(null, { status: 204, headers })
+          }
         }
         if (parts.length === 6 && parts[5] === 'review-participants' && request.method === 'GET') {
           return json(200, { participants: await options.workspaces.listReviewParticipants(token, workspaceId, parts[4]) }, headers)
@@ -546,7 +591,14 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       }
       if (parts[3] === 'invitations') {
         if (request.method === 'GET' && parts.length === 4) return json(200, { invitations: await options.workspaces.listInvitations(token, workspaceId) }, headers)
-        if (request.method === 'POST' && parts.length === 4) return json(201, await options.workspaces.createInvitation(token, workspaceId, await body(request, maximum)), headers)
+        if (request.method === 'POST' && parts.length === 4) {
+          // A misrouted paper invitation must never turn into workspace-wide membership.
+          const invite = await body<Parameters<WorkspaceApi['createInvitation']>[2]>(request, maximum)
+          if (!invite || typeof invite !== 'object' || Object.keys(invite).some(key => !['role', 'email', 'expiresInMs'].includes(key))) {
+            throw new CollaborationHttpError(400, 'invalid-request', 'Workspace invitations cannot be limited to a paper. Use a reviewer invitation instead.')
+          }
+          return json(201, await options.workspaces.createInvitation(token, workspaceId, invite), headers)
+        }
         if (request.method === 'DELETE' && parts.length === 5) {
           await options.workspaces.revokeInvitation(token, workspaceId, parts[4])
           return new Response(null, { status: 204, headers })
@@ -554,6 +606,10 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       }
       if (parts[3] === 'members') {
         if (request.method === 'GET' && parts.length === 4) return json(200, { members: await options.workspaces.listMembers(token, workspaceId) }, headers)
+        if (request.method === 'POST' && parts.length === 5) {
+          const role = await requestedRole(request, maximum)
+          return json(200, await options.workspaces.setWorkspaceRole(token, workspaceId, parts[4], role), headers)
+        }
         if (request.method === 'DELETE' && parts.length === 5) {
           await options.workspaces.revokeMember(token, workspaceId, parts[4])
           return new Response(null, { status: 204, headers })
@@ -605,6 +661,9 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       userId = upload.createdBy
     } else {
       const access = await (options.fileAuthorization ?? options.workspaces).authorizeProject(token, route.workspaceId, route.projectId, 'read')
+      if (access.reviewOnly && !access.reviewFileIds?.includes(route.fileId)) {
+        throw new CollaborationHttpError(404, 'not-found', 'The project file or upload was not found.')
+      }
       userId = access.userId
     }
     if (!userId || userId.length > 2048 || /[\u0000-\u001f]/.test(userId)) throw new CollaborationHttpError(500, 'invalid-identity', 'The file transfer identity could not be verified.')

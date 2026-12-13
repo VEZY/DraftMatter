@@ -10,6 +10,7 @@ import {
   type CreatedInvitation,
   type ProjectAuthorizationService,
   type ProjectCapability,
+  type ProjectReviewerInvitation,
   type VerifiedCollaborationIdentity,
   type WorkspaceAuditEvent,
   type WorkspaceInvitation,
@@ -72,6 +73,31 @@ interface InvitationRow {
   accepted_at: Date | string | null
   accepted_by: string | null
   revoked_at: Date | string | null
+}
+
+interface ReviewerRow extends Omit<InvitationRow, 'role'> {
+  project_id: string
+  email: string
+  access_days: number
+  file_ids: string[]
+  access_expires_at: Date | string | null
+  display_name?: string | null
+}
+
+const DAY_MS = 86_400_000
+const REVIEW_TOKEN_PREFIX = 'review.'
+
+function reviewerInvitation(row: ReviewerRow): ProjectReviewerInvitation {
+  return {
+    ...invitation({ ...row, role: 'commenter' }),
+    projectId: row.project_id,
+    role: 'commenter',
+    email: row.email,
+    accessDays: row.access_days,
+    fileIds: row.file_ids,
+    ...(row.access_expires_at ? { accessExpiresAt: iso(row.access_expires_at) } : {}),
+    ...(row.display_name ? { displayName: row.display_name } : {}),
+  }
 }
 
 interface ReviewParticipantRow {
@@ -393,6 +419,10 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
       const result: Record<string, unknown> = {}
       for (const [key, sql] of Object.entries(records)) result[key] = (await client.query(sql,[userId])).rows
       result.invitations = (await client.query('SELECT workspace_id,role,created_at,accepted_at,revoked_at FROM draftmatter_invitations WHERE accepted_by=$1 OR created_by=$1 OR lower(email)=lower($2)',[userId,email ?? null])).rows
+      result.reviewerInvitations = (await client.query(
+        'SELECT workspace_id,project_id,created_at,expires_at,accepted_at,access_expires_at,revoked_at FROM draftmatter_project_reviewers WHERE accepted_by=$1 OR created_by=$1 OR email=lower($2)',
+        [userId,email ?? null],
+      )).rows
       return result
     })
   }
@@ -419,6 +449,8 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
       await client.query('UPDATE draftmatter_author_profiles SET published=false WHERE user_id=$1',[actor.userId])
       await client.query("INSERT INTO draftmatter_closed_identities(digest,expires_at) VALUES ($1,CURRENT_TIMESTAMP + interval '1 day') ON CONFLICT DO NOTHING",[createHash('sha256').update(actor.userId).digest('hex')])
       await client.query("UPDATE draftmatter_memberships SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=$1 AND role<>'owner' AND revoked_at IS NULL",[actor.userId])
+      await client.query(`UPDATE draftmatter_project_reviewers SET revoked_at=CURRENT_TIMESTAMP
+        WHERE revoked_at IS NULL AND (accepted_by=$1 OR (accepted_at IS NULL AND email=lower($2)))`,[actor.userId,actor.email])
       return {requested:true}
     })
     await this.onMembershipRevoked?.('',actor.userId)
@@ -490,7 +522,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     return { completedTaskIds: row.completed_task_ids, dismissed: row.dismissed, updatedAt: iso(row.updated_at) }
   }
 
-  private async requireWorkspaceAccess(database: Pick<PoolClient, 'query'> | Database, workspaceId: string, userId: string, capability: ProjectCapability) {
+  private async activeMembership(database: Pick<PoolClient, 'query'>, workspaceId: string, userId: string): Promise<MembershipRow | undefined> {
     safeId(workspaceId, 'Workspace ID')
     const result = await database.query<MembershipRow>(
       `SELECT m.workspace_id, m.user_id, m.role, m.joined_at
@@ -499,32 +531,52 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
        WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.revoked_at IS NULL AND w.deleted_at IS NULL`,
       [workspaceId, userId],
     )
-    const current = result.rows[0]
+    return result.rows[0]
+  }
+
+  private async requireWorkspaceAccess(database: Pick<PoolClient, 'query'>, workspaceId: string, userId: string, capability: ProjectCapability) {
+    const current = await this.activeMembership(database, workspaceId, userId)
     if (!current) throw new WorkspaceAccessError('not-found', 'The collaboration project was not found.')
     if (!roleAllows(current.role, capability)) throw new WorkspaceAccessError('forbidden', 'Your workspace role does not allow this action.')
     return current
   }
 
+  private async reviewGrant(database: Pick<PoolClient, 'query'>, workspaceId: string, projectId: string, userId: string, lock = false) {
+    const result = await database.query<{ access_expires_at: Date | string; file_ids: string[] }>(
+      `SELECT access_expires_at, file_ids FROM draftmatter_project_reviewers
+       WHERE workspace_id = $1 AND project_id = $2 AND accepted_by = $3
+         AND revoked_at IS NULL AND access_expires_at > $4${lock ? ' FOR UPDATE' : ''}`,
+      [workspaceId, projectId, userId, iso(this.clock())],
+    )
+    return result.rows[0]
+  }
+
+  private async effectiveProjectRole(database: Pick<PoolClient, 'query'> | Database, workspaceId: string, projectId: string, userId: string, role: WorkspaceRole) {
+    if (role === 'owner') return role
+    const override = await database.query<{ role: Exclude<WorkspaceRole, 'owner'> }>(
+      'SELECT role FROM draftmatter_project_roles WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3',
+      [workspaceId, projectId, userId],
+    )
+    return override.rows[0]?.role ?? role
+  }
+
   private async requireProjectAccess(database: Pick<PoolClient, 'query'> | Database, workspaceId: string, projectId: string, userId: string, capability: ProjectCapability) {
     safeId(projectId, 'Project ID')
-    const current = await this.requireWorkspaceAccess(database, workspaceId, userId, 'read')
+    const current = await this.activeMembership(database, workspaceId, userId)
+    const grant = current ? undefined : await this.reviewGrant(database, workspaceId, projectId, userId)
+    if (!current && !grant) throw new WorkspaceAccessError('not-found', 'The collaboration project was not found.')
     const result = await database.query<ProjectRow>(
-      `SELECT workspace_id, id, name, created_at FROM draftmatter_projects
-       WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL`,
+      `SELECT p.workspace_id, p.id, p.name, p.created_at FROM draftmatter_projects p
+       JOIN draftmatter_workspaces w ON w.id = p.workspace_id
+       WHERE p.workspace_id = $1 AND p.id = $2 AND p.deleted_at IS NULL AND w.deleted_at IS NULL`,
       [workspaceId, projectId],
     )
     if (!result.rowCount) throw new WorkspaceAccessError('not-found', 'The collaboration project was not found.')
-    let effectiveRole = current.role
-    if (current.role !== 'owner') {
-      const override = await database.query<{ role: Exclude<WorkspaceRole, 'owner'> }>(
-        `SELECT role FROM draftmatter_project_roles
-         WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3`,
-        [workspaceId, projectId, userId],
-      )
-      effectiveRole = override.rows[0]?.role ?? current.role
-    }
-    if (!roleAllows(effectiveRole, capability)) throw new WorkspaceAccessError('forbidden', 'Your project role does not allow this action.')
-    return { membership: { ...current, role: effectiveRole }, project: result.rows[0] }
+    const role = current ? await this.effectiveProjectRole(database, workspaceId, projectId, userId, current.role) : 'commenter'
+    if (!roleAllows(role, capability)) throw new WorkspaceAccessError('forbidden', 'Your project role does not allow this action.')
+    return { role, project: result.rows[0], ...(grant ? {
+      reviewOnly: true, accessExpiresAt: iso(grant.access_expires_at), reviewFileIds: grant.file_ids,
+    } : {}) }
   }
 
   private async audit(client: PoolClient, workspaceId: string, actorId: string, action: string, targetId?: string, metadata?: Record<string, string>) {
@@ -567,22 +619,27 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
   private async cancelAssignedProjectReviews(
     client: PoolClient,
     workspaceId: string,
-    projectId: string,
+    projectId: string | undefined,
     reviewerId: string,
     actorId: string,
     reason: string,
   ) {
-    const cancelledAt = iso(this.clock())
+    // A workspace change affects only papers that inherit the workspace role.
+    const scope = projectId === undefined
+      ? `project_id NOT IN (SELECT project_id FROM draftmatter_project_roles WHERE workspace_id = $1 AND user_id = $2)`
+      : 'project_id = $4'
+    const values = [workspaceId, reviewerId, iso(this.clock())]
+    if (projectId !== undefined) values.push(projectId)
     const cancelled = await client.query<ReviewRequestRow>(
-      `UPDATE draftmatter_review_requests SET status = 'cancelled', cancelled_at = $4
-       WHERE workspace_id = $1 AND project_id = $2 AND reviewer_id = $3 AND status = 'open'
+      `UPDATE draftmatter_review_requests SET status = 'cancelled', cancelled_at = $3
+       WHERE workspace_id = $1 AND reviewer_id = $2 AND status = 'open' AND ${scope}
        RETURNING id, workspace_id, project_id, requested_by, reviewer_id, message, status,
                  created_at, decided_at, decided_by, decision_note, cancelled_at`,
-      [workspaceId, projectId, reviewerId, cancelledAt],
+      values,
     )
     for (const review of cancelled.rows) {
-      await this.notify(client, { workspaceId, projectId, userId: review.requested_by, actorId, reviewRequestId: review.id, kind: 'review-cancelled' })
-      await this.audit(client, workspaceId, actorId, 'review.cancelled', review.id, { projectId, reason })
+      await this.notify(client, { workspaceId, projectId: review.project_id, userId: review.requested_by, actorId, reviewRequestId: review.id, kind: 'review-cancelled' })
+      await this.audit(client, workspaceId, actorId, 'review.cancelled', review.id, { projectId: review.project_id, reason })
     }
   }
 
@@ -653,23 +710,50 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
        ORDER BY w.created_at, w.id`,
       [identity.userId],
     )
-    return result.rows.map((row) => ({ id: row.id, name: row.name, createdAt: iso(row.created_at), role: row.role }))
+    const reviews = await this.pool.query<{ id: string; name: string; created_at: Date | string }>(
+      `SELECT DISTINCT w.id, w.name, w.created_at FROM draftmatter_project_reviewers r
+       JOIN draftmatter_workspaces w ON w.id = r.workspace_id
+       JOIN draftmatter_projects p ON p.workspace_id = r.workspace_id AND p.id = r.project_id
+       WHERE r.accepted_by = $1 AND r.revoked_at IS NULL AND r.access_expires_at > $2
+         AND p.deleted_at IS NULL AND w.deleted_at IS NULL
+       ORDER BY w.created_at, w.id`,
+      [identity.userId, iso(this.clock())],
+    )
+    const members = result.rows.map(row => ({ id: row.id, name: row.name, createdAt: iso(row.created_at), role: row.role }))
+    const joined = new Set(members.map(item => item.id))
+    return [...members, ...reviews.rows.filter(item => !joined.has(item.id)).map(row => ({
+      id: row.id, name: row.name, createdAt: iso(row.created_at), role: 'commenter' as const, reviewOnly: true,
+    }))]
   }
 
   async getProject(token: string, workspaceId: string, projectId: string) {
     const identity = await this.authenticate(token, 'read')
     const access = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, 'read')
-    return { ...project(access.project), role: access.membership.role }
+    return { ...project(access.project), role: access.role }
   }
 
   async listProjects(token: string, workspaceId: string) {
     const identity = await this.authenticate(token, 'read')
-    const membership = await this.requireWorkspaceAccess(this.pool, workspaceId, identity.userId, 'read')
+    const membership = await this.activeMembership(this.pool, workspaceId, identity.userId)
+    if (!membership) {
+      // Guest access never participates in the workspace-wide catalogue query.
+      const visible = await this.pool.query<ProjectRow>(
+        `SELECT p.workspace_id, p.id, p.name, p.created_at FROM draftmatter_project_reviewers r
+         JOIN draftmatter_workspaces w ON w.id = r.workspace_id
+         JOIN draftmatter_projects p ON p.workspace_id = r.workspace_id AND p.id = r.project_id
+         WHERE r.workspace_id = $1 AND r.accepted_by = $2 AND r.revoked_at IS NULL
+           AND r.access_expires_at > $3 AND p.deleted_at IS NULL AND w.deleted_at IS NULL
+         ORDER BY p.id`,
+        [workspaceId, identity.userId, iso(this.clock())],
+      )
+      if (!visible.rowCount) throw new WorkspaceAccessError('not-found', 'The collaboration project was not found.')
+      return visible.rows.map(row => ({ ...project(row), role: 'commenter' as const }))
+    }
     const result = await this.pool.query<ProjectWithRoleRow>(
       `SELECT p.workspace_id, p.id, p.name, p.created_at,
               CASE WHEN $3 = 'owner' THEN 'owner' ELSE COALESCE(r.role, $3) END AS effective_role
               , COALESCE(reviews.last_activity_at, p.created_at) AS last_activity_at
-              , COALESCE(participants.participant_count, 0) AS participant_count
+              , COALESCE(participants.participant_count, 0) + COALESCE(guests.guest_count, 0) AS participant_count
               , COALESCE(reviews.open_count, 0) > 0 AS review_requested
        FROM draftmatter_projects p
        LEFT JOIN draftmatter_project_roles r
@@ -683,25 +767,25 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
          SELECT workspace_id, COUNT(*) AS participant_count FROM draftmatter_memberships
          WHERE revoked_at IS NULL GROUP BY workspace_id
        ) participants ON participants.workspace_id = p.workspace_id
+       LEFT JOIN (
+         SELECT workspace_id, project_id, COUNT(*) AS guest_count FROM draftmatter_project_reviewers
+         WHERE workspace_id = $1 AND revoked_at IS NULL AND access_expires_at > $4 GROUP BY workspace_id, project_id
+       ) guests ON guests.workspace_id = p.workspace_id AND guests.project_id = p.id
        WHERE p.workspace_id = $1 AND p.deleted_at IS NULL ORDER BY p.id`,
-      [workspaceId, identity.userId, membership.role],
+      [workspaceId, identity.userId, membership.role, iso(this.clock())],
     )
     return result.rows.map(project)
   }
 
   async authorizeProject(token: string, workspaceId: string, projectId: string, capability: ProjectCapability) {
     const identity = await this.authenticate(token, capability === 'read' ? 'read' : 'write')
-    const access = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, capability)
-    if (capability !== 'read') await this.entitlements.assertWorkspaceWritable(workspaceId)
-    return { userId: identity.userId, sessionId: identity.sessionId, role: access.membership.role, capability }
+    return this.reauthorizeProject(identity, workspaceId, projectId, capability)
   }
 
   /** Binary parts have a separate bounded budget from low-volume administration. */
   async authorizeProjectFileTransfer(token: string, workspaceId: string, projectId: string, capability: ProjectCapability) {
     const identity = await this.authenticate(token, 'files')
-    const access = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, capability)
-    if (capability !== 'read') await this.entitlements.assertWorkspaceWritable(workspaceId)
-    return { userId: identity.userId, sessionId: identity.sessionId, role: access.membership.role, capability }
+    return this.reauthorizeProject(identity, workspaceId, projectId, capability)
   }
 
   async reauthorizeProject(identity: { userId: string; sessionId: string }, workspaceId: string, projectId: string, capability: ProjectCapability) {
@@ -709,15 +793,15 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     safeId(identity.sessionId, 'Session ID')
     // Live frames have a bounded realtime limiter at the transport. Reusing the
     // low-volume HTTP budget here disconnects ordinary typing and presence.
-    const access = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, capability)
+    const { project: _project, ...access } = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, capability)
     if (capability !== 'read') await this.entitlements.assertWorkspaceWritable(workspaceId)
-    return { userId: identity.userId, sessionId: identity.sessionId, role: access.membership.role, capability }
+    return { userId: identity.userId, sessionId: identity.sessionId, ...access, capability }
   }
 
   async listProjectAccess(token: string, workspaceId: string, projectId: string) {
     const identity = await this.authenticate(token, 'read')
     const access = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, 'manage-members')
-    if (access.membership.role !== 'owner') throw new WorkspaceAccessError('forbidden', 'Only workspace owners can manage project roles.')
+    if (access.role !== 'owner') throw new WorkspaceAccessError('forbidden', 'Only workspace owners can manage project roles.')
     const result = await this.pool.query<ProjectAccessRow>(
       `SELECT m.user_id, m.role AS workspace_role, r.role AS project_role,
               CASE WHEN m.role = 'owner' THEN 'owner' ELSE COALESCE(r.role, m.role) END AS effective_role,
@@ -733,6 +817,51 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     return result.rows.map(projectAccess)
   }
 
+  private async lockRoleOwner(client: PoolClient, workspaceId: string, actorId: string, projectId?: string) {
+    // Serialize with ownership transfer, then check the current owner after the
+    // lock is acquired. Role writes use READ COMMITTED for this second read.
+    safeId(workspaceId, 'Workspace ID')
+    await client.query('SELECT id FROM draftmatter_workspaces WHERE id = $1 FOR NO KEY UPDATE', [workspaceId])
+    const actor = projectId === undefined
+      ? await this.requireWorkspaceAccess(client, workspaceId, actorId, 'manage-members')
+      : await this.requireProjectAccess(client, workspaceId, projectId, actorId, 'manage-members')
+    if (actor.role !== 'owner') throw new WorkspaceAccessError('forbidden', 'Only workspace owners can manage roles.')
+  }
+
+  private async lockRoleTarget(client: PoolClient, workspaceId: string, actorId: string, userId: string, projectId?: string) {
+    await this.lockRoleOwner(client, workspaceId, actorId, projectId)
+    await this.entitlements.assertWorkspaceWritable(workspaceId, client)
+    const target = await client.query<MembershipRow & { display_name: string | null }>(
+      `SELECT m.workspace_id, m.user_id, m.role, m.joined_at, u.display_name
+       FROM draftmatter_memberships m JOIN draftmatter_users u ON u.id = m.user_id
+       WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.revoked_at IS NULL FOR NO KEY UPDATE`,
+      [workspaceId, userId],
+    )
+    const member = target.rows[0]
+    if (!member) throw new WorkspaceAccessError('not-found', 'The workspace member was not found.')
+    if (member.role === 'owner') throw new WorkspaceAccessError('forbidden', 'The workspace owner role cannot be overridden.')
+    return member
+  }
+
+  async setWorkspaceRole(token: string, workspaceId: string, userId: string, role: Exclude<WorkspaceRole, 'owner'>) {
+    const identity = await this.authenticate(token, 'write')
+    safeId(userId, 'User ID')
+    if (!['editor', 'commenter', 'viewer'].includes(role)) throw new WorkspaceAccessError('invalid-request', 'Workspace role is invalid.')
+    const member = await transaction(this.pool, async client => {
+      const current = await this.lockRoleTarget(client, workspaceId, identity.userId, userId)
+      if (current.role !== role) {
+        await client.query('UPDATE draftmatter_memberships SET role = $3 WHERE workspace_id = $1 AND user_id = $2', [workspaceId, userId, role])
+        if (!roleAllows(role, 'comment')) {
+          await this.cancelAssignedProjectReviews(client, workspaceId, undefined, userId, identity.userId, 'workspace-role-changed')
+        }
+        await this.audit(client, workspaceId, identity.userId, 'member.role.changed', userId, { previousRole: current.role, role })
+      }
+      return current
+    }, true)
+    if (member.role !== role) await this.onMembershipRevoked?.(workspaceId, userId)
+    return { ...membership(member), role, ...(member.display_name ? { displayName: member.display_name } : {}) }
+  }
+
   async setProjectRole(
     token: string,
     workspaceId: string,
@@ -744,18 +873,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     safeId(userId, 'User ID')
     if (!['editor', 'commenter', 'viewer'].includes(role)) throw new WorkspaceAccessError('invalid-request', 'Project role is invalid.')
     const updated = await transaction(this.pool, async (client) => {
-      const access = await this.requireProjectAccess(client, workspaceId, projectId, identity.userId, 'manage-members')
-      if (access.membership.role !== 'owner') throw new WorkspaceAccessError('forbidden', 'Only workspace owners can manage project roles.')
-      await this.entitlements.assertWorkspaceWritable(workspaceId, client)
-      const target = await client.query<MembershipRow & { display_name: string | null }>(
-        `SELECT m.workspace_id, m.user_id, m.role, m.joined_at, u.display_name
-         FROM draftmatter_memberships m JOIN draftmatter_users u ON u.id = m.user_id
-         WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.revoked_at IS NULL FOR UPDATE`,
-        [workspaceId, userId],
-      )
-      const member = target.rows[0]
-      if (!member) throw new WorkspaceAccessError('not-found', 'The workspace member was not found.')
-      if (member.role === 'owner') throw new WorkspaceAccessError('forbidden', 'The workspace owner role cannot be overridden.')
+      const member = await this.lockRoleTarget(client, workspaceId, identity.userId, userId, projectId)
       await client.query(
         `INSERT INTO draftmatter_project_roles(workspace_id, project_id, user_id, role, assigned_by, assigned_at)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -772,7 +890,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
         effectiveRole: role,
         ...(member.display_name ? { displayName: member.display_name } : {}),
       } satisfies WorkspaceProjectAccess
-    })
+    }, true)
     await this.onMembershipRevoked?.(workspaceId, userId, projectId)
     return updated
   }
@@ -781,18 +899,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     const identity = await this.authenticate(token, 'write')
     safeId(userId, 'User ID')
     const updated = await transaction(this.pool, async (client) => {
-      const access = await this.requireProjectAccess(client, workspaceId, projectId, identity.userId, 'manage-members')
-      if (access.membership.role !== 'owner') throw new WorkspaceAccessError('forbidden', 'Only workspace owners can manage project roles.')
-      await this.entitlements.assertWorkspaceWritable(workspaceId, client)
-      const target = await client.query<MembershipRow & { display_name: string | null }>(
-        `SELECT m.workspace_id, m.user_id, m.role, m.joined_at, u.display_name
-         FROM draftmatter_memberships m JOIN draftmatter_users u ON u.id = m.user_id
-         WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.revoked_at IS NULL FOR UPDATE`,
-        [workspaceId, userId],
-      )
-      const member = target.rows[0]
-      if (!member) throw new WorkspaceAccessError('not-found', 'The workspace member was not found.')
-      if (member.role === 'owner') throw new WorkspaceAccessError('forbidden', 'The workspace owner role cannot be overridden.')
+      const member = await this.lockRoleTarget(client, workspaceId, identity.userId, userId, projectId)
       await client.query(
         'DELETE FROM draftmatter_project_roles WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3',
         [workspaceId, projectId, userId],
@@ -805,14 +912,15 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
         effectiveRole: member.role,
         ...(member.display_name ? { displayName: member.display_name } : {}),
       } satisfies WorkspaceProjectAccess
-    })
+    }, true)
     await this.onMembershipRevoked?.(workspaceId, userId, projectId)
     return updated
   }
 
   async listReviewParticipants(token: string, workspaceId: string, projectId: string) {
     const identity = await this.authenticate(token, 'read')
-    await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, 'read')
+    const access = await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, 'read')
+    if (access.reviewOnly) return [{ userId: identity.userId, role: access.role, displayName: identity.displayName }]
     const result = await this.pool.query<ReviewParticipantRow>(
       `SELECT m.user_id,
               CASE WHEN m.role = 'owner' THEN 'owner' ELSE COALESCE(r.role, m.role) END AS role,
@@ -826,7 +934,14 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
        ORDER BY m.joined_at, m.user_id`,
       [workspaceId, projectId],
     )
-    return result.rows.map(reviewParticipant)
+    const guests = await this.pool.query<ReviewParticipantRow>(
+      `SELECT r.accepted_by AS user_id, 'commenter' AS role, u.display_name
+       FROM draftmatter_project_reviewers r JOIN draftmatter_users u ON u.id = r.accepted_by
+       WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.revoked_at IS NULL AND r.access_expires_at > $3
+       ORDER BY r.accepted_at, r.id`,
+      [workspaceId, projectId, iso(this.clock())],
+    )
+    return [...result.rows, ...guests.rows].map(reviewParticipant)
   }
 
   async listReviewRequests(token: string, workspaceId: string, projectId: string) {
@@ -839,7 +954,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
        WHERE workspace_id = $1 AND project_id = $2
          AND ($3 = 'owner' OR requested_by = $4 OR reviewer_id = $4)
        ORDER BY created_at DESC, id DESC`,
-      [workspaceId, projectId, access.membership.role, identity.userId],
+      [workspaceId, projectId, access.role, identity.userId],
     )
     return result.rows.map(reviewRequest)
   }
@@ -853,13 +968,17 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     return transaction(this.pool, async (client) => {
       await this.requireProjectAccess(client, workspaceId, projectId, identity.userId, 'edit')
       await this.entitlements.assertWorkspaceWritable(workspaceId, client)
-      const reviewer = await client.query<ReviewParticipantRow>(
-        `SELECT m.user_id, m.role, u.display_name
-         FROM draftmatter_memberships m JOIN draftmatter_users u ON u.id = m.user_id
-         WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.revoked_at IS NULL FOR UPDATE`,
+      // Lock the membership before reading any paper-specific override, as
+      // role changes cancel reviews that can no longer be completed.
+      const reviewer = await client.query<{ role: WorkspaceRole }>(
+        `SELECT role FROM draftmatter_memberships WHERE workspace_id = $1 AND user_id = $2 AND revoked_at IS NULL FOR UPDATE`,
         [workspaceId, reviewerId],
       )
-      if (!reviewer.rows[0] || !roleAllows(reviewer.rows[0].role, 'comment')) {
+      const member = reviewer.rows[0]
+      const canReview = member
+        ? roleAllows(await this.effectiveProjectRole(client, workspaceId, projectId, reviewerId, member.role), 'comment')
+        : await this.reviewGrant(client, workspaceId, projectId, reviewerId, true)
+      if (!canReview) {
         throw new WorkspaceAccessError('invalid-request', 'Choose an active owner, editor, or commenter as reviewer.')
       }
       const existing = await client.query<{ id: string }>(
@@ -888,7 +1007,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
       await this.notify(client, { workspaceId, projectId, userId: reviewerId, actorId: identity.userId, reviewRequestId: id, kind: 'review-requested' })
       await this.audit(client, workspaceId, identity.userId, 'review.requested', id, { projectId, reviewerId })
       return reviewRequest(inserted.rows[0])
-    })
+    }, true)
   }
 
   async decideReviewRequest(
@@ -954,7 +1073,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
       )
       const review = current.rows[0]
       if (!review) throw new WorkspaceAccessError('not-found', 'The review request was not found.')
-      if (review.requested_by !== identity.userId && access.membership.role !== 'owner') {
+      if (review.requested_by !== identity.userId && access.role !== 'owner') {
         throw new WorkspaceAccessError('forbidden', 'Only the requester or workspace owner can cancel this review request.')
       }
       if (review.status !== 'open') throw new WorkspaceAccessError('invalid-request', 'Only an open review request can be cancelled.')
@@ -999,6 +1118,99 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     return notification(result.rows[0])
   }
 
+  async createReviewerInvitation(
+    token: string, workspaceId: string, projectId: string,
+    request: { email: string; accessDays: number; fileIds?: string[] },
+  ): Promise<{ invitation: ProjectReviewerInvitation; token: string }> {
+    const identity = await this.authenticate(token, 'invite')
+    const email = typeof request.email === 'string' ? request.email.trim().toLowerCase() : ''
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 320) {
+      throw new WorkspaceAccessError('invalid-request', 'A reviewer email is required.')
+    }
+    if (!Number.isInteger(request.accessDays) || request.accessDays < 1 || request.accessDays > 365) {
+      throw new WorkspaceAccessError('invalid-request', 'Review access must last between 1 and 365 days.')
+    }
+    const { fileIds = [] } = request
+    if (!Array.isArray(fileIds) || fileIds.length > 1000 || new Set(fileIds).size !== fileIds.length ||
+        fileIds.some(value => typeof value !== 'string' || !SAFE_ID.test(value))) {
+      throw new WorkspaceAccessError('invalid-request', 'Choose specific shared file versions for this review.')
+    }
+    return transaction(this.pool, async client => {
+      await this.lockRoleOwner(client, workspaceId, identity.userId, projectId)
+      await this.entitlements.assertWorkspaceWritable(workspaceId, client)
+      const member = await client.query(
+        `SELECT 1 FROM draftmatter_memberships m JOIN draftmatter_users u ON u.id = m.user_id
+         WHERE m.workspace_id = $1 AND m.revoked_at IS NULL AND lower(u.email) = $2`, [workspaceId, email],
+      )
+      if (member.rowCount) throw new WorkspaceAccessError('invalid-request', 'This person already belongs to the workspace. Manage their paper role instead.')
+      const now = this.clock()
+      const duplicate = await client.query(
+        `SELECT 1 FROM draftmatter_project_reviewers
+         WHERE workspace_id = $1 AND project_id = $2 AND email = $3 AND revoked_at IS NULL
+           AND ((accepted_at IS NULL AND expires_at > $4) OR access_expires_at > $4)`,
+        [workspaceId, projectId, email, iso(now)],
+      )
+      if (duplicate.rowCount) throw new WorkspaceAccessError('invalid-request', 'Revoke the existing review invitation or access first.')
+      if (fileIds.length) {
+        const files = await client.query<{ id: string }>(
+          `SELECT f.id FROM draftmatter_project_files f
+           JOIN draftmatter_project_file_heads h ON h.workspace_id = f.workspace_id AND h.project_id = f.project_id
+             AND h.path = f.path AND h.version_id = f.id
+           WHERE f.workspace_id = $1 AND f.project_id = $2 AND f.state = 'ready' AND h.deleted = FALSE`,
+          [workspaceId, projectId],
+        )
+        const current = new Set(files.rows.map(row => row.id))
+        if (fileIds.some(id => !current.has(id))) {
+          throw new WorkspaceAccessError('invalid-request', 'A selected file is no longer current. Review the files for this paper again.')
+        }
+      }
+      const rawToken = REVIEW_TOKEN_PREFIX + randomBytes(32).toString('base64url')
+      const digest = createHash('sha256').update(rawToken).digest('hex')
+      const id = safeId(`reviewer-${this.idFactory()}`, 'Reviewer invitation ID')
+      const result = await client.query<ReviewerRow>(
+        `INSERT INTO draftmatter_project_reviewers
+           (id, workspace_id, project_id, email, token_digest, created_by, created_at, expires_at, access_days, file_ids)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) RETURNING *`,
+        [id, workspaceId, projectId, email, digest, identity.userId, iso(now), iso(now + 7 * DAY_MS), request.accessDays, JSON.stringify(fileIds)],
+      )
+      await this.audit(client, workspaceId, identity.userId, 'reviewer.invited', id, { projectId })
+      return { invitation: reviewerInvitation(result.rows[0]), token: rawToken }
+    }, true)
+  }
+
+  async listReviewerInvitations(token: string, workspaceId: string, projectId: string) {
+    const identity = await this.authenticate(token, 'read')
+    await this.requireProjectAccess(this.pool, workspaceId, projectId, identity.userId, 'manage-members')
+    const result = await this.pool.query<ReviewerRow>(
+      `SELECT r.id, r.workspace_id, r.project_id, r.email, r.created_by, r.created_at, r.expires_at,
+              r.access_days, r.file_ids, r.accepted_at, r.accepted_by, r.access_expires_at, r.revoked_at, u.display_name
+       FROM draftmatter_project_reviewers r LEFT JOIN draftmatter_users u ON u.id = r.accepted_by
+       WHERE r.workspace_id = $1 AND r.project_id = $2 ORDER BY r.created_at DESC, r.id DESC`,
+      [workspaceId, projectId],
+    )
+    return result.rows.map(reviewerInvitation)
+  }
+
+  async revokeReviewerInvitation(token: string, workspaceId: string, projectId: string, invitationId: string) {
+    const identity = await this.authenticate(token, 'invite')
+    safeId(invitationId, 'Reviewer invitation ID')
+    const affected = await transaction(this.pool, async client => {
+      // Owners can always remove access, even if writes have been suspended.
+      await this.lockRoleOwner(client, workspaceId, identity.userId, projectId)
+      const result = await client.query<{ accepted_by: string | null }>(
+        `UPDATE draftmatter_project_reviewers SET revoked_at = $4
+         WHERE workspace_id = $1 AND project_id = $2 AND id = $3 AND revoked_at IS NULL RETURNING accepted_by`,
+        [workspaceId, projectId, invitationId, iso(this.clock())],
+      )
+      if (!result.rowCount) throw new WorkspaceAccessError('not-found', 'The reviewer invitation was not found.')
+      const userId = result.rows[0].accepted_by
+      if (userId) await this.cancelAssignedProjectReviews(client, workspaceId, projectId, userId, identity.userId, 'reviewer-revoked')
+      await this.audit(client, workspaceId, identity.userId, 'reviewer.revoked', invitationId, { projectId })
+      return userId
+    }, true)
+    if (affected) await this.onMembershipRevoked?.(workspaceId, affected, projectId)
+  }
+
   async createInvitation(token: string, workspaceId: string, request: { role: Exclude<WorkspaceRole, 'owner'>; email?: string; expiresInMs?: number }): Promise<CreatedInvitation> {
     const identity = await this.authenticate(token, 'invite')
     if (!['editor', 'commenter', 'viewer'].includes(request.role)) throw new WorkspaceAccessError('invalid-request', 'Invitation role is invalid.')
@@ -1034,11 +1246,69 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     })
   }
 
-  async acceptInvitation(token: string, invitationToken: string) {
+  private async acceptReviewerInvitation(identity: VerifiedCollaborationIdentity, digest: string): Promise<WorkspaceMembership> {
+    const unavailable = () => new WorkspaceAccessError('invitation-unavailable', 'This paper invitation is invalid, expired, revoked, or already used.')
+    const email = identity.email?.toLowerCase()
+    if (!email) throw unavailable()
+    return transaction(this.pool, async client => {
+      // Take locks in the same order as owner actions. Re-read the invitation
+      // after waiting for any concurrent revocation, acceptance or member join.
+      const target = await client.query<{ workspace_id: string }>(
+        'SELECT workspace_id FROM draftmatter_project_reviewers WHERE token_digest = $1 AND email = $2',
+        [digest, email],
+      )
+      if (!target.rowCount) throw unavailable()
+      const workspaceId = target.rows[0].workspace_id
+      const active = await client.query('SELECT id FROM draftmatter_workspaces WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE', [workspaceId])
+      if (!active.rowCount) throw unavailable()
+      const result = await client.query<ReviewerRow>(
+        `SELECT id, project_id, expires_at, access_days FROM draftmatter_project_reviewers
+         WHERE token_digest = $1 AND workspace_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL FOR UPDATE`,
+        [digest, workspaceId],
+      )
+      const grant = result.rows[0]
+      if (!grant || new Date(grant.expires_at).getTime() <= this.clock()) throw unavailable()
+      const projectId = grant.project_id
+      const project = await client.query(
+        'SELECT id FROM draftmatter_projects WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE',
+        [workspaceId, projectId],
+      )
+      if (!project.rowCount) throw unavailable()
+      const userId = identity.userId
+      if (await this.activeMembership(client, workspaceId, userId)) {
+        throw new WorkspaceAccessError('forbidden', 'You already belong to this workspace. Your member role has not changed.')
+      }
+      if (await this.reviewGrant(client, workspaceId, projectId, userId)) {
+        throw new WorkspaceAccessError('forbidden', 'You already have review access to this paper.')
+      }
+      await this.entitlements.assertSeatAvailable(workspaceId, client, userId, this.clock())
+      const now = this.clock()
+      const joinedAt = iso(now)
+      const accessExpiresAt = iso(now + grant.access_days * DAY_MS)
+      // Retire expired records before a new grant. No file selections are inherited.
+      const previous = await client.query(
+        `UPDATE draftmatter_project_reviewers SET revoked_at = $4
+         WHERE workspace_id = $1 AND project_id = $2 AND accepted_by = $3 AND revoked_at IS NULL`,
+        [workspaceId, projectId, userId, joinedAt],
+      )
+      if (previous.rowCount) await this.cancelAssignedProjectReviews(client, workspaceId, projectId, userId, identity.userId, 'reviewer-expired')
+      const accepted = await client.query(
+        `UPDATE draftmatter_project_reviewers SET accepted_by = $2, accepted_at = $3, access_expires_at = $4
+         WHERE id = $1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at > $3`,
+        [grant.id, userId, joinedAt, accessExpiresAt],
+      )
+      if (!accepted.rowCount) throw unavailable()
+      await this.audit(client, workspaceId, userId, 'reviewer.accepted', grant.id, { projectId })
+      return { workspaceId, projectId, userId, role: 'commenter', joinedAt, accessExpiresAt }
+    }, true)
+  }
+
+  async acceptInvitation(token: string, invitationToken: string): Promise<WorkspaceMembership> {
     const identity = await this.authenticate(token, 'write')
     if (!invitationToken || invitationToken.length > 512) throw new WorkspaceAccessError('invitation-unavailable', 'This invitation is invalid, expired, revoked, or already used.')
     const digest = createHash('sha256').update(invitationToken).digest('hex')
-    return transaction(this.pool, async (client) => {
+    if (invitationToken.startsWith(REVIEW_TOKEN_PREFIX)) return this.acceptReviewerInvitation(identity, digest)
+    const { membership, changed } = await transaction(this.pool, async (client) => {
       const result = await client.query<InvitationRow>(
         `SELECT id, workspace_id, role, email, created_by, created_at, expires_at, accepted_at, accepted_by, revoked_at
          FROM draftmatter_invitations WHERE token_digest = $1 FOR UPDATE`,
@@ -1060,8 +1330,23 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
       if (existing.rows[0]?.role === 'owner' && !existing.rows[0].revoked_at) {
         throw new WorkspaceAccessError('forbidden', 'You already own this workspace.')
       }
-      if (!existing.rows[0] || existing.rows[0].revoked_at) await this.entitlements.assertSeatAvailable(current.workspace_id, client)
+      if (!existing.rows[0] || existing.rows[0].revoked_at) {
+        await this.entitlements.assertSeatAvailable(current.workspace_id, client, identity.userId, this.clock())
+      }
       const joinedAt = iso(this.clock())
+      // Once a reviewer becomes a member, old invitations must not restore
+      // paper access if the owner subsequently removes this member.
+      const retired = await client.query<{ project_id: string; accepted_by: string | null }>(
+        `UPDATE draftmatter_project_reviewers SET revoked_at = $4
+         WHERE workspace_id = $1 AND revoked_at IS NULL AND
+           (accepted_by = $2 OR (accepted_at IS NULL AND email = $3)) RETURNING project_id, accepted_by`,
+        [current.workspace_id, identity.userId, identity.email?.toLowerCase() ?? null, joinedAt],
+      )
+      if (!roleAllows(current.role, 'comment')) {
+        for (const row of retired.rows) {
+          if (row.accepted_by) await this.cancelAssignedProjectReviews(client, current.workspace_id, row.project_id, identity.userId, identity.userId, 'reviewer-joined')
+        }
+      }
       await client.query(
         `INSERT INTO draftmatter_memberships(workspace_id, user_id, role, joined_at, revoked_at)
          VALUES ($1, $2, $3, $4, NULL)
@@ -1073,8 +1358,13 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
         [current.id, joinedAt, identity.userId],
       )
       await this.audit(client, current.workspace_id, identity.userId, 'invitation.accepted', current.id, { role: current.role })
-      return { workspaceId: current.workspace_id, userId: identity.userId, role: current.role, joinedAt }
+      return {
+        membership: { workspaceId: current.workspace_id, userId: identity.userId, role: current.role, joinedAt },
+        changed: retired.rows.some(row => row.accepted_by) || Boolean(existing.rows[0] && !existing.rows[0].revoked_at && existing.rows[0].role !== current.role),
+      }
     }, true)
+    if (changed) await this.onMembershipRevoked?.(membership.workspaceId, identity.userId)
+    return membership
   }
 
   async revokeInvitation(token: string, workspaceId: string, invitationId: string) {
@@ -1129,12 +1419,13 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
   async listMembers(token: string, workspaceId: string) {
     const identity = await this.authenticate(token, 'read')
     await this.requireWorkspaceAccess(this.pool, workspaceId, identity.userId, 'manage-members')
-    const result = await this.pool.query<MembershipRow>(
-      `SELECT workspace_id, user_id, role, joined_at FROM draftmatter_memberships
-       WHERE workspace_id = $1 AND revoked_at IS NULL ORDER BY joined_at, user_id`,
+    const result = await this.pool.query<MembershipRow & { display_name: string | null }>(
+      `SELECT m.workspace_id, m.user_id, m.role, m.joined_at, u.display_name
+       FROM draftmatter_memberships m JOIN draftmatter_users u ON u.id = m.user_id
+       WHERE m.workspace_id = $1 AND m.revoked_at IS NULL ORDER BY m.joined_at, m.user_id`,
       [workspaceId],
     )
-    return result.rows.map(membership)
+    return result.rows.map(row => ({ ...membership(row), ...(row.display_name ? { displayName: row.display_name } : {}) }))
   }
 
   async listInvitations(token: string, workspaceId: string) {

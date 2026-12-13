@@ -243,7 +243,7 @@ export class CollaborationMaintenanceCoordinator {
       `SELECT d.notification_id, d.attempts, n.workspace_id, n.project_id, n.kind,
               recipient.email AS recipient_email, actor.display_name AS actor_name,
               actor.id AS actor_id, w.name AS workspace_name, p.name AS project_name,
-              active_member.user_id AS active_member_id, review.status AS review_status
+              COALESCE(active_member.user_id, reviewer.accepted_by) AS active_member_id, review.status AS review_status
        FROM draftmatter_notification_deliveries d
        JOIN draftmatter_notifications n ON n.id = d.notification_id
        JOIN draftmatter_users recipient ON recipient.id = n.user_id
@@ -252,6 +252,9 @@ export class CollaborationMaintenanceCoordinator {
        LEFT JOIN draftmatter_memberships active_member
          ON active_member.workspace_id = n.workspace_id AND active_member.user_id = n.user_id
         AND active_member.revoked_at IS NULL
+       LEFT JOIN draftmatter_project_reviewers reviewer
+         ON reviewer.workspace_id = n.workspace_id AND reviewer.project_id = n.project_id
+        AND reviewer.accepted_by = n.user_id AND reviewer.revoked_at IS NULL AND reviewer.access_expires_at > $1
        JOIN draftmatter_workspaces w ON w.id = n.workspace_id
        JOIN draftmatter_projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
        WHERE d.delivered_at IS NULL AND d.discarded_at IS NULL

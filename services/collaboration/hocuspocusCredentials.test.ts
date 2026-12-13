@@ -145,6 +145,26 @@ describe('live collaboration credential expiration', () => {
     } finally { await test.cleanup() }
   })
 
+  it('ends an idle external review on its own deadline even when the account renews', async () => {
+    const test = await fixture()
+    try {
+      const authorize = test.authorize.getMockImplementation()!
+      const accessExpiresAt = new Date(Date.now() + 900).toISOString()
+      test.authorize.mockImplementation(async (...args) => ({
+        ...await authorize(...args), role: 'commenter', reviewOnly: true, accessExpiresAt,
+      }))
+      const original = await test.issue(5_000)
+      const renewed = await test.issue(8_000)
+      test.tokens.mockResolvedValueOnce(original).mockResolvedValue(renewed)
+      await test.connect()
+      expect(test.connections()[0].context.role).toBe('commenter')
+      await waitFor(() => test.closed.mock.calls.length > 0, 'Expired external reviewer retained live access.')
+      expect(test.authorize).toHaveBeenCalledWith(renewed, 'forest', 'paper', 'comment')
+      expect(test.closed.mock.calls.some(([payload]) => payload.event.reason.includes('Review access has expired'))).toBe(true)
+      expect(test.connections()).toHaveLength(0)
+    } finally { await test.cleanup() }
+  })
+
   it('requires reconnecting to switch the authenticated account during renewal', async () => {
     const test = await fixture()
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})

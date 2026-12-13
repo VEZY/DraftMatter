@@ -106,15 +106,22 @@ export class PostgresEntitlementService {
     return entitlement
   }
 
-  async assertSeatAvailable(workspaceId: string, database: Queryable = this.pool) {
+  async assertSeatAvailable(workspaceId: string, database: Queryable = this.pool, joiningUserId = '', now = Date.now()) {
     // Invitation tokens are distinct rows. Lock the shared entitlement before
     // counting seats so concurrent acceptances cannot both consume the last one.
     await database.query('SELECT workspace_id FROM draftmatter_entitlements WHERE workspace_id = $1 FOR UPDATE', [workspaceId])
     const entitlement = await this.assertWorkspaceWritable(workspaceId, database)
+    // A reviewer occupies one seat across all their papers. Converting that
+    // access to membership or inviting them on another paper uses the same seat.
     const result = await database.query<{ count: number | string }>(
-      `SELECT COUNT(*) AS count FROM draftmatter_memberships
-       WHERE workspace_id = $1 AND revoked_at IS NULL`,
-      [workspaceId],
+      `SELECT COUNT(*) AS count FROM (
+         SELECT user_id FROM draftmatter_memberships WHERE workspace_id = $1 AND revoked_at IS NULL
+         UNION
+         SELECT r.accepted_by AS user_id FROM draftmatter_project_reviewers r
+         JOIN draftmatter_projects p ON p.workspace_id = r.workspace_id AND p.id = r.project_id
+         WHERE r.workspace_id = $1 AND r.revoked_at IS NULL AND r.access_expires_at > $2 AND p.deleted_at IS NULL
+       ) seats WHERE user_id <> $3`,
+      [workspaceId, new Date(now).toISOString(), joiningUserId],
     )
     if (Number(result.rows[0].count) >= entitlement.seatLimit) {
       throw new WorkspaceAccessError('forbidden', 'This workspace has reached its active seat limit.')

@@ -201,6 +201,16 @@ describe('authenticated Hocuspocus transport', () => {
     )).toBeNull()
   })
 
+  it('keeps an empty paper available for its owner to initialize when a reviewer connects first', () => {
+    const document = new Y.Doc()
+    try {
+      const ownAuthor = updateFrom(document, next => next.getMap('draftmatter:authors').set('guest', { id: 'guest', name: 'Guest' }))
+      expect(commenterUpdateDiagnostic(document, ownAuthor, 'guest')).toBe('protected-state-changed')
+      expect(commenterUpdateDiagnostic(document, portableUpdate(document, '# Paper\n'), 'guest')).toBe('protected-state-changed')
+      expect(commenterUpdateDiagnostic(document, Y.encodeStateAsUpdate(document), 'guest')).toBeNull()
+    } finally { document.destroy() }
+  })
+
   it('permits attributed commenter threads and replies but rejects protected or forged review edits', () => {
     const source = '## Results\n\nCanopy response increased.\n'
     const collaboration = CollaborativeDocument.fromPortableSource(source)

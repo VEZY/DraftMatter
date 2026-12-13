@@ -62,6 +62,7 @@ export async function processAccountErasures(pool: Pool, identity: AccountIdenti
         await client.query("UPDATE draftmatter_closed_identities SET expires_at=CURRENT_TIMESTAMP + interval '1 day' WHERE digest=encode(sha256(convert_to($1,'UTF8')),'hex')",id)
         await client.query("INSERT INTO draftmatter_users(id) VALUES ('deleted-account') ON CONFLICT DO NOTHING")
         await client.query('DELETE FROM draftmatter_invitations WHERE created_by=$1 OR accepted_by=$1 OR lower(email)=lower($2)',[account.id,account.email])
+        await client.query('DELETE FROM draftmatter_project_reviewers WHERE created_by=$1 OR accepted_by=$1 OR lower(email)=lower($2)',[account.id,account.email])
         await client.query('DELETE FROM draftmatter_review_requests WHERE requested_by=$1 OR reviewer_id=$1',id)
         await client.query('UPDATE draftmatter_review_requests SET decided_by=NULL,decision_note=NULL WHERE decided_by=$1',id)
         await client.query("UPDATE draftmatter_notifications SET actor_id='deleted-account' WHERE actor_id=$1",id)
