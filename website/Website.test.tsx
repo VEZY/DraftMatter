@@ -49,7 +49,7 @@ describe('DraftMatter website', () => {
 
     expect(container.querySelector('h1')?.textContent).toBe('Your paper should be as reproducible as your research.')
     expect(container.textContent).toContain('Research writing, with the missing pieces built in.')
-    expect(container.textContent).toContain('DraftMatter brings writing, citations, reproducible results, review, and collaboration into one focused workspace.')
+    expect(container.querySelector('.website-example-calculation code')?.textContent).toBe('11 ÷ 35 × 100 ≈ 31.4%')
     expect(container.querySelector('.home-hero-manuscript-scroll')).not.toBeNull()
     expect(container.querySelectorAll('.home-showcase-tabs [role="tab"]')).toHaveLength(6)
     expect(container.textContent).toContain('The paper remains yours.')
@@ -62,7 +62,7 @@ describe('DraftMatter website', () => {
     const alpha = container.querySelector<HTMLElement>('#alpha')!
     expect(alpha.textContent).toContain('Private alpha · pre-release')
     expect(alpha.textContent).toContain('No DraftMatter account required for local papers')
-    expect(container.querySelector<HTMLAnchorElement>('.home-hero-actions a[href="#download"]')?.textContent).toBe('Download desktop app')
+    expect(container.querySelector<HTMLAnchorElement>('.website-nav a[href="#download"]')?.textContent).toBe('Download desktop app')
     expect(alpha.querySelector<HTMLAnchorElement>('a')?.href).toBe('https://app.draftmatter.eu/?signin=1')
     expect(alpha.textContent).toContain('join the alpha waiting list')
     expect(alpha.textContent).not.toContain('The alpha is being prepared.')
@@ -72,8 +72,9 @@ describe('DraftMatter website', () => {
     expect(tryNow?.href).toBe('https://app.draftmatter.eu/demo')
     expect(tryNow?.classList.contains('home-primary')).toBe(true)
     expect(container.querySelector('.website-example-note')?.textContent).toContain('without an account')
-    expect(container.querySelector('.website-example-note')?.textContent).toContain('available by invitation')
-    expect(container.querySelector<HTMLAnchorElement>('.home-hero-actions a[href="https://app.draftmatter.eu/"]')?.textContent).toBe('Open DraftMatter')
+    expect(container.querySelector('.website-example-note')?.textContent).toContain('reload or close this tab')
+    expect(container.querySelectorAll('a[href="https://app.draftmatter.eu/demo"]')).toHaveLength(1)
+    expect(container.querySelectorAll('.home-hero-actions > *')).toHaveLength(2)
   })
 
   function githubRelease(tag: string, filenames: string[]) {
@@ -152,7 +153,7 @@ describe('DraftMatter website', () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
     await act(async () => root.render(<Website />))
 
-    const action = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('See how it works'))!
+    const action = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Take the guided tour'))!
     await act(async () => action.click())
 
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })

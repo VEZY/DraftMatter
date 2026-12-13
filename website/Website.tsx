@@ -40,12 +40,11 @@ export function Website() {
         </a>
         <nav className="website-nav" aria-label="DraftMatter website">
           {page === 'download' ? <a href="#top">Home</a> : <>
-            <a href="#home-showcase">Product tour</a>
             <a href="#website-principles">Why DraftMatter</a>
+            <a href="#download">Download desktop app</a>
           </>}
-          <a href="#download" aria-current={page === 'download' ? 'page' : undefined}>Downloads</a>
           <a className="website-app-link" href={applicationUrl + '?signin=1'}>Sign in</a>
-          <a className="website-nav-cta" href={exampleUrl}><Icon name="spark" size={16} />Try now</a>
+          {page === 'download' && <a className="website-nav-cta" href={exampleUrl}><Icon name="spark" size={16} />Try now</a>}
         </nav>
       </header>
 
@@ -56,17 +55,18 @@ export function Website() {
             <span className="home-kicker">A calm workspace for rigorous research</span>
             <h1 id="website-title">Your paper should be as <span>reproducible</span> as your research.</h1>
             <p className="home-hero-support">Research writing, with the missing pieces built in.</p>
-            <p className="home-hero-summary">DraftMatter brings writing, citations, reproducible results, review, and collaboration into one focused workspace.</p>
+            <figure className="website-example-calculation">
+              <figcaption>In the example paper, analysts reproduced the results of 11 of 35 articles without help from the authors.</figcaption>
+              <code>11 ÷ 35 × 100 ≈ <strong>{(11 / 35 * 100).toFixed(1)}%</strong></code>
+            </figure>
             <div className="home-hero-actions">
               <a className="home-primary website-alpha-primary" href={exampleUrl}><Icon name="spark" size={16} />Try now</a>
-              <a href={applicationUrl}>Open DraftMatter</a>
               <button className="home-preview-action" onClick={() => scrollTo('home-showcase')}>
-                See how it works
+                Take the guided tour
                 <Icon name="arrowRight" size={17} />
               </button>
-              <a href="#download"><Icon name="download" size={16} />Download desktop app</a>
             </div>
-            <p className="website-example-note">Try writing and citations without an account. Changes stay in this tab and reset when you reload. The hosted alpha is available by invitation.</p>
+            <p className="website-example-note">Try the example without an account. Your edits disappear when you reload or close this tab.</p>
             <ul className="home-hero-proof" aria-label="DraftMatter principles">
               <li><Icon name="check" size={13} />Portable manuscript</li>
               <li><Icon name="check" size={13} />Local computation</li>

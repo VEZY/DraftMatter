@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import axe from 'axe-core'
 
 const features = [
   ['Writing', 'writing', 'Write in a calm, structured editor where the manuscript stays central.'],
@@ -15,23 +16,41 @@ test.describe('signed-out Home landing experience', () => {
     const demo = page.locator('.home-hero-actions').getByRole('link', { name: 'Try now', exact: true })
     await expect(demo).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
     await expect(demo).toBeInViewport()
-    await expect(page.locator('.website-example-note')).toContainText('available by invitation')
-    await expect(page.getByRole('link', { name: 'Open DraftMatter', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/')
+    await expect(page.locator('.website-example-note')).toContainText('reload or close this tab')
+    await expect(page.locator('#alpha')).toContainText('available by invitation')
+    await expect(page.getByRole('link', { name: 'Try now', exact: true })).toHaveCount(1)
     const navigation = page.getByRole('navigation', { name: 'DraftMatter website', exact: true })
     await expect(navigation.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/?signin=1')
-    await expect(navigation.getByRole('link', { name: 'Try now', exact: true })).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
+    await expect(navigation.getByRole('link', { name: 'Download desktop app' })).toBeVisible()
     const desktopScreenshot = test.info().outputPath('website-desktop-entry.png')
     await page.screenshot({ path: desktopScreenshot })
     await test.info().attach('website-desktop-entry', { path: desktopScreenshot, contentType: 'image/png' })
     await page.setViewportSize({ width: 360, height: 640 })
     await expect(demo).toBeInViewport()
     await expect(navigation.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
-    await expect(navigation.getByRole('link', { name: 'Try now', exact: true })).toBeVisible()
+    await expect(navigation.getByRole('link', { name: 'Download desktop app' })).toBeHidden()
+    await expect(page.locator('.website-example-calculation code')).toBeInViewport()
+    await expect(page.getByRole('button', { name: 'Take the guided tour' })).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
     const mobileScreenshot = test.info().outputPath('website-mobile-entry.png')
     await page.screenshot({ path: mobileScreenshot })
     await test.info().attach('website-mobile-entry', { path: mobileScreenshot, contentType: 'image/png' })
   })
+
+  for (const width of [390, 1280]) {
+    test(`checks the website including preview contrast at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto('/')
+      await expect(page.locator('.home-demo-outline')).toBeVisible()
+      await page.addScriptTag({ content: axe.source })
+      const violations = await page.evaluate(async () => {
+        const api = (window as typeof window & { axe: typeof axe }).axe
+        const report = await api.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } })
+        return report.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => [node.target, node.failureSummary]) }))
+      })
+      expect(violations).toEqual([])
+    })
+  }
 
   test('navigates the feature carousel manually with direct selection and circular controls', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -178,7 +197,7 @@ test.describe('signed-out Home landing experience', () => {
     await expect(page.getByText('Research writing, with the missing pieces built in.', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { level: 2, name: 'AI integration, on your terms' })).toBeVisible()
     await expect(page.getByRole('link', { name: /Sign in or create an account/ }).first()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'See how it works' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Take the guided tour' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Download desktop app' })).toHaveAttribute('href', '#download')
 
     const assistantFeature = page.locator('.home-ai-connect')
@@ -239,7 +258,7 @@ test.describe('signed-out Home landing experience', () => {
     expect(paperVisual.paperBorder).toBe('solid')
     expect(paperVisual.abstractBackground).toBe('rgb(255, 255, 255)')
 
-    await page.getByRole('button', { name: 'See how it works' }).click()
+    await page.getByRole('button', { name: 'Take the guided tour' }).click()
     await expect.poll(() => page.evaluate(() => Math.max(
       window.scrollY,
       document.querySelector<HTMLElement>('.home-welcome')?.scrollTop ?? 0,

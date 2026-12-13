@@ -7397,3 +7397,85 @@
   color: #26312c;
 }
 .desktop-handoff-help button { justify-self: end; }
+
+/* The public website uses the same secondary text color even in miniature previews. */
+.website {
+  --preview-secondary: #505e57;
+  --preview-small: .75rem;
+}
+.website .website-nav .website-app-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: .875rem;
+  color: var(--website-accent);
+}
+.website-example-calculation {
+  margin: 1.15rem 0 0;
+  padding-left: 1rem;
+  border-left: 2px solid #99b29e;
+  max-width: 47ch;
+  font-size: .9375rem;
+  line-height: 1.55;
+  color: var(--preview-secondary);
+}
+.website-example-calculation code {
+  display: block;
+  margin-top: .35rem;
+  font: 500 1rem/1.5 ui-monospace, monospace;
+  color: var(--home-ink);
+}
+.website-example-calculation strong {
+  color: var(--website-accent);
+  background: #e3ecdf;
+  border-radius: 4px;
+  padding: .12em .3em;
+}
+.website .home-workspace-demo [data-preview-feature] { opacity: 1; }
+.website .home-demo-outline > span,
+.website .home-demo-outline li:not(.is-current),
+.website .home-demo-outline li small,
+.website .home-demo-affiliations li,
+.website .home-demo-equation::before,
+.website .home-demo-equation small,
+.website .home-demo-section-heading small,
+.website .home-demo-check-summary small,
+.website .home-demo-presence small {
+  color: var(--preview-secondary);
+  font-size: var(--preview-small);
+}
+.website .home-demo-check-summary strong,
+.website .home-demo-presence > span,
+.website .home-demo-outline li.is-current { font-size: var(--preview-small); }
+.website .home-hero-product-preview .home-demo-author-line .home-demo-orcid > span {
+  color: #fff;
+  width: 18px;
+  height: 18px;
+  font-size: .625rem;
+  background: #45621f;
+}
+.website .home-hero-product-preview :is(.home-demo-author-line > strong, .home-demo-orcid, .home-demo-equation),
+.website .home-hero-product-preview .home-demo-paper-view > header > span,
+.website .home-hero-product-preview .home-demo-abstract .home-demo-section-heading h4,
+.website .home-hero-product-preview .home-demo-references li,
+.website .home-hero-product-preview .home-demo-references-heading > span,
+.website .home-hero-product-preview .home-demo-result-bar > span,
+.website .home-hero-product-preview .home-demo-result-tools > span,
+.website .home-hero-product-preview .home-demo-figure figcaption,
+.website .home-hero-product-preview .home-demo-table-title,
+.website .home-hero-product-preview .home-demo-table-wrap table { font-size: var(--preview-small); }
+.website .home-hero-product-preview section > p { font-size: .875rem; line-height: 1.7; }
+.website .home-hero-product-preview .home-demo-equation > span { padding-left: 0; font-size: .9375rem; }
+.website .home-hero-product-preview .home-demo-table-wrap table { overflow-wrap: anywhere; }
+.website .home-hero-product-preview .home-demo-result-bar,
+.website .home-hero-product-preview .home-demo-references-heading { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .website .home-demo-outline ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .website .home-hero-layout { gap: 1.25rem; }
+  .website .website-hero { padding: 1.5rem 0 2.5rem; }
+  .website .website-hero h1 { font-size: clamp(2rem, 9.5vw, 2.875rem); }
+  .website .website-hero :is(.home-hero-support, .home-hero-proof) { display: none; }
+  .website .website-hero .home-hero-actions { gap: .75rem; margin-top: 1.125rem; }
+  .website .website-hero .home-hero-actions > :is(a, button) { flex: 0 0 auto; justify-content: center; }
+  .website .home-hero-product-preview.home-demo-paper { padding: 1.5rem 1.125rem 3rem; }
+}
