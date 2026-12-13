@@ -88,3 +88,13 @@ export function isSyncProjectFilePath(path: string): boolean {
     || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
     || index > 0 && parts[index - 1].toLowerCase() === 'renv' && /^(?:library|cache|staging)$/i.test(part))
 }
+
+/** Skip hidden entries in mixed catalogues. Keep "." and ".." subject to normal path validation. */
+export function hasHiddenPathSegment(path: string) {
+  return path.split('/').some(part => part.startsWith('.') && part !== '.' && part !== '..')
+}
+
+/** Desktop selective sync is narrower than the file API, which can retain older dotfiles. */
+export function isVisibleSyncPath(path: string) {
+  return isSyncProjectFilePath(path) && !hasHiddenPathSegment(path)
+}

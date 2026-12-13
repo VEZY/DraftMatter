@@ -19,6 +19,19 @@ describe('portable project resources for browser collaborators', () => {
     owner.destroy(); browser.destroy()
   })
 
+  it('keeps hidden image paths out of live collaboration and local checkpoints without deleting legacy entries', () => {
+    const doc = new Y.Doc()
+    const hidden = sharedImage('figures/.private/draft.svg', new Uint8Array([1]))
+    expect(() => publishProjectResources(doc, { images: [hidden], citations: [] })).toThrow(/visible project folder/)
+    const resources = doc.getMap(PROJECT_RESOURCES_ROOT)
+    expect(resources.size).toBe(0)
+    resources.set(`image:${hidden.path}`, hidden)
+    publishProjectResources(doc, { images: [], citations: [reference] })
+    expect(readProjectResources(doc)).toEqual({ images: [], citations: [reference] })
+    expect(resources.get(`image:${hidden.path}`)).toEqual(hidden)
+    doc.destroy()
+  })
+
   it('rejects unsafe paths, unsupported media and malformed bibliography records', () => {
     expect(() => sharedImage('../outside.svg', new Uint8Array([1]))).toThrow(/inside the project/)
     expect(() => sharedImage('script.html', new Uint8Array([1]))).toThrow(/supported image/)

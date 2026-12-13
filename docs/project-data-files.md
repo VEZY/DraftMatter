@@ -113,6 +113,9 @@ quota controls.
 
 The former `data/`-only path restriction is replaced by a shared ordinary-file
 policy. Private metadata, credentials, dependency folders and unsafe portable
-paths remain blocked. The desktop automatic-sync transfer limit is 32 MiB; the
-existing manual multipart transport retains its 1 GB project quota and boundaries.
+paths remain blocked. Desktop automatic sync and manual uploads use the same
+8 MiB part size and 1 GB project quota. The desktop client verifies each part
+against its SHA-256 digest. Downloads are assembled in temporary storage and
+the local file is replaced only if it still matches the expected version.
+The 32 MiB preview limit is independent of transfers.
 The server must be upgraded before clients can use selective synchronization.

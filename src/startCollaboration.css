@@ -12,8 +12,8 @@
 }
 
 .start-collaboration-dialog {
-  width: min(650px, 100%);
-  max-height: calc(100vh - 48px);
+  width: min(500px, 100%);
+  max-height: calc(100dvh - 48px);
   padding: 27px;
   box-sizing: border-box;
   border: 1px solid #d6dfda;
@@ -26,7 +26,7 @@
 
 .start-collaboration-dialog > header {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
   gap: 12px;
 }
@@ -43,7 +43,15 @@
 
 .start-collaboration-dialog h1 {
   margin: 0;
-  font: 500 30px/1.2 Georgia, "Times New Roman", serif;
+  font: 500 26px/1.2 Georgia, "Times New Roman", serif;
+}
+
+.sync-draft-name {
+  display: block;
+  margin-top: 4px;
+  color: #53645b;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .start-collaboration-dialog > header > button {
@@ -60,7 +68,9 @@
 .start-collaboration-dialog > p,
 .start-collaboration-existing > p {
   color: #66736c;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 18px 0;
 }
 
 .start-collaboration-fields {
@@ -68,64 +78,88 @@
   gap: 13px;
 }
 
-.start-collaboration-fields label,
-.start-collaboration-fields details label {
+.start-collaboration-fields, .start-collaboration-fields > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.start-collaboration-fields .sync-access {
   display: grid;
-  gap: 6px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.start-collaboration-fields label > span,
-.start-collaboration-fields details label > span {
-  color: #5f6b65;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.start-collaboration-fields input:not([type="checkbox"]),
-.start-collaboration-fields select {
+.sync-access select {
   width: 100%;
   min-height: 40px;
   padding: 8px 10px;
-  box-sizing: border-box;
   border: 1px solid #ccd6d1;
   border-radius: 7px;
   background: white;
   color: #25302c;
   font: inherit;
+  font-weight: 400;
+  text-overflow: ellipsis;
 }
 
-.start-collaboration-fields details,
-.start-collaboration-fields section {
-  padding: 11px 12px;
+.sync-private {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #edf5f0;
+  color: #355e50;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.sync-private svg { flex: none; }
+.sync-private strong { display: block; font-size: 14px; }
+.sync-access + .sync-private { padding: 0; background: none; }
+.start-collaboration-fields .workspace-consent { font-size: 14px; }
+.sync-selection {
   border: 1px solid #dde4e0;
   border-radius: 8px;
-  background: #fafcfb;
+  background: white;
 }
 
-.start-collaboration-fields summary {
-  color: #66736c;
+.sync-selection summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 12px;
   cursor: pointer;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 14px;
+  list-style: none;
 }
-
-.start-collaboration-fields details label {
-  margin-top: 10px;
+.sync-selection summary::-webkit-details-marker { display: none; }
+.sync-selection summary span { color: #50685c; margin-left: auto; font-size: 13px; text-align: right; }
+.sync-selection summary svg { flex: none; }
+.sync-selection[open] summary svg { transform: rotate(180deg); }
+.sync-selection-list {
+  padding: 0 12px;
+  max-height: min(32dvh, 250px);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-.start-collaboration-fields, .start-collaboration-fields > * { min-width: 0; overflow-wrap: anywhere; }
-.start-collaboration-fields .sync-selection { background: white; }
-.start-collaboration-fields .sync-selection summary { color: #355e50; font-size: 13px; }
 .start-collaboration-fields .sync-selection .sync-selection-row {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 10px 0 0;
+  display: grid;
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 500;
   border-top: 1px solid #e1e8e4;
 }
 .sync-selection-row input { accent-color: #3f715e; width: 16px; height: 16px; }
 .sync-selection-row small, .sync-storage small { display: block; color: #647169; font-size: 12px; font-weight: 400; line-height: 1.5; }
 .sync-storage { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.sync-storage > div { display: flex; justify-content: space-between; gap: 8px; color: #53645b; }
+.sync-storage > div span:last-child { font-weight: 400; }
 .sync-storage meter { width: 100%; accent-color: #3f715e; }
 .sync-storage small[role="alert"] { color: #87493c; }
 
@@ -219,14 +253,14 @@
   position: sticky;
   bottom: -27px;
   background: white;
-  padding-bottom: 12px;
+  padding-bottom: 0;
   gap: 10px;
   overflow-wrap: anywhere;
   margin-top: 22px;
   padding-top: 17px;
   border-top: 1px solid #e0e6e3;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 .start-collaboration-dialog > footer button {
@@ -237,9 +271,20 @@
   background: white;
   color: #25302c;
   font: inherit;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+  white-space: normal;
 }
 
+.start-collaboration-dialog > footer .home-primary {
+  background: #376853;
+  border-color: #376853;
+  color: white;
+}
+.start-collaboration-dialog > footer .home-primary:enabled:hover { background: #28523f; }
+.start-collaboration-dialog > footer .home-primary:disabled { opacity: .55; }
+.start-collaboration-dialog summary:focus-visible,
 .start-collaboration-dialog button:focus-visible,
 .start-collaboration-dialog input:focus-visible,
 .start-collaboration-dialog select:focus-visible,
@@ -249,16 +294,13 @@
 }
 
 @media (max-width: 560px) {
-  .start-collaboration-backdrop {
-    padding: 0;
-  }
-
+  .start-collaboration-backdrop { padding: 12px; }
   .start-collaboration-dialog {
-    min-height: 100vh;
-    max-height: 100vh;
-    border: 0;
-    border-radius: 0;
+    max-height: calc(100dvh - 24px);
+    padding: 18px;
   }
-
-  .start-collaboration-dialog { padding: 18px; }
+  .start-collaboration-dialog h1 { font-size: 22px; }
+  .start-collaboration-dialog > header { gap: 8px; }
+  .start-collaboration-icon { width: 34px; height: 34px; }
+  .start-collaboration-dialog > footer { bottom: -18px; }
 }

@@ -241,6 +241,7 @@ export class ProjectFileClient {
     }
     abortIfNeeded(signal)
     onProgress?.({ phase: 'completing', completedBytes, totalBytes: upload.size })
+    abortIfNeeded(signal)
     const completed = validateMetadata(await this.json<ProjectFile>(`/uploads/${encodeURIComponent(uploadId)}/complete`, { method: 'POST', signal }), true)
     if (completed.path !== path || completed.size !== file.size || completed.parts.some((part) => part.sha256 !== existing.get(part.partNumber)?.sha256)) throw new Error('The completed file does not match this upload.')
     return completed

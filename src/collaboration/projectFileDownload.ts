@@ -22,9 +22,12 @@ export interface DownloadDirectory {
   removeEntry(name: string): Promise<void>
 }
 type NativeBridge = Pick<ReturnType<typeof createDesktopHost>, 'available' | 'beginProjectFileDownload' | 'writeProjectFileDownloadPart' | 'saveProjectFileDownload' | 'cancelProjectFileDownload'>
+  & Partial<Pick<ReturnType<typeof createDesktopHost>, 'writeProjectFileDownloadBytes'>>
 /** Dependency seam exercises disk handles and native IPC without granting a browser host access. */
 export interface ProjectFileDownloadDependencies {
   desktop?: NativeBridge | null
+  /** Native synchronization commits through its CAS journal rather than a Save dialog. */
+  install?: (operation: ProjectFileDownloadOperation, spec: ProjectFileDownloadSpec) => Promise<void>
   getDirectory?: (() => Promise<DownloadDirectory>) | null
   saveBlob?: (file: Blob, filename: string) => void
 }
@@ -177,7 +180,7 @@ function bufferedBackend(file: ProjectFile, spec: ProjectFileDownloadSpec, signa
     async finish() { abort(signal); save(new Blob(parts, { type: file.mediaType || 'application/octet-stream' }), spec.filename); return 'download-started' },
   }
 }
-function nativeBackend(host: NativeBridge, spec: ProjectFileDownloadSpec, signal: AbortSignal): Backend {
+function nativeBackend(host: NativeBridge, spec: ProjectFileDownloadSpec, signal: AbortSignal, install?: ProjectFileDownloadDependencies['install']): Backend {
   let operation: ProjectFileDownloadOperation | undefined
   const cancel = () => { if (operation) void host.cancelProjectFileDownload(operation.operationId).catch(() => {}) }
   return {
@@ -188,8 +191,19 @@ function nativeBackend(host: NativeBridge, spec: ProjectFileDownloadSpec, signal
       if (signal.aborted) { cancel(); abort(signal) }
       return new Set(result.completedParts)
     },
-    async put(part, bytes) { abort(signal); await host.writeProjectFileDownloadPart({ ...operation!, partNumber: part.partNumber, bytes: Array.from(bytes) }); abort(signal) },
-    async finish() { abort(signal); const result = await host.saveProjectFileDownload(operation!); abort(signal); return result ? 'saved' : 'cancelled' },
+    async put(part, bytes) {
+      abort(signal)
+      if (host.writeProjectFileDownloadBytes) await host.writeProjectFileDownloadBytes(operation!, part.partNumber, bytes)
+      else await host.writeProjectFileDownloadPart({ ...operation!, partNumber: part.partNumber, bytes: Array.from(bytes) })
+      abort(signal)
+    },
+    async finish() {
+      abort(signal)
+      if (install) { await install(operation!, spec); return 'saved' }
+      const result = await host.saveProjectFileDownload(operation!)
+      abort(signal)
+      return result ? 'saved' : 'cancelled'
+    },
     async dispose() { signal.removeEventListener('abort', cancel); if (operation) await host.cancelProjectFileDownload(operation.operationId).catch(() => {}) },
   }
 }
@@ -200,12 +214,13 @@ export async function downloadProjectFile(options: ProjectFileDownloadOptions, d
   let backend: Backend | undefined; let resumedParts = 0
   try {
     abort(signal); validate(file, scopeKey)
-    const cacheKey = await sha256(new TextEncoder().encode(JSON.stringify({ scopeKey, id: file.id, path: file.path, size: file.size, mediaType: file.mediaType, createdAt: file.createdAt, createdBy: file.createdBy, chunkSize: file.chunkSize, parts: file.parts.map(({ partNumber, size, sha256 }) => ({ partNumber, size, sha256 })) })))
+    const cacheKey = await sha256(new TextEncoder().encode(JSON.stringify({ scopeKey, ...(dependencies.install ? { sync: true } : {}), id: file.id, path: file.path, size: file.size, mediaType: file.mediaType, createdAt: file.createdAt, createdBy: file.createdBy, chunkSize: file.chunkSize, parts: file.parts.map(({ partNumber, size, sha256 }) => ({ partNumber, size, sha256 })) })))
     abort(signal)
     const spec: ProjectFileDownloadSpec = { cacheKey, filename: filename(file.path), size: file.size, chunkSize: file.chunkSize, parts: file.parts.map(({ partNumber, size, sha256 }) => ({ partNumber, size, sha256 })) }
     const desktop = dependencies.desktop === undefined ? createDesktopHost() : dependencies.desktop
     const save = dependencies.saveBlob ?? browserSave
-    if (desktop?.available) backend = nativeBackend(desktop, spec, signal)
+    if (desktop?.available) backend = nativeBackend(desktop, spec, signal, dependencies.install)
+    else if (dependencies.install) throw new Error('Synchronizing to a local folder requires the desktop application.')
     else {
       const storage = typeof navigator === 'undefined' ? undefined : navigator.storage
       const getDirectory = dependencies.getDirectory === undefined ? storage?.getDirectory?.bind(storage) as (() => Promise<DownloadDirectory>) | undefined : dependencies.getDirectory

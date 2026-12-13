@@ -1,5 +1,6 @@
 import type * as Y from 'yjs'
 import type { CitationRecord } from '../types'
+import { hasHiddenPathSegment } from '../collaboration/projectFiles'
 import { normalizeProjectRelativePath } from '../projectPaths'
 
 export const PROJECT_RESOURCES_ROOT = 'draftmatter:resources'
@@ -76,8 +77,10 @@ export function readProjectResources(document: Y.Doc): ProjectResources {
   const images: SharedProjectImage[] = []
   const citations: CitationRecord[] = []
   for (const value of document.getMap<SharedProjectResource>(PROJECT_RESOURCES_ROOT).values()) {
-    if (value.kind === 'image') images.push(value)
-    else citations.push(value.record)
+    if (value.kind === 'image') {
+      // Keep older documents readable without copying hidden images into local checkpoints.
+      if (!hasHiddenPathSegment(value.path)) images.push(value)
+    } else citations.push(value.record)
   }
   return { images: images.sort((a, b) => a.path.localeCompare(b.path)), citations: citations.sort((a, b) => a.citekey.localeCompare(b.citekey)) }
 }
@@ -85,7 +88,10 @@ export function readProjectResources(document: Y.Doc): ProjectResources {
 /** Publish each keyed resource independently, retaining resources contributed by peers. */
 export function publishProjectResources(document: Y.Doc, resources: ProjectResources) {
   const proposed = new Map<string, SharedProjectResource>()
-  for (const image of resources.images) proposed.set(`image:${image.path}`, image)
+  for (const image of resources.images) {
+    if (hasHiddenPathSegment(image.path)) throw new Error('Move the figure to a visible project folder before sharing it.')
+    proposed.set(`image:${image.path}`, image)
+  }
   for (const record of resources.citations) proposed.set(`citation:${record.citekey}`, { kind: 'citation', record: JSON.parse(JSON.stringify(record)) as CitationRecord })
   for (const [key, value] of proposed) if (!validResource(key, value)) throw new Error('The project contains an unsupported shared resource.')
   const map = document.getMap<SharedProjectResource>(PROJECT_RESOURCES_ROOT)

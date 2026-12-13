@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub const MAX_SYNC_FILE_BYTES: u64 = 32 * 1024 * 1024;
+use crate::project_file_download::{CHUNK_BYTES, MAX_FILE_BYTES as MAX_SYNC_FILE_BYTES};
+const MAX_BUFFERED_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_PATHS: usize = 1000;
 
@@ -69,6 +70,7 @@ pub struct ProjectSyncFileSnapshot {
     pub hash: Option<String>,
     pub modified_ms: Option<u64>,
     pub too_large: bool,
+    pub part_hashes: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -265,7 +267,7 @@ fn state_relative(scope: &ProjectSyncScope) -> Result<String, HostError> {
     ))
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, HostError> {
+fn open_bounded(path: &Path, limit: u64) -> Result<Option<fs::File>, HostError> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -286,9 +288,16 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, HostError> {
     let file = options.open(path)?;
     if file.metadata()?.len() > limit {
         return Err(HostError::UnsupportedFile(
-            "This file exceeds the 32 MiB selective synchronization transfer limit.".into(),
+            "This file exceeds the requested synchronization read limit.".into(),
         ));
     }
+    Ok(Some(file))
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, HostError> {
+    let Some(file) = open_bounded(path, limit)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
@@ -297,6 +306,141 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, HostError> {
         ));
     }
     Ok(Some(bytes))
+}
+
+#[derive(Clone)]
+struct Fingerprint {
+    bytes: u64,
+    hash: String,
+    modified_ms: u64,
+    part_hashes: Vec<String>,
+}
+
+fn file_changed() -> HostError {
+    HostError::Conflict("The local file changed during synchronization. Refresh and retry.".into())
+}
+
+// The whole-file hash is the existing CAS token. Individual part digests also
+// let us compare a server manifest and verify later random reads on resume.
+fn fingerprint(path: &Path, include_parts: bool) -> Result<Option<Fingerprint>, HostError> {
+    let Some(mut file) = open_bounded(path, MAX_SYNC_FILE_BYTES)? else {
+        return Ok(None);
+    };
+    let metadata = file.metadata()?;
+    let mut remaining = metadata.len();
+    let mut part_hashes = Vec::new();
+    let mut whole = Sha256::new();
+    let mut buffer = vec![0; remaining.min(CHUNK_BYTES) as usize];
+    while remaining > 0 {
+        let count = remaining.min(CHUNK_BYTES) as usize;
+        file.read_exact(&mut buffer[..count])?;
+        whole.update(&buffer[..count]);
+        if include_parts && metadata.len() > CHUNK_BYTES {
+            part_hashes.push(format!("{:x}", Sha256::digest(&buffer[..count])));
+        }
+        remaining -= count as u64;
+    }
+    let after = file.metadata()?;
+    if metadata.len() != after.len() || metadata.modified().ok() != after.modified().ok() {
+        return Err(file_changed());
+    }
+    let hex = format!("{:x}", whole.finalize());
+    if include_parts && metadata.len() > 0 && metadata.len() <= CHUNK_BYTES {
+        part_hashes.push(hex.clone());
+    }
+    Ok(Some(Fingerprint {
+        bytes: metadata.len(),
+        hash: format!("sha256:{hex}"),
+        modified_ms: modified_ms(&metadata),
+        part_hashes,
+    }))
+}
+
+// Polling the same large data set every ten seconds should not continuously
+// reread it. Only use this bounded cache for inspection. Each actual part read
+// and each CAS (including the moved original) always verifies the bytes again.
+fn inspection_fingerprint(
+    path: &Path,
+    metadata: &fs::Metadata,
+) -> Result<Option<Fingerprint>, HostError> {
+    #[cfg(unix)]
+    if metadata.len() > MAX_BUFFERED_BYTES {
+        use std::{os::unix::fs::MetadataExt, sync::Mutex};
+        // Include ctime and the inode to catch same-size edits with restored
+        // modification times and replacements by an editor or sync service.
+        type Stamp = (u64, u64, u64, i64, i64, i64, i64);
+        fn stamp(m: &fs::Metadata) -> Stamp {
+            (
+                m.dev(),
+                m.ino(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.ctime(),
+                m.ctime_nsec(),
+            )
+        }
+        static CACHE: Mutex<BTreeMap<PathBuf, (Stamp, Fingerprint)>> = Mutex::new(BTreeMap::new());
+        let before = stamp(metadata);
+        if let Ok(cache) = CACHE.lock() {
+            if let Some((key, content)) = cache.get(path) {
+                if *key == before {
+                    return Ok(Some(content.clone()));
+                }
+            }
+        }
+        let result = fingerprint(path, true)?;
+        if let Some(content) = &result {
+            if stamp(&fs::symlink_metadata(path)?) != before {
+                return Err(file_changed());
+            }
+            if let Ok(mut cache) = CACHE.lock() {
+                if cache.len() >= 64 {
+                    cache.pop_first();
+                }
+                cache.insert(path.to_owned(), (before, content.clone()));
+            }
+        }
+        return Ok(result);
+    }
+    #[cfg(not(unix))]
+    let _ = metadata;
+    fingerprint(path, true)
+}
+
+fn read_part_impl(
+    raw_root: &str,
+    relative: &str,
+    size: u64,
+    expected_modified: u64,
+    part_number: u32,
+    sha256: &str,
+) -> Result<Vec<u8>, HostError> {
+    let offset = u64::from(part_number.saturating_sub(1)) * CHUNK_BYTES;
+    if size > MAX_SYNC_FILE_BYTES
+        || part_number == 0
+        || offset >= size
+        || !valid_hash(&format!("sha256:{sha256}"))
+    {
+        return Err(HostError::InvalidProject(
+            "Invalid synchronization part or hash.".into(),
+        ));
+    }
+    let root = canonical_root(raw_root)?;
+    let _guard = project_guard(&root)?;
+    let path = checked_path(&root, &sync_relative(relative)?, false)?;
+    let mut file = open_bounded(&path, MAX_SYNC_FILE_BYTES)?.ok_or_else(file_changed)?;
+    let metadata = file.metadata()?;
+    if metadata.len() != size || modified_ms(&metadata) != expected_modified {
+        return Err(file_changed());
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; (size - offset).min(CHUNK_BYTES) as usize];
+    file.read_exact(&mut bytes)?;
+    if format!("{:x}", Sha256::digest(&bytes)) != sha256 {
+        return Err(file_changed());
+    }
+    Ok(bytes)
 }
 
 fn read_state_locked(
@@ -374,7 +518,9 @@ fn inspect_files_impl(
         ));
     }
     let root = canonical_root(raw_root)?;
-    let _guard = project_guard(&root)?;
+    // Finish interrupted transactions before inspection, then let editor saves
+    // proceed during potentially long reads. Actual writes always revalidate.
+    drop(project_guard(&root)?);
     let mut result = Vec::with_capacity(paths.len());
     for relative in paths {
         let path = checked_path(&root, &sync_relative(relative)?, false)?;
@@ -387,6 +533,7 @@ fn inspect_files_impl(
                     hash: None,
                     modified_ms: None,
                     too_large: false,
+                    part_hashes: Vec::new(),
                 });
                 continue;
             }
@@ -399,31 +546,27 @@ fn inspect_files_impl(
             )));
         }
         let too_large = metadata.len() > MAX_SYNC_FILE_BYTES;
-        let bytes = if too_large {
+        let content = if too_large {
             None
         } else {
-            read_bounded(&path, MAX_SYNC_FILE_BYTES)?
+            inspection_fingerprint(&path, &metadata)?
         };
-        if !too_large && bytes.is_none() {
-            result.push(ProjectSyncFileSnapshot {
-                path: relative.clone(),
-                exists: false,
-                bytes: 0,
-                hash: None,
-                modified_ms: None,
-                too_large: false,
-            });
-            continue;
-        }
+        let exists = too_large || content.is_some();
         result.push(ProjectSyncFileSnapshot {
             path: relative.clone(),
-            exists: true,
-            bytes: bytes
+            exists,
+            bytes: content
                 .as_ref()
-                .map_or(metadata.len(), |bytes| bytes.len() as u64),
-            hash: bytes.as_ref().map(|bytes| hash(bytes)),
-            modified_ms: Some(modified_ms(&metadata)),
+                .map_or(if too_large { metadata.len() } else { 0 }, |file| {
+                    file.bytes
+                }),
+            hash: content.as_ref().map(|file| file.hash.clone()),
+            modified_ms: content
+                .as_ref()
+                .map(|file| file.modified_ms)
+                .or_else(|| too_large.then(|| modified_ms(&metadata))),
             too_large,
+            part_hashes: content.map_or_else(Vec::new, |file| file.part_hashes),
         });
     }
     Ok(result)
@@ -438,7 +581,7 @@ fn read_file_impl(
     let root = canonical_root(raw_root)?;
     let _guard = project_guard(&root)?;
     let path = checked_path(&root, &sync_relative(relative)?, false)?;
-    let bytes = read_bounded(&path, MAX_SYNC_FILE_BYTES)?.ok_or_else(|| {
+    let bytes = read_bounded(&path, MAX_BUFFERED_BYTES)?.ok_or_else(|| {
         HostError::Conflict(format!(
             "{relative} disappeared before upload. Refresh before synchronizing."
         ))
@@ -478,17 +621,36 @@ fn conflict_message(relative: &str, recovery: Option<&str>) -> HostError {
     HostError::Conflict(format!("{relative} changed while synchronization was applying. No concurrent file was overwritten.{}", recovery.map(|path| format!(" The previous local version is retained at {path}. ")).unwrap_or_default()))
 }
 
-fn restore_absent(original: &Path, target: &Path) -> Result<(), HostError> {
-    let bytes = read_bounded(original, MAX_SYNC_FILE_BYTES)?.ok_or_else(|| {
+fn stage_copy(original: &Path, staged: &Path) -> Result<(), HostError> {
+    let mut input = open_bounded(original, u64::MAX)?.ok_or_else(|| {
         HostError::InvalidProject("The preserved synchronization original is missing.".into())
     })?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(staged)?;
+    let size = input.metadata()?.len();
+    if std::io::copy(&mut input.by_ref().take(size), &mut output)? != size
+        || input.metadata()?.len() != size
+    {
+        return Err(file_changed());
+    }
+    output.sync_all()?;
+    Ok(())
+}
+
+fn restore_absent(original: &Path, target: &Path) -> Result<(), HostError> {
     // A restored working file must have its own inode: an IDE's later in-place
     // save must not mutate the retained recovery version through a hard link.
     let staged = original
         .parent()
         .unwrap()
         .join(format!("restore-{}.bin", Uuid::new_v4()));
-    write_atomic(&staged, &bytes, false)?;
+    stage_copy(original, &staged)?;
     let result = match fs::hard_link(&staged, target) {
         Ok(()) => project_transactions::sync_directory(target.parent().unwrap()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
@@ -577,40 +739,87 @@ fn apply_file_with_hooks(
     before_move: impl FnOnce(&Path),
     before_install: impl FnOnce(&Path),
 ) -> Result<ApplyProjectSyncFileResult, HostError> {
-    if request.bytes.len() as u64 > MAX_SYNC_FILE_BYTES {
-        return Err(HostError::UnsupportedFile("Selective synchronization currently transfers files up to 32 MiB. Use a separate download for larger files.".into()));
+    if request.bytes.len() as u64 > MAX_BUFFERED_BYTES {
+        return Err(HostError::UnsupportedFile(
+            "Use a chunked transfer for this file.".into(),
+        ));
     }
-    validate_hash(request.expected_hash.as_deref())?;
-    let root = canonical_root(&request.root)?;
-    let _guard = project_guard(&root)?;
-    let relative = slash_path(&sync_relative(&request.path)?);
+    apply_staged(
+        &request.root,
+        &request.path,
+        request.expected_hash,
+        |_, staged| {
+            write_atomic(staged, &request.bytes, false)?;
+            Ok((request.bytes.len() as u64, hash(&request.bytes)))
+        },
+        fail_after_move,
+        before_move,
+        before_install,
+    )
+}
+
+// The same recovery journal and no-clobber publication protect small byte
+// writes, streamed downloads, and conflict copies.
+pub(super) fn apply_staged(
+    raw_root: &str,
+    path: &str,
+    expected_hash: Option<String>,
+    stage: impl FnOnce(&Path, &Path) -> Result<(u64, String), HostError>,
+    fail_after_move: bool,
+    before_move: impl FnOnce(&Path),
+    before_install: impl FnOnce(&Path),
+) -> Result<ApplyProjectSyncFileResult, HostError> {
+    validate_hash(expected_hash.as_deref())?;
+    let root = canonical_root(raw_root)?;
+    drop(project_guard(&root)?);
+    let relative = slash_path(&sync_relative(path)?);
     let target = checked_path(&root, &sync_relative(&relative)?, false)?;
-    let previous = read_bounded(&target, MAX_SYNC_FILE_BYTES)?;
-    if previous.as_ref().map(|bytes| hash(bytes)) != request.expected_hash {
+    if target.try_exists()? != expected_hash.is_some() {
         return Err(conflict_message(&relative, None));
-    }
-    let incoming_hash = hash(&request.bytes);
-    if request.expected_hash.as_ref() == Some(&incoming_hash) {
-        return Ok(ApplyProjectSyncFileResult {
-            path: relative,
-            bytes: request.bytes.len() as u64,
-            hash: incoming_hash,
-            recovery_path: None,
-        });
     }
     let id = Uuid::new_v4().to_string();
     let staged_relative = format!(".draftmatter/sync-staging/{id}.bin");
-    let recovery_relative = previous
+    let recovery_relative = expected_hash
         .as_ref()
         .map(|_| format!(".draftmatter/sync-recovery/{id}.original"));
     let journal_relative = format!(".draftmatter/sync-journal/{id}.json");
     let staged = checked_path(&root, &safe_relative(&staged_relative)?, false)?;
     let journal_path = checked_path(&root, &safe_relative(&journal_relative)?, false)?;
-    write_atomic(&staged, &request.bytes, false)?;
+    fs::create_dir_all(staged.parent().unwrap())?;
+    checked_path(&root, &safe_relative(&staged_relative)?, false)?;
+    // Build the private, uniquely named file before entering the publication
+    // critical section. Its bytes cannot appear in the project until journaled.
+    let prepare = || {
+        let (size, incoming_hash) = stage(&root, &staged)?;
+        let previous = fingerprint(&target, false)?;
+        if previous.as_ref().map(|file| &file.hash) != expected_hash.as_ref() {
+            return Err(conflict_message(&relative, None));
+        }
+        let guard = project_guard(&root)?;
+        checked_path(&root, &sync_relative(&relative)?, false)?;
+        checked_path(&root, &safe_relative(&staged_relative)?, false)?;
+        checked_path(&root, &safe_relative(&journal_relative)?, false)?;
+        Ok((size, incoming_hash, guard))
+    };
+    let (size, incoming_hash, _guard) = prepare().inspect_err(|_| {
+        if let Ok(path) = checked_path(&root, &PathBuf::from(&staged_relative), false) {
+            let _ = fs::remove_file(path);
+        }
+    })?;
+    if expected_hash.as_ref() == Some(&incoming_hash) {
+        fs::remove_file(&staged)?;
+        return Ok(ApplyProjectSyncFileResult {
+            path: relative,
+            bytes: size,
+            hash: incoming_hash,
+            recovery_path: None,
+        });
+    }
+    project_transactions::sync_directory(staged.parent().unwrap())?;
     let journal = ApplyJournal {
         schema_version: 1,
         target: relative.clone(),
-        expected_hash: request.expected_hash.clone(),
+        expected_hash: expected_hash.clone(),
         incoming_hash: incoming_hash.clone(),
         original: recovery_relative.clone(),
         staged: staged_relative,
@@ -628,15 +837,21 @@ fn apply_file_with_hooks(
         fs::rename(&target, &original)?;
         project_transactions::sync_directory(target.parent().unwrap())?;
         project_transactions::sync_directory(original.parent().unwrap())?;
-        let moved = read_bounded(&original, MAX_SYNC_FILE_BYTES)?;
-        if let Some(bytes) = &moved {
+        let moved = match fingerprint(&original, false) {
+            Ok(moved) => moved,
+            Err(error) => {
+                restore_absent(&original, &target)?;
+                return Err(error);
+            }
+        };
+        if let Some(file) = &moved {
             let receipt = serde_json::json!({
                 "schemaVersion": 1,
                 "path": relative,
                 "originalPath": recovery_relative,
-                "originalHash": hash(bytes),
+                "originalHash": file.hash,
                 "incomingHash": incoming_hash,
-                "bytes": bytes.len(),
+                "bytes": file.bytes,
                 "createdAtMs": crate::now_millis(),
             });
             write_atomic(
@@ -646,7 +861,7 @@ fn apply_file_with_hooks(
                 false,
             )?;
         }
-        if moved.as_ref().map(|bytes| hash(bytes)) != request.expected_hash {
+        if moved.as_ref().map(|file| &file.hash) != expected_hash.as_ref() {
             restore_absent(&original, &target)?;
             return Err(conflict_message(&relative, Some(recovery_relative)));
         }
@@ -675,7 +890,7 @@ fn apply_file_with_hooks(
     project_transactions::sync_directory(journal_path.parent().unwrap())?;
     Ok(ApplyProjectSyncFileResult {
         path: relative,
-        bytes: request.bytes.len() as u64,
+        bytes: size,
         hash: incoming_hash,
         recovery_path: recovery_relative,
     })
@@ -707,6 +922,56 @@ pub async fn inspect_project_sync_files(
         .await
         .map_err(|error| HostError::Io(error.to_string()))?
 }
+#[tauri::command]
+pub async fn read_project_sync_part(
+    root: String,
+    path: String,
+    size: u64,
+    modified_ms: u64,
+    part_number: u32,
+    sha256: String,
+) -> Result<tauri::ipc::Response, HostError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_part_impl(&root, &path, size, modified_ms, part_number, &sha256)
+    })
+    .await
+    .map_err(|error| HostError::Io(error.to_string()))?
+    .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub async fn copy_project_sync_file(
+    root: String,
+    path: String,
+    expected_hash: String,
+    destination: String,
+) -> Result<ApplyProjectSyncFileResult, HostError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        apply_staged(
+            &root,
+            &destination,
+            None,
+            |root, staged| {
+                let source = checked_path(root, &sync_relative(&path)?, false)?;
+                if fs::symlink_metadata(&source)?.len() > MAX_SYNC_FILE_BYTES {
+                    return Err(file_changed());
+                }
+                stage_copy(&source, staged)?;
+                let info = fingerprint(staged, false)?.ok_or_else(file_changed)?;
+                if info.hash != expected_hash {
+                    return Err(file_changed());
+                }
+                Ok((info.bytes, info.hash))
+            },
+            false,
+            |_| {},
+            |_| {},
+        )
+    })
+    .await
+    .map_err(|error| HostError::Io(error.to_string()))?
+}
+
 #[tauri::command]
 pub async fn read_project_sync_file(
     root: String,
@@ -748,6 +1013,78 @@ mod tests {
             bytes: incoming.to_vec(),
             expected_hash: expected.map(hash),
         }
+    }
+
+    #[test]
+    fn an_editor_save_while_staging_wins_before_the_publish_journal() {
+        let project = tempdir().unwrap();
+        let base = project.path().to_str().unwrap();
+        let target = project.path().join("notes.csv");
+        fs::write(&target, b"old").unwrap();
+        let result = apply_staged(
+            base,
+            "notes.csv",
+            Some(hash(b"old")),
+            |_, staged| {
+                fs::write(staged, b"incoming")?;
+                fs::write(&target, b"external save")?;
+                Ok((8, hash(b"incoming")))
+            },
+            false,
+            |_| panic!("the changed destination must not move"),
+            |_| {},
+        );
+        assert!(matches!(result, Err(HostError::Conflict(_))));
+        assert_eq!(fs::read(target).unwrap(), b"external save");
+        assert_eq!(
+            fs::read_dir(project.path().join(".draftmatter/sync-staging"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn large_subfolder_snapshots_support_verified_random_reads_and_detect_edits() {
+        let root = tempdir().unwrap();
+        let base = root.path().to_str().unwrap();
+        let path = "data/measurements.bin";
+        let size = 4 * CHUNK_BYTES + 19;
+        fs::create_dir(root.path().join("data")).unwrap();
+        let target = root.path().join(path);
+        fs::File::create(&target).unwrap().set_len(size).unwrap();
+        let files = inspect_files_impl(base, &[path.into()]).unwrap();
+        let file = &files[0];
+        assert!(!file.too_large);
+        assert!(file.exists);
+        assert_eq!(file.bytes, size);
+        assert_eq!(file.part_hashes.len(), 5);
+        let modified = file.modified_ms.unwrap();
+        let part =
+            |number, modified, sha: &str| read_part_impl(base, path, size, modified, number, sha);
+        assert_eq!(
+            part(5, modified, &file.part_hashes[4]).unwrap(),
+            vec![0; 19]
+        );
+        assert_eq!(
+            part(2, modified, &file.part_hashes[1]).unwrap().len() as u64,
+            CHUNK_BYTES
+        );
+        assert!(part(1, modified + 1, &file.part_hashes[0]).is_err());
+        assert!(part(6, modified, &file.part_hashes[0]).is_err());
+        assert!(part(0, modified, &file.part_hashes[0]).is_err());
+        assert!(read_file_impl(base, path, file.hash.as_deref().unwrap()).is_err());
+        let mut changed = OpenOptions::new().write(true).open(&target).unwrap();
+        changed.seek(SeekFrom::Start(size - 1)).unwrap();
+        std::io::Write::write_all(&mut changed, &[9]).unwrap();
+        let updated = modified_ms(&changed.metadata().unwrap());
+        assert!(matches!(
+            part(5, updated, &file.part_hashes[4]),
+            Err(HostError::Conflict(_))
+        ));
+        let refreshed = inspect_files_impl(base, &[path.into()]).unwrap();
+        assert_ne!(refreshed[0].hash, file.hash);
+        assert_ne!(refreshed[0].part_hashes[4], file.part_hashes[4]);
     }
 
     #[test]

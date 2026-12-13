@@ -79,6 +79,7 @@ export function useProjectSynchronization(options: ProjectSynchronizationOptions
       scope: { serviceUrl: link.serviceUrl, workspaceId: service.workspace.id, projectId: service.projectId },
       manuscriptPath: path,
       host: desktopHost,
+      chunkHost: desktopHost,
       remote,
       canUpload,
       getDefaultPaths: (files) => { requireCurrent(); return defaultTrackedSyncPaths({

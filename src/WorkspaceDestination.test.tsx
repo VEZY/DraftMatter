@@ -17,6 +17,33 @@ vi.mock('./collaboration/sessionContext', () => ({
 afterEach(() => { vi.resetAllMocks() })
 
 describe('private workspace creation', () => {
+  it('syncs privately without typing IDs, even with an existing workspace of the same name', async () => {
+    ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    let destination: ReturnType<typeof useWorkspaceDestination>
+    function Form() {
+      destination = useWorkspaceDestination(true, 'Équipe A', 'sync')
+      return destination.fields(false)
+    }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<Form />))
+    expect(container.querySelector('select')?.selectedOptions[0].textContent).toBe('Only you')
+    expect(container.querySelector('input, details')).toBeNull()
+    expect(container.textContent).not.toContain('equipe-a')
+    client.createWorkspace.mockImplementation(async request => request)
+    client.createProject.mockImplementation(async (workspaceId, request) => ({ ...request, workspaceId, createdAt: '2026-01-01' }))
+    const created = await destination!.createProject()
+    expect(created.workspaceId).not.toBe('equipe-a')
+    expect(client.createWorkspace).toHaveBeenCalledWith({ id: created.workspaceId, name: 'Équipe A' })
+    expect(created).toMatchObject({ id: expect.stringMatching(/^draft-[a-f0-9-]{36}$/), name: 'Équipe A' })
+    client.listMembers.mockResolvedValue([{ userId: 'ada', role: 'owner' }])
+    client.listProjects.mockResolvedValue([created])
+    expect(await destination!.createProject()).toEqual(created)
+    expect(client.createWorkspace).toHaveBeenCalledTimes(1)
+    expect(client.createProject).toHaveBeenCalledTimes(1)
+    await act(async () => root.unmount())
+  })
+
   it.each([['Equipe-A', 'equipe-a'], ['456', 'manuscript']])('creates a separate destination for %s and resumes only its confirmed creation', async (name, existingId) => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     let destination: ReturnType<typeof useWorkspaceDestination>

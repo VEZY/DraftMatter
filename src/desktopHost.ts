@@ -246,6 +246,7 @@ export interface ProjectSyncFileSnapshot {
   hash: string | null
   modifiedMs: number | null
   tooLarge: boolean
+  partHashes?: string[]
 }
 
 export interface ProjectSyncFileBytes {
@@ -738,6 +739,7 @@ export function createDesktopHost(
   invokeBridge: InvokeBridge = invoke,
   pickPath: SinglePathPicker = open,
   available = isTauri(),
+  invokeBinary: typeof invoke = invoke,
 ) {
   const executionUnavailable = () => Promise.reject<never>({
     kind: 'integration',
@@ -847,6 +849,15 @@ export function createDesktopHost(
     inspectProjectSyncFiles(root: string, paths: string[]) {
       return invokeBridge<ProjectSyncFileSnapshot[]>('inspect_project_sync_files', { root, paths })
     },
+    async readProjectSyncPart(root: string, path: string, size: number, modifiedMs: number, partNumber: number, sha256: string) {
+      return new Uint8Array(await invokeBridge<ArrayBuffer>('read_project_sync_part', { root, path, size, modifiedMs, partNumber, sha256 }))
+    },
+    applyProjectSyncDownload(request: { root: string; path: string; expectedHash: string | null; operation: ProjectFileDownloadOperation; spec: ProjectFileDownloadSpec }) {
+      return invokeBridge<ApplyProjectSyncFileResult>('apply_project_sync_download', { request })
+    },
+    copyProjectSyncFile(root: string, path: string, expectedHash: string, destination: string) {
+      return invokeBridge<ApplyProjectSyncFileResult>('copy_project_sync_file', { root, path, expectedHash, destination })
+    },
     readProjectSyncFile(root: string, path: string, expectedHash: string) {
       return invokeBridge<ProjectSyncFileBytes>('read_project_sync_file', { root, path, expectedHash })
     },
@@ -878,6 +889,11 @@ export function createDesktopHost(
     },
     beginProjectFileDownload(request: ProjectFileDownloadSpec) {
       return available ? invokeBridge<ProjectFileDownloadStarted>('begin_project_file_download', { request }) : projectDownloadUnavailable()
+    },
+    writeProjectFileDownloadBytes(operation: ProjectFileDownloadOperation, partNumber: number, bytes: Uint8Array) {
+      return available ? invokeBinary<void>('write_project_file_download_bytes', bytes, {
+        headers: { 'x-download-key': operation.cacheKey, 'x-download-operation': operation.operationId, 'x-download-part': String(partNumber) },
+      }) : projectDownloadUnavailable()
     },
     writeProjectFileDownloadPart(request: ProjectFileDownloadOperation & { partNumber: number; bytes: number[] }) {
       return available ? invokeBridge<void>('write_project_file_download_part', { request }) : projectDownloadUnavailable()

@@ -218,9 +218,10 @@ function ProjectFilesWorkspaceSession({
     const row = syncRows.get(path)
     if (!row || !synchronization?.active) return null
     const oversized = Math.max(size ?? 0, row.local?.bytes ?? 0, row.remote?.size ?? 0) > MAX_SELECTIVE_SYNC_FILE_BYTES
-    const exceedsQuota = quota && (!row.remote || row.remote.deleted) && size !== undefined && size > quota.limitBytes - occupied
+    const reserved = remoteCatalogue?.uploads.some(upload => upload.path === path && upload.size === size && upload.expectedVersionId === (row.remote?.versionId ?? null))
+    const exceedsQuota = !reserved && quota && (!row.remote || row.remote.deleted) && size !== undefined && size > quota.limitBytes - occupied
     const blocked = !row.tracked && (oversized || exceedsQuota)
-    const label = blocked ? oversized ? 'Exceeds the 32 MiB sync limit' : 'Insufficient project storage'
+    const label = blocked ? oversized ? 'Exceeds the 1 GB project storage limit' : 'Insufficient project storage'
       : row.tracked ? 'Stop syncing' : 'Sync online'
     const state = row.state === 'untracked' ? 'Local selection off' : row.state === 'error' ? 'Needs attention' : selectiveSyncStateLabels[row.state]
     return <button type="button" className="file-sync-toggle" aria-pressed={row.tracked} aria-label={label + ' · ' + path}

@@ -5,7 +5,7 @@ type IconName =
   | 'play' | 'check' | 'x' | 'more' | 'plus' | 'download' | 'code' | 'quote'
   | 'link' | 'image' | 'table' | 'undo' | 'redo' | 'eye' | 'clock' | 'branch'
   | 'panelLeft' | 'panelRight' | 'spark' | 'close' | 'arrowRight' | 'command'
-  | 'folder' | 'users' | 'focus' | 'info' | 'review' | 'signOut' | 'update'
+  | 'folder' | 'lock' | 'users' | 'focus' | 'info' | 'review' | 'signOut' | 'update'
 
 const paths: Record<IconName, React.ReactNode> = {
   update: <><path d="M20 5v5h-5M4 19v-5h5"/><path d="M4.6 9a8 8 0 0 1 13.2-3L20 9M4 15l2.2 3a8 8 0 0 0 13.2-3"/></>,
@@ -41,6 +41,7 @@ const paths: Record<IconName, React.ReactNode> = {
   arrowRight: <path d="M5 12h14m-5-5 5 5-5 5"/>,
   command: <path d="M9 6.5A2.5 2.5 0 1 0 6.5 9H17.5A2.5 2.5 0 1 0 15 6.5V17.5A2.5 2.5 0 1 0 17.5 15H6.5A2.5 2.5 0 1 0 9 17.5z"/>,
   folder: <path d="M3 6.5h7l2 2h9v10H3z"/>,
+  lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></>,
   users: <><circle cx="9" cy="8" r="3"/><path d="M3.5 19v-1.5A4.5 4.5 0 0 1 8 13h2a4.5 4.5 0 0 1 4.5 4.5V19M15 5.5a3 3 0 0 1 0 5.5M16.5 13.5a4 4 0 0 1 4 4V19"/></>,
   focus: <><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/><path d="M9 9h6v6H9z"/></>,
   info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></>,

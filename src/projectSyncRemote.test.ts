@@ -68,6 +68,46 @@ function referenceFixture() {
 }
 
 describe('live manuscript and immutable file synchronization adapter', () => {
+  it('skips hidden heads, live manuscripts and previews before reading their content', async () => {
+    const backend = fixture()
+    const file = await backend.add('data/.private/notes.txt', text('online file'))
+    backend.visible.set('figures/.preview.png', text('image'))
+    backend.visible.set('figures/plot.png', text('shared'))
+    const read = vi.fn(async () => text('hidden manuscript'))
+    backend.options.liveManuscript = { path: '.private.qmd', read, write: vi.fn() }
+    const remote = createProjectSyncRemote(backend.options)
+    expect((await remote.list({}, [file.path, '.private.qmd', 'figures/.preview.png'])).map(row => row.path)).toEqual(['figures/plot.png'])
+    await expect(remote.read(file.path, file.id)).rejects.toThrow('project-relative')
+    await expect(remote.readCopy('.private.qmd', file.id)).rejects.toThrow('project-relative')
+    await expect(remote.write('.gitignore', text('local'), null)).rejects.toThrow('project-relative')
+    expect(read).not.toHaveBeenCalled()
+    expect(backend.api.readPart).not.toHaveBeenCalled()
+    expect(backend.api.transfer).not.toHaveBeenCalled()
+    expect(backend.publishPreview).not.toHaveBeenCalled()
+    await backend.add('../outside.txt', text('invalid'))
+    await expect(remote.list()).rejects.toThrow('project-relative')
+  })
+
+  it('enforces used and reserved storage before reading a large source, and allows a matching reservation to resume', async () => {
+    const backend = fixture(), path = 'data/trials.bin'
+    const size = 4 * PROJECT_FILE_CHUNK_BYTES + 17
+    const remote = createProjectSyncRemote(backend.options)
+    const source: ProjectFileSource = { size, slice: vi.fn() }
+    const quota = { limitBytes: PROJECT_FILE_QUOTA_BYTES, usedBytes: PROJECT_FILE_QUOTA_BYTES - size, reservedBytes: 1 }
+    backend.api.catalogue.mockResolvedValueOnce({ files: [], uploads: [], heads: [], quota })
+    await expect(remote.writeSource(path, source, null)).rejects.toThrow('Insufficient project storage')
+    expect(source.slice).not.toHaveBeenCalled()
+    expect(backend.api.transfer).not.toHaveBeenCalled()
+    const upload: ProjectFileUpload = { path, size, id:'session', createdBy:'alice', createdAt:'', updatedAt:'', status:'uploading', expectedVersionId:null, parts:[], mediaType:'application/octet-stream', chunkSize: PROJECT_FILE_CHUNK_BYTES }
+    backend.api.catalogue.mockResolvedValueOnce({ files: [], uploads: [upload], heads: [], quota: { ...quota, reservedBytes: size } })
+    backend.api.transfer.mockRejectedValueOnce(new Error('interrupted'))
+    await expect(remote.writeSource(path, source, null)).rejects.toThrow('interrupted')
+    expect(backend.api.transfer).toHaveBeenCalledWith(expect.objectContaining({ size }), path, expect.objectContaining({ expectedVersionId: null, uploadId: upload.id }))
+    await expect(remote.writeSource(path, source, 'stale-head')).rejects.toMatchObject({ status: 409 })
+    await expect(remote.writeSource('data/.cache/sample.bin', source, null)).rejects.toThrow('project-relative')
+    expect(backend.api.transfer).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps inspection read-only and bootstraps a selected preview only through a guarded write', async () => {
     const backend = fixture(), path = 'figures/plot.svg', bytes = text('visible figure')
     backend.visible.set(path, bytes)
@@ -279,7 +319,7 @@ describe('live manuscript and immutable file synchronization adapter', () => {
     const file = await backend.add('data/large.bin', text('tiny'))
     backend.versions.get(file.id)!.file.size = MAX_SELECTIVE_SYNC_FILE_BYTES + 1
     expect((await remote.list({}, [file.path]))[0].size).toBe(MAX_SELECTIVE_SYNC_FILE_BYTES + 1)
-    await expect(remote.read(file.path, file.id)).rejects.toThrow(/32 MiB/)
+    await expect(remote.read(file.path, file.id)).rejects.toThrow(/1 GB/)
     expect(backend.api.readPart).not.toHaveBeenCalled()
     backend.versions.get(file.id)!.file.size = 5
     backend.api.readPart.mockResolvedValueOnce(text('wrong'))

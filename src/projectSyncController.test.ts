@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { desktopHost, type ProjectSyncFileSnapshot } from './desktopHost'
+import { createProjectSyncRemote } from './projectSyncRemote'
+import { PROJECT_FILE_CHUNK_BYTES, PROJECT_FILE_QUOTA_BYTES, type ProjectFile } from './collaboration/projectFiles'
 import type { ProjectSyncState, ProjectSyncStateSnapshot } from './desktopHost'
 import { ProjectSyncController, type ProjectSyncControllerHost, type ProjectSyncRemote, type ProjectSyncRemoteFile } from './projectSyncController'
 
@@ -82,6 +85,127 @@ function fixture({ defaults = [path], local: initialLocal = {}, remote: initialR
 }
 
 describe('selective project synchronization controller', () => {
+  it('publishes a large replacement against its exact head without a buffered read', async () => {
+    const path = 'data/large.csv'
+    const f = fixture({ defaults: [path], local: { [path]: 'initial' }, remote: { [path]: 'initial' }, baseline: true })
+    const size = 4 * PROJECT_FILE_CHUNK_BYTES + 19
+    const tail = new Uint8Array(19).fill(11)
+    const snapshot: ProjectSyncFileSnapshot = { path, exists: true, hash: hash(encode('new')), bytes: size, modifiedMs: 42, tooLarge: false, partHashes: [...Array(4).fill('a'.repeat(64)), hash(tail).slice(7)] }
+    vi.mocked(f.host.inspectProjectSyncFiles).mockResolvedValue([snapshot])
+    const chunkHost = { ...desktopHost, available: true, readProjectSyncPart: vi.fn(async () => tail) }
+    const previous = f.state.baselines[path].remoteVersionId
+    f.remote.writeSource = vi.fn(async (name, source, expected, onProgress) => {
+      expect([name, source.size, expected]).toEqual([path, size, previous])
+      expect(new Uint8Array(await source.slice(size - 19, size).arrayBuffer())).toEqual(tail)
+      onProgress?.(size, size)
+      f.heads.set(path, { path, versionId: 'published', size })
+      return { versionId: 'published' }
+    })
+    const controller = new ProjectSyncController({ root, scope, manuscriptPath: 'paper.qmd', host: f.host, chunkHost, remote: f.remote, getDefaultPaths: () => [path], canUpload: () => true })
+    await controller.sync()
+    expect(chunkHost.readProjectSyncPart).toHaveBeenCalledWith(root, path, size, 42, 5, hash(tail).slice(7))
+    expect(f.state.baselines[path]).toEqual({ localHash: snapshot.hash, remoteVersionId: 'published' })
+    expect(f.host.readProjectSyncFile).not.toHaveBeenCalled()
+    expect(f.remote.write).not.toHaveBeenCalled()
+    expect(controller.snapshot.transfer).toBeUndefined()
+  })
+
+  it('compares large manifests without reading payloads and resumes missing parts into a guarded native download', async () => {
+    const path = 'data/measurements.bin'
+    const f = fixture({ defaults: [path] })
+    const chunk = PROJECT_FILE_CHUNK_BYTES
+    const size = 4 * chunk + 19
+    const part = (number: number) => new Uint8Array(number === 5 ? 19 : chunk).fill(number)
+    const whole = createHash('sha256')
+    const parts = [1, 2, 3, 4, 5].map(partNumber => {
+      const bytes = part(partNumber)
+      whole.update(bytes)
+      return { partNumber, size: bytes.length, sha256: hash(bytes).slice(7) }
+    })
+    const digest = 'sha256:' + whole.digest('hex')
+    const file: ProjectFile = { path, id: 'large-file', size, mediaType: 'application/octet-stream', chunkSize: chunk, createdAt: '', createdBy: 'alice', parts }
+    const catalogue = { heads: [{ path, versionId: file.id, deleted: false }], files: [file], uploads: [], quota: { limitBytes: PROJECT_FILE_QUOTA_BYTES, usedBytes: size, reservedBytes: 0 } }
+    const requests: number[] = []
+    let changed = false
+    const api = {
+      currentUserId: 'alice',
+      catalogue: vi.fn(async () => catalogue),
+      readPart: vi.fn(async (_file: ProjectFile, number: number) => {
+        requests.push(number)
+        if (changed) catalogue.heads[0].versionId = 'new-version'
+        return part(number)
+      }),
+      transfer: vi.fn(), cancel: vi.fn(),
+    }
+    const remote = createProjectSyncRemote({ api, canUpload: () => true })
+    const snapshot: ProjectSyncFileSnapshot = { path, exists: true, hash: digest, bytes: size, modifiedMs: 42, tooLarge: false, partHashes: parts.map(p => p.sha256) }
+    let local = false
+    vi.mocked(f.host.inspectProjectSyncFiles).mockImplementation(async () => [local ? snapshot : { path, exists: false, hash: null, bytes: 0, modifiedMs: null, tooLarge: false }])
+    const completed = [1, 2]
+    const chunkHost = {
+      ...desktopHost, available: true,
+      beginProjectFileDownload: vi.fn(async () => ({ operationId: 'download', completedParts: [...completed], completedBytes: completed.length * chunk, totalBytes: size })),
+      writeProjectFileDownloadBytes: vi.fn(async (_operation, number, bytes) => {
+        expect(bytes.length).toBe(parts[number - 1].size)
+        completed.push(number)
+      }),
+      applyProjectSyncDownload: vi.fn(async () => {
+        local = true
+        return { path, bytes: size, hash: digest, recoveryPath: null }
+      }),
+      cancelProjectFileDownload: vi.fn(async () => {}),
+    }
+    const controller = new ProjectSyncController({ root, scope, manuscriptPath: 'paper.qmd', host: f.host, chunkHost, remote, getDefaultPaths: () => [path], canUpload: () => true })
+    await controller.refresh()
+    expect(requests).toEqual([])
+    changed = true
+    catalogue.files.push({ ...file, id: 'new-version' })
+    await controller.sync()
+    expect(requests).toEqual([3, 4, 5])
+    expect(chunkHost.applyProjectSyncDownload).not.toHaveBeenCalled()
+    expect(f.state.baselines[path]).toBeUndefined()
+    catalogue.heads[0].versionId = file.id
+    changed = false
+    await controller.sync()
+    expect(chunkHost.applyProjectSyncDownload).toHaveBeenCalledWith(expect.objectContaining({ root, path, expectedHash: null, spec: expect.objectContaining({ size, parts }) }))
+    expect(chunkHost.cancelProjectFileDownload).toHaveBeenCalledTimes(2)
+    expect(requests).toEqual([3, 4, 5])
+    expect(f.state.baselines[path]).toEqual({ localHash: digest, remoteVersionId: file.id })
+    delete f.state.baselines[path]
+    await controller.sync()
+    expect(f.state.baselines[path]).toEqual({ localHash: digest, remoteVersionId: file.id })
+    expect(requests).toEqual([3, 4, 5])
+    expect(f.host.applyProjectSyncFile).not.toHaveBeenCalled()
+    expect(f.host.readProjectSyncFile).not.toHaveBeenCalled()
+    expect(api.transfer).not.toHaveBeenCalled()
+  })
+
+  it('retires old dotfile selections while preserving both copies and their baselines', async () => {
+    const hidden = ['.Rprofile', 'data/.config/notes.txt', 'data/.draft.csv']
+    const f = fixture({
+      defaults: [path, ...hidden],
+      local: { [path]: 'Paper', [hidden[0]]: 'Original', [hidden[1]]: 'Local' },
+      remote: { [hidden[0]]: 'Original', [hidden[2]]: 'Online' },
+      baseline: true,
+    })
+    const previous = f.state.baselines[hidden[0]]
+    f.local.set(hidden[0], encode('Changed locally'))
+    f.putRemote(hidden[0], 'Changed online')
+    await f.controller.sync()
+    expect(f.state.trackedPaths).toEqual([path])
+    expect(f.controller.snapshot.rows.map(row => row.path)).toEqual([path])
+    expect(f.state.baselines[hidden[0]]).toEqual(previous)
+    expect(vi.mocked(f.remote.list).mock.calls.every(([, tracked]) => tracked?.length === 1 && tracked[0] === path)).toBe(true)
+    expect(vi.mocked(f.host.inspectProjectSyncFiles).mock.calls.every(([, paths]) => paths.length === 1 && paths[0] === path)).toBe(true)
+    expect(f.remote.read).not.toHaveBeenCalled()
+    expect(f.remote.write).toHaveBeenCalledOnce()
+    expect(f.remote.write).toHaveBeenCalledWith(path, encode('Paper'), null)
+    expect(f.host.applyProjectSyncFile).not.toHaveBeenCalled()
+    expect(decode(f.local.get(hidden[0]))).toBe('Changed locally')
+    expect(decode(f.versions.get(f.heads.get(hidden[0])!.versionId))).toBe('Changed online')
+    expect(() => f.controller.setTracked(hidden[1], true)).toThrow('project-relative')
+  })
+
   it('publishes only followed files and preserves explicit exclusions across refreshes', async () => {
     const f = fixture({ local: { [path]: 'Paper', 'data/private.csv': 'Private' } })
     await f.controller.sync()

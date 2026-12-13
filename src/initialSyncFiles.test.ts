@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { desktopHost } from './desktopHost'
-import { initialSyncFiles, selectedSyncResources } from './initialSyncFiles'
+import { initialSyncFiles, persistSyncSelection, selectedSyncResources } from './initialSyncFiles'
 import { MAX_SELECTIVE_SYNC_FILE_BYTES } from './selectiveSync'
 
 const scope = { serviceUrl: 'https://test.invalid', workspaceId: 'private', projectId: 'draft' }
@@ -21,8 +21,49 @@ describe('first synchronization', () => {
     const rows = initialSyncFiles({ files, truncated: false }, source, 'paper.qmd')
     expect(rows.filter(row => row.suggested).map(row => row.path)).toEqual(['paper.qmd', 'figures/one.png', 'refs.json'])
     expect(rows[0].bytes).toBe(new TextEncoder().encode(source).length)
+    expect(rows[0].hint).toBe('Manuscript')
     expect(rows.some(row => row.path.startsWith('.aws'))).toBe(false)
     expect(rows.find(row => row.path === 'figures/two.png')?.disabled).toBe(true)
+  })
+
+  it('omits hidden entries from the initial selection, including referenced files and legacy previews', async () => {
+    const hidden = ['.gitignore', '.Rprofile', 'figures/.draft.png', 'figures/.cache/secret.png', 'data/.refs/library.json']
+    const manuscript = '---\nbibliography: data/.refs/library.json\n---\n![A](figures/.draft.png)\n\n![B](figures/.cache/secret.png)\n'
+    const inventory = { files: [...hidden, 'data/results.csv'].map(path => ({ path, bytes: 42, modifiedMs: 1 })), truncated: false }
+    expect(initialSyncFiles(inventory, manuscript, 'paper.qmd').map(file => file.path)).toEqual(['paper.qmd', 'data/results.csv'])
+    expect(() => initialSyncFiles(inventory, manuscript, '.drafts/paper.qmd')).toThrow('visible manuscript')
+    const state = {
+      schemaVersion: 1 as const, scope, trackedPaths: ['paper.qmd', ...hidden], excludedPaths: [], paused: false,
+      baselines: { '.gitignore': { localHash: 'common', remoteVersionId: 'earlier' } },
+    }
+    vi.spyOn(desktopHost, 'readProjectSyncState').mockResolvedValue({ state, revision: 'stored' })
+    const assets = vi.spyOn(desktopHost, 'readProjectAssets').mockResolvedValue([])
+    const bibliography = vi.spyOn(desktopHost, 'readBibliography')
+    expect(await selectedSyncResources('/local', scope, manuscript, 'paper.qmd')).toEqual({ images: [], citations: [] })
+    expect(assets).not.toHaveBeenCalled()
+    expect(bibliography).not.toHaveBeenCalled()
+    const save = vi.spyOn(desktopHost, 'saveProjectSyncState').mockResolvedValue({ state, revision: 'new' })
+    await persistSyncSelection('/local', scope, state.trackedPaths, ['.local/info', 'data/results.csv'])
+    expect(save).toHaveBeenCalledWith({
+      root: '/local', scope, expectedRevision: 'stored',
+      state: { ...state, trackedPaths: ['paper.qmd'], excludedPaths: ['data/results.csv'] },
+    })
+  })
+
+  it('allows large referenced files without loading their contents into the live editor', async () => {
+    const paths = ['figures/one.png', 'refs.json']
+    const inventory = { files: paths.map(path => ({ path, bytes: 42_000_000, modifiedMs: 1 })), truncated: false }
+    expect(initialSyncFiles(inventory, source, 'paper.qmd').filter(row => !row.disabled && row.suggested).map(row => row.path)).toEqual(paths)
+    vi.spyOn(desktopHost, 'readProjectSyncState').mockResolvedValue({
+      revision: 'stored',
+      state: { schemaVersion: 1, scope, trackedPaths: paths, excludedPaths: [], baselines: {}, paused: false },
+    })
+    vi.spyOn(desktopHost, 'listProjectFiles').mockResolvedValue(inventory)
+    const assets = vi.spyOn(desktopHost, 'readProjectAssets')
+    const bibliography = vi.spyOn(desktopHost, 'readBibliography')
+    expect(await selectedSyncResources('/local', scope, source, 'paper.qmd')).toEqual({ images: [], citations: [] })
+    expect(assets).not.toHaveBeenCalled()
+    expect(bibliography).not.toHaveBeenCalled()
   })
 
   it('restricts live previews to followed resources, including after a saved exclusion', async () => {
@@ -30,6 +71,7 @@ describe('first synchronization', () => {
       revision: 'stored',
       state: { schemaVersion: 1, scope, trackedPaths: ['paper.qmd', 'figures/one.png', 'refs.json'], excludedPaths: ['figures/two.png', 'other.json'], baselines: {}, paused: false },
     })
+    vi.spyOn(desktopHost, 'listProjectFiles').mockResolvedValue({ files: [], truncated: false })
     vi.spyOn(desktopHost, 'readProjectAssets').mockResolvedValue([{ path: 'figures/one.png', bytes: [1, 2, 3], mediaType: 'image/png' }])
     vi.spyOn(desktopHost, 'readBibliography').mockImplementation(async (_, path) => ({
       path, content: JSON.stringify([{ id: 'public', title: 'Selected', type: 'article' }]), hash: 'hash', modifiedMs: 1,

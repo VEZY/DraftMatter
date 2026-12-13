@@ -1,5 +1,5 @@
 import { loadProjectBibliographies } from './bibliography'
-import { isSyncProjectFilePath } from './collaboration/projectFiles'
+import { isVisibleSyncPath } from './collaboration/projectFiles'
 import { referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { desktopHost, type ProjectFileInventory, type ProjectSyncScope } from './desktopHost'
 import { defaultTrackedSyncPaths, MAX_SELECTIVE_SYNC_FILE_BYTES } from './selectiveSync'
@@ -12,28 +12,28 @@ export function syncReferences(source: string, manuscriptPath: string) {
   let bibliographyPaths: string[] = []
   try { figurePaths = publicationAssetPaths(source) } catch { /* Leave these for manual selection. */ }
   try { bibliographyPaths = referencedBibliographyPaths(source, manuscriptPath) } catch { /* As above. */ }
-  return { figurePaths, bibliographyPaths }
+  return { figurePaths: figurePaths.filter(isVisibleSyncPath), bibliographyPaths: bibliographyPaths.filter(isVisibleSyncPath) }
 }
 
 export function initialSyncFiles(inventory: ProjectFileInventory, source: string, manuscriptPath: string) {
-  if (!isSyncProjectFilePath(manuscriptPath)) throw new Error('Choose a manuscript inside the project folder before syncing.')
-  const files = inventory.files.filter(file => isSyncProjectFilePath(file.path) && file.path !== manuscriptPath)
+  if (!isVisibleSyncPath(manuscriptPath)) throw new Error('Choose a visible manuscript inside the project folder before syncing.')
+  const files = inventory.files.filter(file => isVisibleSyncPath(file.path) && file.path !== manuscriptPath)
   const { figurePaths, bibliographyPaths } = syncReferences(source, manuscriptPath)
   const defaults = new Set(defaultTrackedSyncPaths({ files, manuscriptPath, figurePaths, bibliographyPaths }))
   const rows = files.map(({ path, bytes }) => {
     const tooLarge = bytes > MAX_SELECTIVE_SYNC_FILE_BYTES
     const suggested = defaults.has(path) && !tooLarge
-    const hint = tooLarge ? 'Over the 32 MiB transfer limit' : !suggested ? 'Optional' : bibliographyPaths.includes(path) ? 'Bibliography' : 'Used in manuscript'
+    const hint = tooLarge ? 'Over the 1 GB project storage limit' : !suggested ? 'Optional' : bibliographyPaths.includes(path) ? 'Bibliography' : 'Used in manuscript'
     return { path, bytes, suggested, hint, disabled: tooLarge }
   }).sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.path.localeCompare(b.path))
-  return [{ path: manuscriptPath, bytes: new TextEncoder().encode(source).length, suggested: true, hint: 'Manuscript, review history and retained results', disabled: true }, ...rows]
+  return [{ path: manuscriptPath, bytes: new TextEncoder().encode(source).length, suggested: true, hint: 'Manuscript', disabled: true }, ...rows]
 }
 
 export async function persistSyncSelection(root: string, scope: ProjectSyncScope, trackedPaths: string[], excludedPaths: string[]) {
   const { state, revision } = await desktopHost.readProjectSyncState(root, scope)
   await desktopHost.saveProjectSyncState({
     root, scope, expectedRevision: revision,
-    state: { ...state, trackedPaths: [...trackedPaths].sort(), excludedPaths: [...excludedPaths].sort() },
+    state: { ...state, trackedPaths: trackedPaths.filter(isVisibleSyncPath).sort(), excludedPaths: excludedPaths.filter(isVisibleSyncPath).sort() },
   })
 }
 
@@ -42,9 +42,13 @@ export async function selectedSyncResources(root: string, scope: ProjectSyncScop
   const { state } = await desktopHost.readProjectSyncState(root, scope)
   const { figurePaths, bibliographyPaths } = syncReferences(source, manuscriptPath)
   const selected = (path: string) => state.trackedPaths.includes(path) && !state.excludedPaths.includes(path)
-  const paths = figurePaths.filter(path => selected(path) && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(path))
+  // A large file can be followed without being loaded into the live editor.
+  const references = [...figurePaths, ...bibliographyPaths].filter(selected)
+  const inventory = references.length ? await desktopHost.listProjectFiles(root) : undefined
+  const sizes = new Map(inventory?.files.map(file => [file.path, file.bytes]))
+  const paths = figurePaths.filter(path => selected(path) && (sizes.get(path) ?? 0) <= MAX_SHARED_IMAGE_BYTES && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(path))
   const assets = paths.length ? await desktopHost.readProjectAssets(root, paths) : []
-  const bibliography = await loadProjectBibliographies(bibliographyPaths.filter(selected), async path => (await desktopHost.readBibliography(root, path)).content)
+  const bibliography = await loadProjectBibliographies(bibliographyPaths.filter(path => selected(path) && (sizes.get(path) ?? 0) <= 10 * 1024 * 1024), async path => (await desktopHost.readBibliography(root, path)).content)
   return {
     images: assets.filter(asset => paths.includes(asset.path) && asset.bytes.length <= MAX_SHARED_IMAGE_BYTES)
       .map(asset => sharedImage(asset.path, Uint8Array.from(asset.bytes))),

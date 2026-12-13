@@ -214,10 +214,11 @@ Deleted or missing files require an explicit recovery or an exclusion; deletions
 are never propagated automatically. Read-only collaborators can receive updates;
 publishing and conflict resolutions that archive copies online need editing access.
 
-This first sync implementation transfers up to **32 MiB per file**. Larger files
-can still use the existing manual upload/download controls within the service's
-quota. Private metadata, credential files, dependency installations, symlinks,
-and paths outside the project are excluded. Synchronization never runs code.
+Selected files transfer in verified parts of up to **8 MiB** and share the
+**1 GB** project quota. Previous file versions and pending uploads also use
+space. Large files can sync even if they exceed the editor's preview limit.
+DraftMatter excludes private metadata, credential files, dependency folders,
+symlinks and paths outside the project. Synchronization never runs code.
 
 The browser continues to edit the live manuscript and display shared figures and
 references. The manuscript's live collaboration state remains authoritative;

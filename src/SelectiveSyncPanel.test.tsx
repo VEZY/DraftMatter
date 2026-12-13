@@ -46,6 +46,17 @@ describe('selective synchronization choices', () => {
     expect(container.textContent).toContain('Deletions are never propagated automatically')
   })
 
+  it('shows progress for a large transfer against the shared project quota', async () => {
+    const current = model([row('data/large.csv', 'download')])
+    current.snapshot!.transfer = { path: 'data/large.csv', direction: 'download', completedBytes: 8_388_608, totalBytes: 62_000_000 }
+    await act(async () => root.render(<SelectiveSyncPanel model={current} />))
+    const progress = container.querySelector('progress')!
+    expect(progress.value).toBe(8_388_608)
+    expect(progress.max).toBe(62_000_000)
+    expect(container.textContent).toContain('Downloading data/large.csv')
+    expect(container.textContent).toContain('1 GB')
+  })
+
   it('routes each explicit conflict choice to its file and disables choices without the necessary copy', async () => {
     const missingLocal = row('data/missing-local.csv', 'local-missing')
     missingLocal.local = { ...missingLocal.local!, exists: false, hash: null, bytes: 0 }

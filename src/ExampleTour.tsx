@@ -173,7 +173,7 @@ const steps: ReadonlyArray<{
   },
   {
     title: 'Sync online',
-    detail: 'On desktop, choose Sync online to make your local paper available in your online workspace. Once the project is connected, its owner can invite collaborators.',
+    detail: 'On desktop, choose Sync online to edit your draft on other devices. It stays private by default. You can invite collaborators later.',
     target: '.collaboration-toggle',
   },
   {

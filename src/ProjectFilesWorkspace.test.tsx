@@ -136,12 +136,12 @@ describe('connected project files workspace', () => {
 
   it('toggles sync beside the file and counts reserved space against the project quota', async () => {
     const client = new CollaborationServiceClient('https://collaboration.example.test', async () => 'token')
-    vi.spyOn(ProjectFileClient.prototype, 'catalogue').mockResolvedValue({ files: [], uploads: [], quota: {limitBytes: 120, usedBytes: 80, reservedBytes: 10} })
+    vi.spyOn(ProjectFileClient.prototype, 'catalogue').mockResolvedValue({ files: [], uploads: [], quota: {limitBytes: 34_000_090, usedBytes: 80, reservedBytes: 10} })
     vi.mocked(desktopHost.listProjectFiles).mockResolvedValue({ truncated: false, files: [
-      { path: 'input.csv', bytes: 30, modifiedMs: 1 }, { path: 'more.csv', bytes: 31, modifiedMs: 1 },
-      { path: 'large.csv', bytes: 34_000_000, modifiedMs: 1 },
+      { path: 'input.csv', bytes: 30, modifiedMs: 1 }, { path: 'more.csv', bytes: 34_000_001, modifiedMs: 1 },
+      { path: 'large.csv', bytes: 34_000_000, modifiedMs: 1 }, { path: 'huge.csv', bytes: PROJECT_FILE_QUOTA_BYTES + 1, modifiedMs: 1 },
     ] })
-    const rows = ['input.csv', 'more.csv', 'large.csv'].map(path => ({ path, tracked: false, isDefault: false, state: 'untracked' as const, action: 'none' as const, reason: '', expectedLocalHash: null, expectedRemoteVersionId: null }))
+    const rows = ['input.csv', 'more.csv', 'large.csv', 'huge.csv'].map(path => ({ path, tracked: false, isDefault: false, state: 'untracked' as const, action: 'none' as const, reason: '', expectedLocalHash: null, expectedRemoteVersionId: null }))
     const setTracked = vi.fn().mockResolvedValue(undefined)
     const synchronization = { active: true, snapshot: {rows, busy: false, stale: false, paused: false, trackedPaths: [], excludedPaths: []}, setTracked, syncNow: vi.fn(), setPaused: vi.fn(), resolve: vi.fn(), compare: vi.fn() }
     await act(async () => root.render(<ProjectFilesWorkspace layout="sidebar" project={project} currentManuscriptPath="paper.qmd" source="# Paper" location="local" synchronization={synchronization}
@@ -150,7 +150,8 @@ describe('connected project files workspace', () => {
     await act(async () => button('Sync online · input.csv').click())
     expect(setTracked).toHaveBeenCalledWith('input.csv', true)
     expect(button('Insufficient project storage · more.csv').disabled).toBe(true)
-    expect(button('Exceeds the 32 MiB sync limit · large.csv').disabled).toBe(true)
+    expect(button('Sync online · large.csv').disabled).toBe(false)
+    expect(button('Exceeds the 1 GB project storage limit · huge.csv').disabled).toBe(true)
   })
 
   it('moves synchronization and data controls into the sidebar sharing section', async () => {

@@ -1,5 +1,6 @@
-import { ProjectFileClient, projectFilePartHash } from './collaboration/projectFileClient'
-import { isSyncProjectFilePath, type ProjectFile, type ProjectFileCatalogue, type ProjectFileHead } from './collaboration/projectFiles'
+import { ProjectFileClient, projectFilePartHash, type ProjectFileSource } from './collaboration/projectFileClient'
+import { MAX_BUFFERED_PROJECT_FILE_BYTES } from './collaboration/projectFileDownload'
+import { hasHiddenPathSegment, isVisibleSyncPath, type ProjectFile, type ProjectFileCatalogue, type ProjectFileHead } from './collaboration/projectFiles'
 import { MAX_SELECTIVE_SYNC_FILE_BYTES, type SelectiveSyncBaseline, type SelectiveSyncRemoteFile } from './selectiveSync'
 
 export interface ProjectSyncPreview { path: string; bytes: Uint8Array }
@@ -8,12 +9,20 @@ export interface ProjectSyncLiveManuscript {
   read: () => Promise<Uint8Array>
   write: (bytes: Uint8Array, expectedVersionId: string) => Promise<{ versionId: string; bytes?: Uint8Array }>
 }
-export interface ProjectSyncRemoteRecord extends SelectiveSyncRemoteFile { conflict?: string }
+export interface ProjectSyncRemoteRecord extends SelectiveSyncRemoteFile { conflict?: string; file?: ProjectFile }
+export interface ProjectSyncDownload {
+  userId: string
+  readPart(partNumber: number, signal: AbortSignal): Promise<Uint8Array>
+  assertCurrent(): Promise<void>
+}
+type TransferProgress = (completedBytes: number, totalBytes: number) => void
 export interface ProjectSyncRemoteTransport {
   list(baselines?: Record<string, SelectiveSyncBaseline>, trackedPaths?: readonly string[]): Promise<ProjectSyncRemoteRecord[]>
   read(path: string, versionId: string): Promise<Uint8Array>
   readCopy(path: string, versionId: string): Promise<Uint8Array>
   write(path: string, bytes: Uint8Array, expectedVersionId: string | null): Promise<{ versionId: string; bytes?: Uint8Array }>
+  openFile(file: ProjectFile): Promise<ProjectSyncDownload>
+  writeSource(path: string, source: ProjectFileSource, expectedVersionId: string | null, onProgress?: TransferProgress): Promise<{ versionId: string }>
   canWrite(): boolean
 }
 export interface ProjectSyncRemoteOptions {
@@ -39,11 +48,11 @@ function changed(): never {
   throw error
 }
 function ordinary(path: string) {
-  if (!isSyncProjectFilePath(path)) throw new Error('Synchronization requires an ordinary project-relative path outside private metadata and dependency folders.')
+  if (!isVisibleSyncPath(path)) throw new Error('Synchronization requires a visible project-relative path outside private metadata and dependency folders.')
   return path
 }
 function bounded(bytes: Uint8Array) {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_SELECTIVE_SYNC_FILE_BYTES) throw new Error('This file exceeds the 32 MiB synchronization limit. Its existing copies are preserved.')
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_BUFFERED_PROJECT_FILE_BYTES) throw new Error('This file requires a chunked transfer. Its existing copies are preserved.')
   return Uint8Array.from(bytes)
 }
 export async function projectSyncContentHash(bytes: Uint8Array) { return `sha256:${await projectFilePartHash(bytes)}` }
@@ -85,7 +94,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
   const previews = async () => {
     const result = new Map<string, PreviewSnapshot>()
     for (const preview of await options.getPreviews?.() ?? []) {
-      if (!isSyncProjectFilePath(preview.path) || recoveryPath(preview.path) || preview.path === liveManuscript?.path) continue
+      if (!isVisibleSyncPath(preview.path) || recoveryPath(preview.path) || preview.path === liveManuscript?.path) continue
       const bytes = bounded(preview.bytes)
       result.set(preview.path, { path: preview.path, bytes, hash: await projectSyncContentHash(bytes) })
     }
@@ -95,7 +104,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
     const previous = cache.get(versionId)
     if (previous) cacheBytes -= previous.bytes.byteLength
     cache.delete(versionId); cache.set(versionId, value); cacheBytes += value.bytes.byteLength
-    while (cacheBytes > MAX_SELECTIVE_SYNC_FILE_BYTES * 2 || cache.size > 128) {
+    while (cacheBytes > MAX_BUFFERED_PROJECT_FILE_BYTES * 2 || cache.size > 128) {
       const first = cache.entries().next().value as [string, CachedVersion] | undefined
       if (!first) break
       cache.delete(first[0]); cacheBytes -= first[1].bytes.byteLength
@@ -104,7 +113,8 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
   const download = async (file: ProjectFile) => {
     const existing = cache.get(file.id)
     if (existing?.path === file.path) return existing
-    if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_SELECTIVE_SYNC_FILE_BYTES) throw new Error('This online file exceeds the 32 MiB synchronization limit. Download it separately instead.')
+    if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_SELECTIVE_SYNC_FILE_BYTES) throw new Error('This online file exceeds the 1 GB project storage limit.')
+    if (file.size > MAX_BUFFERED_PROJECT_FILE_BYTES) throw new Error('Use a chunked transfer for this file.')
     const bytes = new Uint8Array(file.size)
     let offset = 0
     for (const part of file.parts) {
@@ -172,6 +182,33 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
     return Uint8Array.from(downloaded.bytes)
   }
 
+  const transfer = async (path: string, source: ProjectFileSource, data: ProjectFileCatalogue, expectedHead: string | null, onProgress?: TransferProgress) => {
+    let resume: string | undefined
+    let released = 0
+    for (const upload of data.uploads) {
+      if (upload.path !== path || upload.createdBy !== api.currentUserId) continue
+      if (upload.expectedVersionId !== expectedHead) { writable(); await api.cancel(upload.id); released += upload.size }
+      else {
+        if (upload.size !== source.size || upload.mediaType !== mimeType(path)) throw new Error('An unfinished transfer contains a different local revision. Cancel that transfer in Files before publishing this revision.')
+        resume = upload.id
+      }
+    }
+    if (!resume && source.size > Math.min(data.quota.limitBytes, MAX_SELECTIVE_SYNC_FILE_BYTES) - data.quota.usedBytes - data.quota.reservedBytes + released) {
+      throw new Error('Insufficient project storage. The 1 GB quota includes previous versions and unfinished transfers. Both copies are preserved.')
+    }
+    writable()
+    const cancellation = new AbortController()
+    const checkTransfer = () => { if (!options.canUpload()) cancellation.abort() }
+    return api.transfer(source, path, {
+      expectedVersionId: expectedHead, ...(resume ? { uploadId: resume } : {}),
+      signal: cancellation.signal, onUpload: checkTransfer,
+      onProgress: ({ completedBytes, totalBytes }) => {
+        checkTransfer()
+        if (!cancellation.signal.aborted) onProgress?.(completedBytes, totalBytes)
+      },
+    })
+  }
+
   const adapter: ProjectSyncRemoteTransport = {
     canWrite: options.canUpload,
     async list(baselines = {}, trackedPaths) {
@@ -182,7 +219,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
       const paths = new Set([...data.heads!.map((head) => head.path), ...shared.keys()])
       observed.clear()
       for (const path of paths) {
-        if (path === liveManuscript?.path) continue
+        if (path === liveManuscript?.path || hasHiddenPathSegment(path)) continue
         ordinary(path)
         const head = headFor(data, path), preview = shared.get(path), baseline = baselines[path]
         const relevant = !selected || selected.has(path)
@@ -193,14 +230,14 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
             ...(baseline?.remoteVersionId && parsedPreview(baseline.remoteVersionId)?.head !== null ? { conflict: 'The shared preview is available, but its synchronized version history is missing. Compare the copies before restoring that history.' } : {}) }
         } else if (!preview || !relevant || (head.deleted && !preview)) {
           const file = head.deleted ? undefined : liveFile(data, head)
-          const hash = relevant && file && file.size <= MAX_SELECTIVE_SYNC_FILE_BYTES
+          const hash = relevant && file && file.size <= MAX_BUFFERED_PROJECT_FILE_BYTES
             ? baseline?.remoteVersionId === head.versionId && baseline.localHash && HASH.test(baseline.localHash) ? baseline.localHash : (await download(file)).hash
             : undefined
-          record = { path, versionId: head.versionId, deleted: head.deleted, size: file?.size, ...(hash ? { hash } : {}) }
+          record = { path, versionId: head.versionId, deleted: head.deleted, size: file?.size, ...(hash ? { hash } : {}), ...(file && file.size > MAX_BUFFERED_PROJECT_FILE_BYTES ? { file } : {}) }
         } else {
           const file = head.deleted ? undefined : liveFile(data, head)
-          if (file && file.size > MAX_SELECTIVE_SYNC_FILE_BYTES) {
-            record = { path, versionId: head.versionId, size: file.size }
+          if (file && file.size > MAX_BUFFERED_PROJECT_FILE_BYTES) {
+            record = { path, versionId: head.versionId, size: file.size, file, conflict: 'This large file and its separate live preview cannot be merged. Both are preserved.' }
           } else {
             const hash = file ? baseline?.remoteVersionId === head.versionId && baseline.localHash && HASH.test(baseline.localHash) ? baseline.localHash : (await download(file)).hash : undefined
             if (hash === preview.hash || file && await samePreview(await download(file), preview.hash)) record = { path, versionId: head.versionId, hash, size: file?.size }
@@ -214,7 +251,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
               // common immutable file retains the author's original bytes.
               // Recreate that observation from the retained baseline version.
               if (!previewUnchanged && baseline?.localHash && baselineHead && options.canonicalizePreview && !headBaseline) {
-                const commonFile = data.files.find((candidate) => candidate.path === path && candidate.id === baselineHead && candidate.size <= MAX_SELECTIVE_SYNC_FILE_BYTES)
+                const commonFile = data.files.find((candidate) => candidate.path === path && candidate.id === baselineHead && candidate.size <= MAX_BUFFERED_PROJECT_FILE_BYTES)
                 if (commonFile) {
                   const common = await download(commonFile)
                   previewUnchanged = common.hash === baseline.localHash && await samePreview(common, preview.hash)
@@ -229,15 +266,37 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
         results.push(record)
         observed.set(path, { versionId: record.versionId, previewHash: preview?.hash ?? null, mirrorAllowed: relevant && !record.conflict })
       }
-      if (liveManuscript) {
+      if (liveManuscript && !hasHiddenPathSegment(liveManuscript.path)) {
+        const path = ordinary(liveManuscript.path)
         const bytes = bounded(await liveManuscript.read())
         const hash = await projectSyncContentHash(bytes)
-        results.push({ path: ordinary(liveManuscript.path), versionId: `live-text:${hash.slice(7)}`, hash, size: bytes.byteLength })
+        results.push({ path, versionId: `live-text:${hash.slice(7)}`, hash, size: bytes.byteLength })
       }
       return results.sort((left, right) => left.path.localeCompare(right.path))
     },
     read: (path, versionId) => read(path, versionId, true),
     readCopy: (path, versionId) => read(path, versionId, false),
+    async openFile(file) {
+      const path = ordinary(file.path)
+      if (path === liveManuscript?.path) changed()
+      const assertCurrent = async () => {
+        const data = await catalogue(), head = headFor(data, path)
+        const preview = (await previews()).get(path)
+        if (!head || head.deleted || head.versionId !== file.id || preview) changed()
+      }
+      await assertCurrent()
+      return { userId: api.currentUserId, readPart: (number, signal) => api.readPart(file, number, signal), assertCurrent }
+    },
+    async writeSource(path, source, expectedVersionId, onProgress) {
+      ordinary(path)
+      writable()
+      const data = await catalogue()
+      if (headToken(headFor(data, path)) !== expectedVersionId) changed()
+      if (path === liveManuscript?.path || (await previews()).has(path)) throw new Error('This file has a live preview that cannot be replaced by a large file. Both copies are preserved.')
+      const uploaded = await transfer(path, { size: source.size, type: mimeType(path), slice: (start, end) => source.slice(start, end) }, data, expectedVersionId, onProgress)
+      if ((await previews()).has(path)) changed()
+      return { versionId: uploaded.id }
+    },
     async write(path, input, expectedVersionId) {
       ordinary(path)
       writable()
@@ -264,20 +323,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
       const hash = await projectSyncContentHash(bytes)
       const content = { path, bytes, hash }
       const canonicalHash = await previewHash(content)
-      let resume: string | undefined
-      for (const upload of data.uploads) {
-        if (upload.path !== path || upload.createdBy !== api.currentUserId) continue
-        if (upload.expectedVersionId !== expectedHead) { writable(); await api.cancel(upload.id) }
-        else {
-          if (upload.size !== bytes.byteLength || upload.mediaType !== mimeType(path)) throw new Error('An unfinished transfer contains a different local revision. Cancel that transfer in Files before publishing this revision.')
-          resume = upload.id
-        }
-      }
-      const file = new Blob([Uint8Array.from(bytes).buffer], { type: mimeType(path) })
-      writable()
-      const cancellation = new AbortController()
-      const checkTransfer = () => { if (!options.canUpload()) cancellation.abort() }
-      const uploaded = await api.transfer(file, path, { expectedVersionId: expectedHead, ...(resume ? { uploadId: resume } : {}), signal: cancellation.signal, onUpload: checkTransfer, onProgress: checkTransfer })
+      const uploaded = await transfer(path, new Blob([Uint8Array.from(bytes).buffer], { type: mimeType(path) }), data, expectedHead)
       remember(uploaded.id, content)
       const publishedHash = await publish(path, bytes, expectedPreview)
       if (publishedHash && publishedHash !== canonicalHash) throw new Error('The shared preview publisher returned an inconsistent canonical representation. Both file copies are preserved.')
@@ -299,5 +345,7 @@ export class ProjectSyncRemoteAdapter implements ProjectSyncRemoteTransport {
   read(path: string, versionId: string) { return this.transport.read(path, versionId) }
   readCopy(path: string, versionId: string) { return this.transport.readCopy(path, versionId) }
   write(path: string, bytes: Uint8Array, expectedVersionId: string | null) { return this.transport.write(path, bytes, expectedVersionId) }
+  openFile(file: ProjectFile) { return this.transport.openFile(file) }
+  writeSource(path: string, source: ProjectFileSource, expectedVersionId: string | null, onProgress?: TransferProgress) { return this.transport.writeSource(path, source, expectedVersionId, onProgress) }
   canWrite() { return this.transport.canWrite() }
 }

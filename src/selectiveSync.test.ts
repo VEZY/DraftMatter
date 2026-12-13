@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { isSyncProjectFilePath, isVisibleSyncPath } from './collaboration/projectFiles'
 import { classifySelectiveSyncFile, defaultTrackedSyncPaths, MAX_SELECTIVE_SYNC_FILE_BYTES, type SelectiveSyncBaseline, type SelectiveSyncRemoteFile } from './selectiveSync'
 
 const path = 'figures/result.png'
@@ -59,6 +60,19 @@ describe('selective synchronization comparisons', () => {
 })
 
 describe('default synchronization selection', () => {
+  it('excludes dotfiles and hidden directories from sync without changing the general file API', () => {
+    const hidden = ['.Rprofile', '.python-version', 'data/.config', 'figures/.cache/draft.png', '.settings/refs.json']
+    for (const name of hidden) {
+      expect(isSyncProjectFilePath(name)).toBe(true)
+      expect(isVisibleSyncPath(name)).toBe(false)
+      expect(() => classifySelectiveSyncFile({ local: { ...local(), path: name } })).toThrow('project-relative')
+    }
+    expect(defaultTrackedSyncPaths({
+      manuscriptPath: '.hidden/paper.qmd', files: [], figurePaths: [...hidden, 'figures.v2/plot.1.png'],
+      bibliographyPaths: ['.hidden/refs.json', 'references.json', '../outside.json', 'node_modules/refs.json'],
+    })).toEqual(['figures.v2/plot.1.png', 'references.json'])
+  })
+
   it('follows only the manuscript and identified dependencies regardless of location or type', () => {
     expect(defaultTrackedSyncPaths({
       manuscriptPath: 'paper.qmd',

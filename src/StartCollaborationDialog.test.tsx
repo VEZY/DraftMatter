@@ -49,6 +49,10 @@ describe('Start collaboration', () => {
       if (url.endsWith('/api/workspaces')) return response({ workspaces: [{ id: 'forest', name: 'Forest Lab', role: 'owner', createdAt: '2026-07-01T00:00:00.000Z' }] })
       if (url.endsWith('/api/workspaces/forest/members')) return response({ members })
       if (url.endsWith('/api/workspaces/forest/projects') && init?.method === 'POST') {
+        const payload = JSON.parse(String(init.body))
+        expect(payload).toEqual({ name: localProject.config.name, id: expect.stringMatching(/^draft-[a-f0-9-]{36}$/) })
+        remote.id = payload.id
+        linkedProject.config.collaboration.projectId = payload.id
         projects = [remote]
         return response(remote, 201)
       }
@@ -98,9 +102,12 @@ describe('Start collaboration', () => {
       root.render(<CollaborationSessionProvider><AuthenticatedDialog /></CollaborationSessionProvider>)
       await new Promise((resolve) => window.setTimeout(resolve, 0))
     })
-    expect(container.textContent).toContain('Local only')
+    expect(container.textContent).toContain('Canopy paper')
+    expect(container.textContent).not.toMatch(/Draft name and ID|New workspace details|review history|retained results/)
+    expect(container.querySelector('input:not([type="checkbox"])')).toBeNull()
+    expect(container.querySelector('select')?.value).toBe('')
     expect(container.textContent).toContain('Only you')
-    expect(container.textContent).toContain('3 of 6 selected')
+    expect(container.textContent).toContain('Manuscript + 2 files')
     const checkbox = (path: string) => container.querySelector<HTMLInputElement>(`[aria-label="Sync ${path}"]`)!
     expect(checkbox('paper.qmd').disabled).toBe(true)
     expect(checkbox('figures/plot.svg').checked).toBe(true)
@@ -137,7 +144,7 @@ describe('Start collaboration', () => {
       schemaVersion: 1,
       serviceUrl: 'https://collab.example.test',
       workspaceId: 'forest',
-      projectId: 'canopy-paper',
+      projectId: remote.id,
     })
     expect(JSON.stringify(persist.mock.calls)).not.toContain('short-lived-token')
     expect(onLinked).toHaveBeenCalledWith(expect.objectContaining({

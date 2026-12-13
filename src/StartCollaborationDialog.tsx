@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { desktopHost, type ProjectCollaborationLink, type ProjectFileInventory, type ProjectSnapshot } from './desktopHost'
 import { Icon } from './Icon'
-import { portableDraftId } from './newDraftTemplates'
 import { useCollaborationSession, type CollaborationProjectLaunch } from './collaboration/sessionContext'
 import { useWorkspaceDestination } from './WorkspaceDestination'
 import { initialSyncFiles, persistSyncSelection } from './initialSyncFiles'
 import { projectFileByteSize } from './projectFileInventory'
-import { isSyncProjectFilePath, PROJECT_FILE_QUOTA_BYTES } from './collaboration/projectFiles'
+import { isVisibleSyncPath, PROJECT_FILE_QUOTA_BYTES } from './collaboration/projectFiles'
 import './startCollaboration.css'
 
 export type LocalCollaborationState =
@@ -41,13 +40,12 @@ export function StartCollaborationDialog({
   const dialogRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const [state, setState] = useState<LocalCollaborationState>(project.config.collaboration ? 'reconnecting' : 'local-only')
-  const [draftName, setDraftName] = useState(project.config.name)
-  const [projectId, setProjectId] = useState(() => portableDraftId(project.config.name))
-  const destination = useWorkspaceDestination(open, draftName)
+  const draftName = (project.config.name.trim() || project.config.mainDocument).slice(0, 300)
+  const destination = useWorkspaceDestination(open, draftName, 'sync')
   const [inventory, setInventory] = useState<ProjectFileInventory>()
   const [choices, setChoices] = useState<Map<string, boolean>>(new Map())
   const [problem, setProblem] = useState('')
-  const files = useMemo(() => open && inventory && isSyncProjectFilePath(project.config.mainDocument)
+  const files = useMemo(() => open && inventory && isVisibleSyncPath(project.config.mainDocument)
     ? initialSyncFiles(inventory, source, project.config.mainDocument) : [], [open, inventory, source, project.config.mainDocument])
 
   useEffect(() => { setChoices(new Map()) }, [project.root, project.config.mainDocument])
@@ -61,12 +59,10 @@ export function StartCollaborationDialog({
     returnFocusRef.current = document.activeElement as HTMLElement | null
     setState(project.config.collaboration ? 'reconnecting' : 'local-only')
     setProblem('')
-    setDraftName(project.config.name)
-    setProjectId(portableDraftId(project.config.name))
     setInventory(undefined)
     let cancelled = false
-    if (!project.config.collaboration && !isSyncProjectFilePath(project.config.mainDocument)) {
-      setProblem('Choose a manuscript with a supported file name inside the project folder before syncing.')
+    if (!project.config.collaboration && !isVisibleSyncPath(project.config.mainDocument)) {
+      setProblem('Choose a visible manuscript inside the project folder before syncing.')
     } else if (!project.config.collaboration) {
       void desktopHost.listProjectFiles(project.root).then(result => {
         if (!cancelled) setInventory(result)
@@ -92,6 +88,8 @@ export function StartCollaborationDialog({
   const existingLink = project.config.collaboration
   const busy = state === 'starting'
   const selected = files.filter(file => choices.get(file.path) ?? file.suggested)
+  const extraFiles = selected.length - 1
+  const filesLabel = extraFiles > 0 ? `Manuscript + ${extraFiles} ${extraFiles === 1 ? 'file' : 'files'}` : 'Manuscript only'
   const total = selected.reduce((sum, file) => sum + file.bytes, 0)
   const excluded = [...choices].filter(([, checked]) => !checked).map(([path]) => path)
   const overLimit = total > PROJECT_FILE_QUOTA_BYTES || selected.length > 1000
@@ -146,10 +144,7 @@ export function StartCollaborationDialog({
       }
       if (!canStart) throw new Error('Review access and the files to sync before continuing.')
       if (!session.client || !session.token || !session.profile) throw new Error('The collaboration session is unavailable. Sign in and retry.')
-      if (!draftName.trim()) throw new Error('Enter a collaborative draft name.')
-      if (!/^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(projectId.trim())) throw new Error('Enter a valid portable project ID.')
-
-      const remote = await destination.createProject(projectId.trim())
+      const remote = await destination.createProject()
       const nextWorkspaceId = remote.workspaceId
       const scope = { serviceUrl: session.serviceUrl, workspaceId: nextWorkspaceId, projectId: remote.id }
       await persistSyncSelection(project.root, scope, selected.map(file => file.path), excluded)
@@ -200,9 +195,12 @@ export function StartCollaborationDialog({
     <div className="start-collaboration-backdrop" onMouseDown={close}>
       <div ref={dialogRef} className="start-collaboration-dialog" role="dialog" aria-modal="true" aria-labelledby="start-collaboration-title" tabIndex={-1} onMouseDown={(event) => event.stopPropagation()}>
         <header>
-          <span className="start-collaboration-icon"><Icon name="users" size={21} /></span>
-          <div><span className="home-kicker">{existingLink ? 'Linked local project' : 'Local project'}</span><h1 id="start-collaboration-title">{existingLink ? 'Reconnect collaboration' : 'Sync this draft online?'}</h1></div>
-          <button onClick={close} aria-label="Close Start collaboration"><Icon name="close" size={17} /></button>
+          <span className="start-collaboration-icon"><Icon name={existingLink ? 'users' : 'update'} size={21} /></span>
+          <div>
+            <h1 id="start-collaboration-title">{existingLink ? 'Reconnect collaboration' : 'Sync this draft online?'}</h1>
+            <span className="sync-draft-name">{draftName}</span>
+          </div>
+          <button onClick={close} aria-label="Close"><Icon name="close" size={17} /></button>
         </header>
 
         {existingLink ? (
@@ -212,27 +210,28 @@ export function StartCollaborationDialog({
           </div>
         ) : (
           <>
-            <p>Keep a copy on DraftMatter. Your local folder stays on this computer.</p>
+            <p>Keep editing this draft on your other devices.</p>
             <div className="start-collaboration-fields">
               {destination.fields(busy)}
-              <details><summary>Draft name and ID · {draftName}</summary>
-                <label><span>Collaborative draft name</span><input disabled={busy} value={draftName} onChange={(event) => { setDraftName(event.target.value); if (!projectId || projectId === portableDraftId(draftName)) setProjectId(portableDraftId(event.target.value)) }} /></label>
-                <label><span>Project ID</span><input disabled={busy} value={projectId} onChange={(event) => setProjectId(event.target.value)} autoCapitalize="none" spellCheck={false} /></label>
-              </details>
               {inventory ? <>
                 <details className="sync-selection">
-                  <summary>Files to sync · {selected.length} of {files.length} selected</summary>
-                  {files.map(file => <label key={file.path} className="sync-selection-row">
-                    <input type="checkbox" aria-label={`Sync ${file.path}`} checked={choices.get(file.path) ?? file.suggested} disabled={busy || file.disabled}
-                      onChange={event => setChoices(new Map(choices).set(file.path, event.target.checked))} />
-                    <span>{file.path}<small>{file.hint}</small></span>
-                    <small title={`${file.bytes} bytes`}>{projectFileByteSize(file.bytes)}</small>
-                  </label>)}
+                  <summary>
+                    <strong>Files to sync</strong>
+                    <span aria-live="polite">{filesLabel}</span>
+                    <Icon name="chevronDown" size={16} />
+                  </summary>
+                  <div className="sync-selection-list">
+                    {files.map(file => <label key={file.path} className="sync-selection-row">
+                      <input type="checkbox" aria-label={`Sync ${file.path}`} checked={choices.get(file.path) ?? file.suggested} disabled={busy || file.disabled}
+                        onChange={event => setChoices(new Map(choices).set(file.path, event.target.checked))} />
+                      <span>{file.path}<small>{file.hint}</small></span>
+                      <small>{projectFileByteSize(file.bytes)}</small>
+                    </label>)}
+                  </div>
                 </details>
                 <div className="sync-storage" aria-live="polite">
-                  <span>Estimated project storage · {projectFileByteSize(total)} of 1 GB</span>
+                  <div><span>Online storage</span><span>{projectFileByteSize(total)} of 1 GB</span></div>
                   <meter aria-label="Project storage" max={PROJECT_FILE_QUOTA_BYTES} value={total} />
-                  <small>Includes review history and retained results in the manuscript. Add other files later in Files.</small>
                   {inventory.truncated && <small>The folder list is incomplete. Only the files selected above will sync.</small>}
                   {overLimit && <small role="alert">Select at most 1,000 files totaling up to 1 GB.</small>}
                 </div>
@@ -241,7 +240,7 @@ export function StartCollaborationDialog({
           </>
         )}
 
-        <div className={`start-collaboration-state state-${state}`} role="status" aria-live="polite"><span />{state === 'local-only' ? 'Local only' : state === 'starting' ? 'Starting collaboration…' : state === 'synchronized' ? 'Linked · connecting…' : state === 'reconnecting' ? 'Ready to reconnect' : state === 'offline' ? 'Collaborative · offline' : 'Synchronization error'}</div>
+        {state !== 'local-only' && <div className={`start-collaboration-state state-${state}`} role="status" aria-live="polite"><span />{state === 'starting' ? 'Starting collaboration…' : state === 'synchronized' ? 'Linked · connecting…' : state === 'reconnecting' ? 'Ready to reconnect' : state === 'offline' ? 'Collaborative · offline' : 'Synchronization error'}</div>}
         {problem && <p className="start-collaboration-problem" role="alert">{problem}</p>}
 
         <footer>

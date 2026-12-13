@@ -1,4 +1,5 @@
-import { webcrypto } from 'node:crypto'
+import { createHash, webcrypto } from 'node:crypto'
+import { projectSyncFileSource } from '../projectSyncFiles'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { CollaborationServiceClient } from './serviceClient'
 import { ProjectFileClient, projectFilePartHash, type ProjectFileSource } from './projectFileClient'
@@ -126,6 +127,40 @@ describe('bounded and resumable project file transfers', () => {
     // A response hash alone cannot authorize different bytes for the selected version.
     bytes[PROJECT_FILE_CHUNK_BYTES] = 99
     await expect(client.readPreview(file, PROJECT_FILE_PREVIEW_MAX_BYTES)).rejects.toThrow('selected file version')
+  })
+
+  it('streams a native file larger than 32 MiB and resumes with checked, aligned reads', async () => {
+    const backend = server()
+    const size = 4 * PROJECT_FILE_CHUNK_BYTES + 19
+    const path = 'data/experiments/observations.csv'
+    const part = (number: number) => new Uint8Array(number === 5 ? 19 : PROJECT_FILE_CHUNK_BYTES).fill(number)
+    const whole = createHash('sha256')
+    const partHashes = [1, 2, 3, 4, 5].map(number => {
+      const bytes = part(number)
+      whole.update(bytes)
+      return createHash('sha256').update(bytes).digest('hex')
+    })
+    const snapshot = { path, exists: true, hash: 'sha256:' + whole.digest('hex'), bytes: size, partHashes, modifiedMs: 42, tooLarge: false }
+    const reads: number[] = []
+    const host = { readProjectSyncPart: vi.fn(async (_root: string, name: string, length: number, modified: number, number: number, expected: string) => {
+      expect([name, length, modified, expected]).toEqual([path, size, 42, partHashes[number - 1]])
+      reads.push(number)
+      return part(number)
+    }) }
+    const source = projectSyncFileSource('/project', snapshot, host)
+    expect(() => source.slice(0, size)).toThrow('one complete project file part')
+    const pause = new AbortController()
+    await expect(backend.api().transfer(source, path, { expectedVersionId: null, signal: pause.signal, onUpload: upload => {
+      if (upload.parts.length === 2) pause.abort()
+    } })).rejects.toMatchObject({ name: 'AbortError' })
+    const [upload] = (await backend.api().catalogue()).uploads
+    expect(upload.size).toBe(size)
+    const result = await backend.api().transfer(source, path, { expectedVersionId: null, uploadId: upload.id })
+    expect(result.parts.map(part => part.sha256)).toEqual(partHashes)
+    expect(reads).toEqual([1, 2, 1, 2, 3, 4, 5])
+    expect(backend.requests.filter(req => req.method === 'PUT')).toHaveLength(5)
+    host.readProjectSyncPart.mockResolvedValueOnce(new Uint8Array(19))
+    await expect(source.slice(size - 19, size).arrayBuffer()).rejects.toThrow('changed')
   })
 
   it('pauses a multipart upload and resumes in a new client after checking received bytes', async () => {

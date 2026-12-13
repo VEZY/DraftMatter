@@ -6287,7 +6287,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           const [file] = await desktopHost.inspectProjectSyncFiles(session.root, [path])
           if (canUpdateBaseline() && file?.hash === synchronizedHash) collaborationBaselineRef.current = Promise.resolve({ ...previous, assets: { ...previous.assets, [path]: file?.hash ?? null } })
         } catch { /* The next guarded checkpoint reports an unavailable asset. */ }
-      } else if (path === DEFAULT_ACQUISITION_BIBLIOGRAPHY) {
+      } else if (path === DEFAULT_ACQUISITION_BIBLIOGRAPHY && verified?.exists && verified.bytes <= 10 * 1024 * 1024) {
         const bibliography = await desktopHost.readBibliography(session.root, path)
         if (await projectAssetHash(new TextEncoder().encode(bibliography.content)) !== synchronizedHash || !canUpdateBaseline()) return
         citationBibliographyRef.current = { path, hash: bibliography.hash }

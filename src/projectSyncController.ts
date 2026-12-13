@@ -2,15 +2,18 @@ import type {
   ApplyProjectSyncFileResult, ProjectFileInventory, ProjectSyncFileSnapshot, ProjectSyncScope,
   ProjectSyncState, ProjectSyncStateSnapshot, desktopHost,
 } from './desktopHost'
+import { MAX_BUFFERED_PROJECT_FILE_BYTES, downloadProjectFile, projectFileScopeKey } from './collaboration/projectFileDownload'
+import { projectSyncFileSource } from './projectSyncFiles'
+import type { ProjectSyncRemoteTransport as FileTransport } from './projectSyncRemote'
 import { normalizeProjectRelativePath } from './projectPaths'
-import { isSyncProjectFilePath } from './collaboration/projectFiles'
+import { hasHiddenPathSegment, isVisibleSyncPath, PROJECT_FILE_CHUNK_BYTES, type ProjectFile } from './collaboration/projectFiles'
 import {
-  classifySelectiveSyncFile, MAX_SELECTIVE_SYNC_FILE_BYTES, type SelectiveSyncBaseline,
+  classifySelectiveSyncFile, type SelectiveSyncBaseline,
   type SelectiveSyncClassification, type SelectiveSyncRemoteFile,
 } from './selectiveSync'
 
-export interface ProjectSyncRemoteFile extends SelectiveSyncRemoteFile { conflict?: string }
-export interface ProjectSyncRemote {
+export interface ProjectSyncRemoteFile extends SelectiveSyncRemoteFile { conflict?: string; file?: ProjectFile }
+export interface ProjectSyncRemote extends Partial<Pick<FileTransport, 'openFile' | 'writeSource'>> {
   canWrite?(): boolean
   list(baselines?: Record<string, SelectiveSyncBaseline>, trackedPaths?: readonly string[]): Promise<ProjectSyncRemoteFile[]>
   read(path: string, versionId: string): Promise<Uint8Array>
@@ -20,6 +23,8 @@ export interface ProjectSyncRemote {
 }
 export type ProjectSyncRemoteTransport = ProjectSyncRemote
 export type ProjectSyncControllerHost = Pick<typeof desktopHost, 'readProjectSyncState' | 'saveProjectSyncState' | 'inspectProjectSyncFiles' | 'readProjectSyncFile' | 'applyProjectSyncFile' | 'listProjectFiles'>
+type ChunkHost = Pick<typeof desktopHost, 'available' | 'readProjectSyncPart' | 'applyProjectSyncDownload' | 'copyProjectSyncFile' |
+  'beginProjectFileDownload' | 'cancelProjectFileDownload' | 'saveProjectFileDownload' | 'writeProjectFileDownloadPart' | 'writeProjectFileDownloadBytes'>
 export interface ProjectSyncControllerRow extends Omit<SelectiveSyncClassification, 'state'> {
   state: SelectiveSyncClassification['state'] | 'untracked' | 'error'
   tracked: boolean
@@ -37,14 +42,15 @@ export interface ProjectSyncControllerSnapshot {
   stale: boolean
   error?: string
   lastCheckedAt?: number
+  transfer?: { path: string; direction: 'upload' | 'download'; completedBytes: number; totalBytes: number }
 }
 export type ProjectSyncSnapshot = ProjectSyncControllerSnapshot
 export type ProjectSyncRow = ProjectSyncControllerRow
 export interface ProjectSyncExpectedVersions { localHash: string | null; remoteVersionId: string | null }
 export interface ProjectSyncComparison {
   path: string
-  local?: { bytes: Uint8Array; hash: string }
-  remote?: { bytes: Uint8Array; versionId: string; hash: string }
+  local?: { bytes: Uint8Array; hash: string; size?: number }
+  remote?: { bytes: Uint8Array; versionId: string; hash?: string; size?: number }
   expected: ProjectSyncExpectedVersions
 }
 export interface ProjectSyncControllerOptions {
@@ -52,6 +58,7 @@ export interface ProjectSyncControllerOptions {
   scope: ProjectSyncScope
   manuscriptPath: string
   host: ProjectSyncControllerHost
+  chunkHost?: ChunkHost
   remote: ProjectSyncRemote
   getDefaultPaths: (files: ProjectFileInventory['files']) => string[]
   canUpload: () => boolean
@@ -64,7 +71,7 @@ interface Pass { stored: ProjectSyncStateSnapshot; rows: ProjectSyncControllerRo
 class StateSaveFailure extends Error {}
 const message = (error: unknown) => error instanceof Error ? error.message : error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error)
 function pathKey(path: string) {
-  if (normalizeProjectRelativePath(path) !== path || !isSyncProjectFilePath(path)) throw new Error('Choose an ordinary project-relative file outside private metadata and dependency folders.')
+  if (normalizeProjectRelativePath(path) !== path || !isVisibleSyncPath(path)) throw new Error('Choose a visible project-relative file outside private metadata and dependency folders.')
   return path
 }
 async function fingerprint(bytes: Uint8Array) {
@@ -77,6 +84,7 @@ export class ProjectSyncController {
   snapshot: ProjectSyncControllerSnapshot = { rows: [], busy: false, paused: false, trackedPaths: [], excludedPaths: [], stale: true }
   private queue: Promise<unknown> = Promise.resolve()
   private listeners = new Set<(snapshot: ProjectSyncControllerSnapshot) => void>()
+  private cancellation = new AbortController()
   private closed = false
   private pauseRequested = false
   private pendingExclusions = new Set<string>()
@@ -84,7 +92,7 @@ export class ProjectSyncController {
   constructor(private readonly options: ProjectSyncControllerOptions) {}
   getSnapshot = () => this.snapshot
   subscribe = (listener: (snapshot: ProjectSyncControllerSnapshot) => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
-  dispose() { this.closed = true; this.listeners.clear() }
+  dispose() { this.closed = true; this.cancellation.abort(); this.listeners.clear() }
   private active() { if (this.closed) throw new Error('This synchronization session is closed.') }
   private publish(patch: Partial<ProjectSyncControllerSnapshot>) {
     this.snapshot = { ...this.snapshot, ...patch }
@@ -134,7 +142,7 @@ export class ProjectSyncController {
     this.active()
     const reader = comparison ? this.options.remote.readCopy ?? this.options.remote.read : this.options.remote.read
     const bytes = Uint8Array.from(await reader.call(this.options.remote, remote.path, remote.versionId))
-    if (bytes.byteLength > MAX_SELECTIVE_SYNC_FILE_BYTES || remote.size !== undefined && bytes.byteLength !== remote.size) throw new Error('The online file does not match its bounded version descriptor. Refresh before retrying.')
+    if (bytes.byteLength > MAX_BUFFERED_PROJECT_FILE_BYTES || remote.size !== undefined && bytes.byteLength !== remote.size) throw new Error('The online file does not match its bounded version descriptor. Refresh before retrying.')
     const hash = await fingerprint(bytes)
     if (remote.hash && hash !== remote.hash) throw new Error('The online file fingerprint changed. Both copies were preserved.')
     this.active()
@@ -145,7 +153,7 @@ export class ProjectSyncController {
     this.active()
     const file = await this.options.host.readProjectSyncFile(this.options.root, local.path, local.hash)
     const bytes = Uint8Array.from(file.bytes)
-    if (bytes.byteLength > MAX_SELECTIVE_SYNC_FILE_BYTES || file.hash !== local.hash || await fingerprint(bytes) !== local.hash) throw new Error('The local file changed while it was being read. Refresh before continuing.')
+    if (bytes.byteLength > MAX_BUFFERED_PROJECT_FILE_BYTES || file.hash !== local.hash || await fingerprint(bytes) !== local.hash) throw new Error('The local file changed while it was being read. Refresh before continuing.')
     this.active()
     return bytes
   }
@@ -155,14 +163,15 @@ export class ProjectSyncController {
     this.active()
     const inventory = await this.options.host.listProjectFiles(this.options.root)
     this.active()
-    const localFiles = inventory.files.filter((file) => isSyncProjectFilePath(file.path))
+    const localFiles = inventory.files.filter((file) => isVisibleSyncPath(file.path))
     // After the first selection, a new reference (including a collaborator's edit)
     // can suggest a file in Files, but cannot authorize uploading it from this device.
     const selected = (defaults: Iterable<string>) => [...new Set([
       ...stored.state.trackedPaths, ...(stored.revision === null ? defaults : []),
-    ])].filter(path => !stored.state.excludedPaths.includes(path)).sort()
+    ])].filter(path => isVisibleSyncPath(path) && !stored.state.excludedPaths.includes(path)).sort()
     const preliminary = selected(this.options.getDefaultPaths(localFiles))
-    const remoteFiles = (await this.options.remote.list(stored.state.baselines, preliminary)).map((file) => ({ ...file }))
+    const remoteFiles = (await this.options.remote.list(stored.state.baselines, preliminary))
+      .filter(file => !hasHiddenPathSegment(file.path)).map(file => ({ ...file }))
     this.active()
     const remoteByPath = new Map<string, ProjectSyncRemoteFile>()
     for (const file of remoteFiles) {
@@ -171,10 +180,11 @@ export class ProjectSyncController {
       remoteByPath.set(path, file)
     }
     const selectable = [...new Map([...localFiles, ...remoteFiles.map((file) => ({ path: file.path, bytes: file.size ?? 0, modifiedMs: 0 }))].map((file) => [file.path, file])).values()]
-    const defaults = new Set(this.options.getDefaultPaths(selectable).map(pathKey))
-    const excluded = new Set(stored.state.excludedPaths)
+    const defaults = new Set(this.options.getDefaultPaths(selectable).filter(path => !hasHiddenPathSegment(path)).map(pathKey))
+    const excluded = new Set(stored.state.excludedPaths.filter(isVisibleSyncPath))
     const tracked = selected(defaults)
     const pass: Pass = { stored, rows: [] }
+    // Retire legacy dotfile selections without touching either copy or its last common version.
     if (JSON.stringify(tracked) !== JSON.stringify(stored.state.trackedPaths)) await this.save(pass, { ...stored.state, trackedPaths: tracked })
     const allPaths = [...new Set([...selectable.map((file) => file.path), ...tracked])].sort()
     const inspection = await this.inspect(tracked)
@@ -191,8 +201,14 @@ export class ProjectSyncController {
       if (error || remote?.conflict) classification = { path, state: 'conflict', action: 'resolve', reason: error ?? remote!.conflict!, expectedLocalHash: local?.hash ?? null, expectedRemoteVersionId: remote?.versionId ?? null }
       else {
         const baseline = pass.stored.state.baselines[path]
+        // An immutable chunk manifest proves equality even when neither side has
+        // a common baseline. Do not fetch a large file merely to compare it.
+        const manifest = remote?.file
+        if (remote && manifest && local?.hash && local.bytes === manifest.size && manifest.chunkSize === PROJECT_FILE_CHUNK_BYTES &&
+            local.partHashes?.length === Math.ceil(local.bytes / manifest.chunkSize) && local.partHashes.length === manifest.parts.length &&
+            manifest.parts.every((part, index) => part.partNumber === index + 1 && part.sha256 === local.partHashes![index])) remote.hash = local.hash
         classification = classifySelectiveSyncFile({ local: { ...local!, size: local!.bytes }, remote, baseline })
-        const compare = compareInitialContents && !pass.stored.state.paused && !this.pauseRequested && classification.state === 'conflict' && local!.exists && local!.hash && remote && !remote.deleted && !remote.conflict && (!baseline || local!.hash !== baseline.localHash && remote.versionId !== baseline.remoteVersionId)
+        const compare = !manifest && compareInitialContents && !pass.stored.state.paused && !this.pauseRequested && classification.state === 'conflict' && local!.exists && local!.hash && remote && !remote.deleted && !remote.conflict && (!baseline || local!.hash !== baseline.localHash && remote.versionId !== baseline.remoteVersionId)
         if (compare) {
           try { const { hash } = await this.readRemote(remote); remote.hash = hash; classification = classifySelectiveSyncFile({ local: { ...local!, size: local!.bytes }, remote, baseline }) }
           catch (cause) { this.rowErrors.set(path, message(cause)) }
@@ -218,13 +234,57 @@ export class ProjectSyncController {
     await this.options.onRemoteWritten?.(path, bytes, versionId)
     this.active()
   }
+  private chunks() {
+    this.active()
+    if (!this.options.chunkHost?.available) throw new Error('Large file synchronization requires a current desktop application.')
+    return this.options.chunkHost
+  }
+  private async writeSource(local: ProjectSyncFileSnapshot, expectedVersionId: string | null) {
+    this.writable()
+    if (!this.options.remote.writeSource) throw new Error('The server does not support resumable synchronization.')
+    const source = projectSyncFileSource(this.options.root, local, this.chunks())
+    try {
+      return await this.options.remote.writeSource(local.path, source, expectedVersionId, (completedBytes, totalBytes) => {
+        this.publish({ transfer: { path: local.path, direction: 'upload', completedBytes, totalBytes } })
+      })
+    } finally { this.publish({ transfer: undefined }) }
+  }
+  private async applyDownload(file: ProjectFile, path: string, expectedHash: string | null) {
+    const host = this.chunks()
+    const { remote, scope, root } = this.options
+    if (!remote.openFile) throw new Error('The server does not support resumable synchronization.')
+    const source = await remote.openFile(file)
+    const scopeKey = projectFileScopeKey({ ...scope, userId: source.userId, fileId: file.id })
+    let applied: ApplyProjectSyncFileResult | undefined
+    await downloadProjectFile({
+      file, scopeKey, readPart: source.readPart, signal: this.cancellation.signal,
+      onProgress: (completedBytes, totalBytes) => this.publish({ transfer: { path, direction: 'download', completedBytes, totalBytes } }),
+    }, {
+      desktop: host,
+      install: async (operation, spec) => {
+        await source.assertCurrent()
+        this.active()
+        applied = await host.applyProjectSyncDownload({ root, path, expectedHash, operation, spec })
+      },
+    }).finally(() => this.publish({ transfer: undefined }))
+    this.active()
+    if (!applied || applied.path !== path || applied.bytes !== file.size) throw new Error('The download did not complete. Retry to resume it.')
+    return applied
+  }
   private async upload(pass: Pass, row: ProjectSyncControllerRow) {
     this.writable()
-    const bytes = await this.readLocal(row.local!)
+    const local = row.local!
+    if (local.bytes > MAX_BUFFERED_PROJECT_FILE_BYTES) {
+      const written = await this.writeSource(local, row.expectedRemoteVersionId)
+      await this.baseline(pass, row.path, local.hash!, written.versionId)
+      await this.localApplied(row.path, { path: row.path, bytes: local.bytes, hash: local.hash!, recoveryPath: null })
+      return
+    }
+    const bytes = await this.readLocal(local)
     this.active()
     const written = await this.options.remote.write(row.path, bytes, row.expectedRemoteVersionId)
     const common = written.bytes ? Uint8Array.from(written.bytes) : bytes
-    if (common.byteLength > MAX_SELECTIVE_SYNC_FILE_BYTES) throw new Error('The published file exceeds the synchronization limit.')
+    if (common.byteLength > MAX_BUFFERED_PROJECT_FILE_BYTES) throw new Error('The published file exceeds the synchronization limit.')
     const hash = await fingerprint(common)
     if (hash !== row.local!.hash) {
       const applied = await this.apply(row.path, common, row.local!.hash)
@@ -242,6 +302,12 @@ export class ProjectSyncController {
   }
   private async download(pass: Pass, row: ProjectSyncControllerRow) {
     const remote = row.remote!
+    if (remote.file) {
+      const applied = await this.applyDownload(remote.file, row.path, row.expectedLocalHash)
+      await this.baseline(pass, row.path, applied.hash, remote.versionId)
+      await this.localApplied(row.path, applied)
+      return
+    }
     let { bytes, hash } = await this.readRemote(remote)
     let versionId = remote.versionId
     let promoted = false
@@ -328,6 +394,31 @@ export class ProjectSyncController {
     await this.remoteWritten(copy, bytes, written.versionId)
     return copy
   }
+  private async archiveLarge(pass: Pass, current: ProjectSyncControllerRow, side: 'local' | 'online') {
+    this.writable()
+    const copy = this.copyPath(current.path, side)
+    const applied = side === 'local'
+      ? await this.chunks().copyProjectSyncFile(this.options.root, current.path, current.local!.hash!, copy)
+      : await this.applyDownload(current.remote!.file!, copy, null)
+    const [snapshot] = await this.options.host.inspectProjectSyncFiles(this.options.root, [copy])
+    if (!snapshot || snapshot.path !== copy || snapshot.hash !== applied.hash) throw new Error('The conflict copy changed before upload. Both originals were preserved.')
+    const written = await this.writeSource(snapshot, null)
+    await this.save(pass, { ...pass.stored.state, trackedPaths: [...new Set([...pass.stored.state.trackedPaths, copy])].sort(), baselines: { ...pass.stored.state.baselines, [copy]: { localHash: applied.hash, remoteVersionId: written.versionId } } })
+    await this.localApplied(copy, applied)
+  }
+  private async localPreview(local: ProjectSyncFileSnapshot) {
+    if (local.bytes <= MAX_BUFFERED_PROJECT_FILE_BYTES) return this.readLocal(local)
+    const source = projectSyncFileSource(this.options.root, local, this.chunks())
+    return new Uint8Array(await source.slice(0, PROJECT_FILE_CHUNK_BYTES).arrayBuffer()).slice(0, 24_000)
+  }
+  private async remotePreview(remote: ProjectSyncRemoteFile) {
+    if (!remote.file) return this.readRemote(remote, true)
+    if (!this.options.remote.openFile) throw new Error('The server does not support resumable synchronization.')
+    const source = await this.options.remote.openFile(remote.file)
+    const bytes = await source.readPart(1, this.cancellation.signal)
+    await source.assertCurrent()
+    return { bytes: bytes.slice(0, 24_000), hash: remote.hash }
+  }
   private sameVersions(before: ProjectSyncControllerRow, after: ProjectSyncControllerRow) {
     return before.local?.exists === after.local?.exists && before.local?.hash === after.local?.hash
       && before.remote?.versionId === after.remote?.versionId && Boolean(before.remote?.deleted) === Boolean(after.remote?.deleted)
@@ -347,14 +438,14 @@ export class ProjectSyncController {
       const current = pass.rows.find((row) => row.path === path)
       if (!current?.tracked || !current.local || !this.sameVersions(displayed, current)) throw new Error('This file changed since it was displayed. Both copies are preserved; compare the refreshed versions.')
       const [localBytes, online] = await Promise.all([
-        current.local.exists ? this.readLocal(current.local) : Promise.resolve(undefined),
-        current.remote && !current.remote.deleted ? this.readRemote(current.remote, true) : Promise.resolve(undefined),
+        current.local.exists ? this.localPreview(current.local) : Promise.resolve(undefined),
+        current.remote && !current.remote.deleted ? this.remotePreview(current.remote) : Promise.resolve(undefined),
       ])
       this.active()
       comparison = {
         path,
-        ...(localBytes ? { local: { bytes: localBytes, hash: current.local.hash! } } : {}),
-        ...(online ? { remote: { bytes: online.bytes, hash: online.hash, versionId: current.remote!.versionId } } : {}),
+        ...(localBytes ? { local: { bytes: localBytes, hash: current.local.hash!, ...(localBytes.length < current.local.bytes ? { size: current.local.bytes } : {}) } } : {}),
+        ...(online ? { remote: { bytes: online.bytes, hash: online.hash, versionId: current.remote!.versionId, ...(current.remote!.file ? { size: current.remote!.file.size } : {}) } } : {}),
         expected: { localHash: current.expectedLocalHash, remoteVersionId: current.expectedRemoteVersionId },
       }
     }).then(() => { this.active(); return comparison! })
@@ -369,33 +460,26 @@ export class ProjectSyncController {
       const pass = await this.load()
       const current = pass.rows.find((row) => row.path === path)
       if (!current?.tracked || !current.local || !this.sameVersions(displayed, current)) throw new Error('This file changed since the conflict was displayed. Both copies are preserved; review the refreshed versions.')
-      const localBytes = current.local.exists ? await this.readLocal(current.local) : undefined
-      const online = current.remote && !current.remote.deleted ? await this.readRemote(current.remote) : undefined
-      if (choice === 'both' && (!localBytes || !online)) throw new Error('Keeping both needs two available files. Restore the missing copy or stop following this path.')
-      if (choice === 'local' && !localBytes) throw new Error('The local file is missing. Choose the online copy or stop following this path.')
+      const local = current.local.exists ? current.local : undefined
+      const online = current.remote && !current.remote.deleted ? current.remote : undefined
+      if (choice === 'both' && (!local || !online)) throw new Error('Keeping both needs two available files. Restore the missing copy or stop following this path.')
+      if (choice === 'local' && !local) throw new Error('The local file is missing. Choose the online copy or stop following this path.')
       if (choice === 'remote' && !online) throw new Error('The online file is missing. Publish the local copy or stop following this path.')
-      if (choice === 'local' && online) await this.archive(pass, path, online.bytes, 'online')
-      if ((choice === 'remote' || choice === 'both') && localBytes) await this.archive(pass, path, localBytes, 'local')
+      if (choice === 'local' && online) {
+        if (online.file) await this.archiveLarge(pass, current, 'online')
+        else await this.archive(pass, path, (await this.readRemote(online, true)).bytes, 'online')
+      }
+      if (choice !== 'local' && local) {
+        if (local.bytes > MAX_BUFFERED_PROJECT_FILE_BYTES) await this.archiveLarge(pass, current, 'local')
+        else await this.archive(pass, path, await this.readLocal(local), 'local')
+      }
       // Archiving takes time: reject any intervening edit before choosing the winner.
       const checked = await this.load()
       const latest = checked.rows.find((row) => row.path === path)
       if (!latest || !this.sameVersions(current, latest)) throw new Error('A copy changed while preserving the conflict. Both original versions and the conflict copy are kept; refresh before retrying.')
       pass.stored = checked.stored
-      if (choice === 'local') await this.upload(pass, current)
-      else {
-        let versionId = current.remote!.versionId
-        let bytes = online!.bytes
-        if (versionId.startsWith('live-preview:') && this.options.canUpload() && this.options.remote.canWrite?.() !== false) {
-          this.writable()
-          const written = await this.options.remote.write(path, bytes, versionId)
-          versionId = written.versionId
-          bytes = written.bytes ? Uint8Array.from(written.bytes) : bytes
-          await this.remoteWritten(path, bytes, versionId)
-        }
-        const applied = await this.apply(path, bytes, current.expectedLocalHash)
-        await this.baseline(pass, path, applied.hash, versionId)
-        await this.localApplied(path, applied)
-      }
+      if (choice === 'local') await this.upload(pass, latest)
+      else await this.download(pass, latest)
       this.rowErrors.delete(path)
       await this.load()
     })

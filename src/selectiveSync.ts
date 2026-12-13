@@ -1,7 +1,7 @@
-import { isSyncProjectFilePath } from './collaboration/projectFiles'
+import { isVisibleSyncPath, PROJECT_FILE_QUOTA_BYTES } from './collaboration/projectFiles'
 import { normalizeProjectRelativePath } from './projectPaths'
 
-export const MAX_SELECTIVE_SYNC_FILE_BYTES = 32 * 1024 * 1024
+export const MAX_SELECTIVE_SYNC_FILE_BYTES = PROJECT_FILE_QUOTA_BYTES
 
 export interface SelectiveSyncLocalFile {
   path: string
@@ -41,7 +41,7 @@ export interface SelectiveSyncClassification {
 
 function ordinaryPath(path: string) {
   const normalized = normalizeProjectRelativePath(path)
-  if (!normalized || normalized !== path || path.split('/').some((segment) => ['.git', '.draftmatter'].includes(segment.toLowerCase()))) {
+  if (!normalized || normalized !== path || !isVisibleSyncPath(path)) {
     throw new Error('Synchronization requires an ordinary project-relative path.')
   }
   return normalized
@@ -62,7 +62,7 @@ export function classifySelectiveSyncFile({ local, remote, baseline, maxBytes = 
     expectedRemoteVersionId: remote?.versionId ?? null,
   })
   if (local.tooLarge || (local.size ?? 0) > maxBytes || remote && !remote.deleted && (remote.size ?? 0) > maxBytes) {
-    return result('too-large', 'none', 'This file exceeds the synchronization transfer limit. Its existing copies are preserved.')
+    return result('too-large', 'none', 'This file exceeds the 1 GB project storage limit. Its existing copies are preserved.')
   }
   if (local.exists && !local.hash) return result('conflict', 'resolve', 'The local file could not be fingerprinted. Refresh before deciding which copy to use.')
   const onlineExists = Boolean(remote && !remote.deleted)
@@ -106,7 +106,7 @@ export function defaultTrackedSyncPaths({ manuscriptPath, figurePaths = [], bibl
   bibliographyPaths?: readonly string[]
   excludedPaths?: readonly string[]
 }) {
-  const safe = (path: string) => { try { return isSyncProjectFilePath(path) ? ordinaryPath(path) : undefined } catch { return undefined } }
+  const safe = (path: string) => { try { return ordinaryPath(path) } catch { return undefined } }
   const excluded = new Set(excludedPaths.map(safe).filter((path): path is string => Boolean(path)))
   const explicit = [manuscriptPath, ...figurePaths, ...bibliographyPaths]
   const selected = new Set(explicit.map(safe).filter((path): path is string => Boolean(path)))

@@ -15,8 +15,8 @@ use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-const MAX_FILE_BYTES: u64 = 1_000_000_000;
-const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_FILE_BYTES: u64 = 1_000_000_000;
+pub(super) const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 const BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -349,6 +349,125 @@ fn destination_hash(path: &Path, cancel: &AtomicBool) -> Result<Option<String>, 
         Err(error) => Err(error.into()),
     }
 }
+fn assemble_parts(
+    session: &Path,
+    spec: &DownloadSpec,
+    temporary: &Path,
+    cancel: &AtomicBool,
+) -> Result<(u64, String), HostError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(temporary)?;
+    let mut total = 0;
+    let mut whole = Sha256::new();
+    let mut buffer = [0_u8; BUFFER_BYTES];
+    for part in &spec.parts {
+        check_cancelled(cancel)?;
+        let path = part_path(session, part.part_number)?;
+        let metadata = fs::symlink_metadata(&path)?;
+        if !metadata.is_file() || crate::is_link(&metadata) || metadata.len() != part.size {
+            return Err(HostError::InvalidProject(
+                "A cached file part is missing or changed; resume the download before saving."
+                    .into(),
+            ));
+        }
+        let mut input = File::open(&path)?;
+        let mut digest = Sha256::new();
+        let mut size = 0;
+        loop {
+            check_cancelled(cancel)?;
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            size += count as u64;
+            if size > part.size {
+                return Err(HostError::InvalidProject(
+                    "A cached file part grew during assembly.".into(),
+                ));
+            }
+            digest.update(&buffer[..count]);
+            whole.update(&buffer[..count]);
+            output.write_all(&buffer[..count])?;
+        }
+        if size != part.size || format!("{:x}", digest.finalize()) != part.sha256 {
+            return Err(HostError::InvalidProject("A cached file part failed its SHA-256 integrity check; the selected destination was not changed.".into()));
+        }
+        total += size;
+    }
+    if total != spec.size {
+        return Err(HostError::InvalidProject(
+            "The assembled file size did not match its manifest.".into(),
+        ));
+    }
+    output.sync_all()?;
+    drop(output);
+    check_cancelled(cancel)?;
+    Ok((total, format!("sha256:{:x}", whole.finalize())))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncDownload {
+    root: String,
+    path: String,
+    expected_hash: Option<String>,
+    operation: DownloadOperation,
+    spec: DownloadSpec,
+}
+
+fn apply_download_impl(
+    app_cache: &Path,
+    request: SyncDownload,
+    cancel: &AtomicBool,
+) -> Result<crate::project_sync::ApplyProjectSyncFileResult, HostError> {
+    check_cancelled(cancel)?;
+    let root = cache_root(app_cache)?;
+    let session = session(&root, &request.operation.cache_key, false)?;
+    let _guard = ProjectLock::acquire(&session)?;
+    let spec = read_spec(&session)?;
+    if spec != request.spec || spec.cache_key != request.operation.cache_key {
+        return Err(HostError::Conflict(
+            "The download manifest changed. Refresh and retry.".into(),
+        ));
+    }
+    let result = crate::project_sync::apply_staged(
+        &request.root,
+        &request.path,
+        request.expected_hash,
+        |_, staged| assemble_parts(&session, &spec, staged, cancel),
+        false,
+        |_| {},
+        |_| {},
+    )?;
+    // Only successful publication releases the disk cache. Interrupted
+    // downloads and failed CAS retain their verified parts for another attempt.
+    for part in &spec.parts {
+        if let Ok(path) = part_path(&session, part.part_number) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn apply_project_sync_download(
+    app: tauri::AppHandle,
+    registry: tauri::State<'_, DownloadRegistry>,
+    request: SyncDownload,
+) -> Result<crate::project_sync::ApplyProjectSyncFileResult, HostError> {
+    let cache = app_cache(&app)?;
+    let cancel = registry.active(&request.operation)?;
+    tauri::async_runtime::spawn_blocking(move || apply_download_impl(&cache, request, &cancel))
+        .await
+        .map_err(|error| HostError::Io(error.to_string()))?
+}
+
 fn save_to_path(
     app_cache: &Path,
     key: &str,
@@ -375,57 +494,7 @@ fn save_to_path(
     let spec = read_spec(&session)?;
     let temporary = parent.join(format!(".draftmatter-download-{}.tmp", Uuid::new_v4()));
     let result = (|| {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut output = options.open(&temporary)?;
-        let mut total = 0;
-        let mut buffer = [0_u8; BUFFER_BYTES];
-        for part in &spec.parts {
-            check_cancelled(cancel)?;
-            let path = part_path(&session, part.part_number)?;
-            let metadata = fs::symlink_metadata(&path)?;
-            if !metadata.is_file() || crate::is_link(&metadata) || metadata.len() != part.size {
-                return Err(HostError::InvalidProject(
-                    "A cached file part is missing or changed; resume the download before saving."
-                        .into(),
-                ));
-            }
-            let mut input = File::open(&path)?;
-            let mut digest = Sha256::new();
-            let mut size = 0;
-            loop {
-                check_cancelled(cancel)?;
-                let count = input.read(&mut buffer)?;
-                if count == 0 {
-                    break;
-                }
-                size += count as u64;
-                if size > part.size {
-                    return Err(HostError::InvalidProject(
-                        "A cached file part grew during assembly.".into(),
-                    ));
-                }
-                digest.update(&buffer[..count]);
-                output.write_all(&buffer[..count])?;
-            }
-            if size != part.size || format!("{:x}", digest.finalize()) != part.sha256 {
-                return Err(HostError::InvalidProject("A cached file part failed its SHA-256 integrity check; the selected destination was not changed.".into()));
-            }
-            total += size;
-        }
-        if total != spec.size {
-            return Err(HostError::InvalidProject(
-                "The assembled file size did not match its manifest.".into(),
-            ));
-        }
-        output.sync_all()?;
-        drop(output);
-        check_cancelled(cancel)?;
+        let (total, _) = assemble_parts(&session, &spec, &temporary, cancel)?;
         if destination_hash(&destination, cancel)? != expected {
             return Err(HostError::Conflict("The selected destination changed while the file was being saved. Choose it again explicitly.".into()));
         }
@@ -475,6 +544,37 @@ pub async fn begin_project_file_download(
     .await
     .map_err(|error| HostError::Io(error.to_string()))?
 }
+// Sending binary data as a JSON number array multiplies memory use on both
+// sides of the webview. Reuse the same authenticated cache and integrity checks.
+#[tauri::command]
+pub async fn write_project_file_download_bytes(
+    app: tauri::AppHandle,
+    registry: tauri::State<'_, DownloadRegistry>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), HostError> {
+    let invalid = || HostError::InvalidProject("Invalid binary download part.".into());
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(invalid)
+    };
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(invalid());
+    };
+    if bytes.len() as u64 > CHUNK_BYTES {
+        return Err(invalid());
+    }
+    let part = DownloadWrite {
+        cache_key: header("x-download-key")?.into(),
+        operation_id: header("x-download-operation")?.into(),
+        part_number: header("x-download-part")?.parse().map_err(|_| invalid())?,
+        bytes: bytes.clone(),
+    };
+    write_project_file_download_part(app, registry, part).await
+}
+
 #[tauri::command]
 pub async fn write_project_file_download_part(
     app: tauri::AppHandle,
@@ -583,6 +683,82 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
+    }
+    #[test]
+    fn chunked_project_sync_rechecks_the_destination_and_preserves_a_recovery_copy() {
+        let cache = tempdir().unwrap();
+        let project = tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let first = vec![45; CHUNK_BYTES as usize];
+        let tail = b"end";
+        let mut spec = spec(&first);
+        spec.size = 4 * CHUNK_BYTES + tail.len() as u64;
+        for number in 2..=4 {
+            spec.parts.push(DownloadPart {
+                part_number: number,
+                ..spec.parts[0].clone()
+            });
+        }
+        spec.parts.push(DownloadPart {
+            part_number: 5,
+            size: tail.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(tail)),
+        });
+        begin(cache.path(), &spec).unwrap();
+        let mut expected = Sha256::new();
+        for part in &spec.parts {
+            let bytes = if part.part_number < 5 {
+                first.as_slice()
+            } else {
+                tail.as_slice()
+            };
+            expected.update(bytes);
+            write_part(
+                cache.path(),
+                &DownloadWrite {
+                    cache_key: spec.cache_key.clone(),
+                    operation_id: "test".into(),
+                    part_number: part.part_number,
+                    bytes: bytes.to_vec(),
+                },
+                &cancel,
+            )
+            .unwrap();
+        }
+        let path = "measurements.csv";
+        let target = project.path().join(path);
+        let request = |expected_hash| SyncDownload {
+            root: project.path().to_string_lossy().into_owned(),
+            path: path.into(),
+            expected_hash,
+            operation: DownloadOperation {
+                cache_key: spec.cache_key.clone(),
+                operation_id: "test".into(),
+            },
+            spec: spec.clone(),
+        };
+        fs::write(&target, b"local edit").unwrap();
+        assert!(matches!(
+            apply_download_impl(cache.path(), request(None), &cancel),
+            Err(HostError::Conflict(_))
+        ));
+        assert_eq!(fs::read(&target).unwrap(), b"local edit");
+        let applied = apply_download_impl(
+            cache.path(),
+            request(Some(format!("sha256:{:x}", Sha256::digest(b"local edit")))),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(applied.hash, format!("sha256:{:x}", expected.finalize()));
+        assert_eq!(fs::metadata(target).unwrap().len(), spec.size);
+        assert_eq!(
+            fs::read(project.path().join(applied.recovery_path.unwrap())).unwrap(),
+            b"local edit"
+        );
+        assert!(begin(cache.path(), &spec)
+            .unwrap()
+            .completed_parts
+            .is_empty());
     }
     #[test]
     fn reopening_rehashes_disk_parts_and_refetches_same_size_corruption() {
