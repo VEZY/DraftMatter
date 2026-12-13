@@ -180,6 +180,43 @@ overwritten. DraftMatter opens the local copy and uses the normal manuscript
 selector when several Markdown or Quarto files are available. Opening the clone
 does not run project code.
 
+## See who has access to a paper
+
+Open **Workspaces** from Home or your account menu. Select a workspace, then
+a paper. All members can read the papers and shared files in that workspace,
+including papers added later. Choose a private workspace to keep a new paper
+separate. Owners can change other members’ roles directly in the access table.
+
+Owners can invite someone to a single paper or to the whole workspace.
+
+- **Invite reviewer** under **External reviewers** grants **Commenter** access
+  to the selected paper only. Reviewers see its live text, embedded content and
+  existing comments. They can comment without editing the manuscript. Under
+  **Additional files**, select any file versions they need. The default shares
+  no extra files. Future versions of those files stay private. The reviewer
+  must accept with the verified email address you entered. Access starts on
+  acceptance and lasts 30 days by default. Choose **Revoke** to cancel a pending
+  invitation or end access early.
+- **Invite member** next to **Who has access** covers every current and future
+  paper in the workspace, even if you have selected a particular paper. Enter
+  an email and choose a role. If you check **Let any signed-in user accept this
+  link**, the first eligible account to use the link can join, even if someone
+  forwarded it. Reopen **Invite member** to revoke a pending invitation.
+
+For either invitation, copy the one-use link (or desktop token) and send it
+yourself. It expires after seven days. The recipient needs an activated alpha
+account.
+
+- **Workspace** sets the default for current and future papers.
+- **This paper** sets a role for the selected paper only. Choose **Use workspace**
+  to follow the default again. An explicit role stays in place even when it
+  matches the workspace role.
+
+Changes save as you select them. Changing someone to **Viewer** cancels their
+open review requests on the affected papers. Ownership transfers are separate.
+Other members see the people who can participate in review. Additional viewers
+may have read access.
+
 ## Synchronize a selected part of a local project
 
 Connect a local desktop project to its collaboration server, then open

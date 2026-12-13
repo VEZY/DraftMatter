@@ -33,7 +33,8 @@ export function useProjectSynchronization(options: ProjectSynchronizationOptions
   const link = options.project?.config.collaboration
   let sameService = false
   try { sameService = Boolean(link && service && normalizeCollaborationServiceUrl(link.serviceUrl).apiUrl === service.client.urls.apiUrl) } catch { /* Invalid links cannot enable synchronization. */ }
-  const active = Boolean(desktopHost.available && root && path && service && options.connected
+  // Review files are pinned snapshots. They must never replace a linked working copy.
+  const active = Boolean(desktopHost.available && root && path && service && !service.workspace.reviewOnly && options.connected
     && sameService && link && link.workspaceId === service?.workspace.id && link.projectId === service?.projectId)
 
   useEffect(() => {
@@ -45,7 +46,7 @@ export function useProjectSynchronization(options: ProjectSynchronizationOptions
       const currentLink = current.project?.config.collaboration
       try {
         return !disposed && current.connected && current.project?.root === root && current.manuscriptPath === path
-          && current.service?.client === service.client && current.service.currentUserId === service.currentUserId
+          && current.service?.client === service.client && !current.service.workspace.reviewOnly && current.service.currentUserId === service.currentUserId
           && current.service.workspace.id === service.workspace.id && current.service.projectId === service.projectId
           && currentLink?.workspaceId === service.workspace.id && currentLink.projectId === service.projectId
           && normalizeCollaborationServiceUrl(currentLink.serviceUrl).apiUrl === service.client.urls.apiUrl

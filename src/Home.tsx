@@ -18,6 +18,7 @@ import { legalConfiguration, type LegalDocumentId } from './legalConfig'
 
 interface HomeProps {
   onSettings?: (section?: 'profile' | 'security') => void
+  onWorkspaces?: (workspaceId?: string) => void
   preferredWorkspaceId?: string
   onOpenDraft: (launch: CollaborationProjectLaunch) => void
   onNewDraft: () => void
@@ -69,7 +70,7 @@ function DraftRow({
       <span className="home-draft-icon"><Icon name="document" size={18} /></span>
       <span className="home-draft-copy">
         <strong>{draft.name}</strong>
-        <small>{draft.workspaceName} · {activityLabel(draft)}</small>
+        <small>{draft.reviewOnly && 'External review · '}{draft.workspaceName} · {activityLabel(draft)}</small>
         {(draft.reviewRequested || draft.participantCount !== undefined) && <em>{draft.reviewRequested ? 'Review requested' : ''}{draft.reviewRequested && draft.participantCount !== undefined ? ' · ' : ''}{draft.participantCount !== undefined ? `${draft.participantCount} ${draft.participantCount === 1 ? 'person' : 'people'}` : ''}</em>}
       </span>
       <span className={`home-role home-role-${draft.role}`}>{roleLabel(draft.role)}</span>
@@ -355,6 +356,7 @@ function AppHome({
 
 function Catalogue({
   onSettings,
+  onWorkspaces,
   preferredWorkspaceId,
   onOpenDraft,
   onNewDraft,
@@ -372,7 +374,7 @@ function Catalogue({
   onOpenTutorial,
   onConnectAssistants,
   onOpenLegal,
-}: Pick<HomeProps, 'onSettings' | 'preferredWorkspaceId' | 'onOpenDraft' | 'onNewDraft' | 'onNewLocalDraft' | 'onClonePaper' | 'onOpenLocalPaper' | 'onOpenLocalProject' | 'onOpenLocalRecent' | 'onForgetLocalRecent' | 'onStartLocalCollaboration' | 'localProjects' | 'localProblem' | 'onOpenLearn' | 'onOpenLanguages' | 'onOpenTutorial' | 'onOpenLegal'> & { onConnectAssistants: () => void }) {
+}: Pick<HomeProps, 'onSettings' | 'onWorkspaces' | 'preferredWorkspaceId' | 'onOpenDraft' | 'onNewDraft' | 'onNewLocalDraft' | 'onClonePaper' | 'onOpenLocalPaper' | 'onOpenLocalProject' | 'onOpenLocalRecent' | 'onForgetLocalRecent' | 'onStartLocalCollaboration' | 'localProjects' | 'localProblem' | 'onOpenLearn' | 'onOpenLanguages' | 'onOpenTutorial' | 'onOpenLegal'> & { onConnectAssistants: () => void }) {
   const session = useCollaborationSession()
   const [query, setQuery] = useState('')
   const [workspaceId, setWorkspaceId] = useState(() => (
@@ -398,6 +400,7 @@ function Catalogue({
   const owned = visibleDrafts.filter((draft) => draft.role === 'owner')
   const shared = visibleDrafts.filter((draft) => draft.role !== 'owner')
   const accountName = session.profile?.displayName ?? session.profile?.email ?? session.profile?.userId ?? 'Account'
+  const browseWorkspaces = onWorkspaces ? () => onWorkspaces(workspaceId === 'all' ? undefined : workspaceId) : undefined
   const openDraft = (draft: CatalogueDraft) => {
     const launch = session.launchFor(draft.workspaceId, draft.id, { canBootstrap: false })
     if (launch) onOpenDraft(launch)
@@ -418,7 +421,7 @@ function Catalogue({
         <button className="home-link-button" onClick={onOpenLanguages}>Languages</button>
         {desktopHost.available && <button className="home-link-button" onClick={onConnectAssistants}>Connect AI</button>}
         <button className="home-link-button" onClick={onOpenLearn}>Help</button>
-        <AccountMenu onSettings={onSettings} />
+        <AccountMenu onSettings={onSettings} onWorkspaces={browseWorkspaces} />
             <DesktopUpdateButton />
       </header>
 
@@ -443,6 +446,7 @@ function Catalogue({
         </section>
 
         <div className="home-catalogue-tools">
+          {browseWorkspaces && <button className="dm-browse-workspaces" onClick={browseWorkspaces}><Icon name="users" size={16}/>Browse workspaces</button>}
           <label><span>Workspace</span><select value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}><option value="all">All workspaces</option>{session.workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select></label>
           <label><span>Role</span><select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as WorkspaceRole | 'all')}><option value="all">All roles</option><option value="owner">Owner</option><option value="editor">Editor</option><option value="commenter">Commenter</option><option value="viewer">Viewer</option></select></label>
           <label><span>Sort</span><select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="activity">Recent activity</option><option value="created">Created</option><option value="title">Title</option></select></label>

@@ -5,6 +5,7 @@ import type { EditorSaveGuard } from './App'
 import { desktopLaunchTarget } from './desktopLaunch'
 import { AccountSettings } from './AccountSettings'
 import { Home } from './Home'
+import { Workspaces } from './Workspaces'
 import { InvitationEntry } from './InvitationEntry'
 import { NewDraftWizard } from './NewDraftWizard'
 import { ClonePaperDialog } from './ClonePaperDialog'
@@ -109,7 +110,8 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const settingsOverEditor = route.destination === 'settings' && editorReturnRouteRef.current !== null
   const editorOverlayOpen = languagesOverEditor || settingsOverEditor
   const editorRoute = editorOverlayOpen ? editorReturnRouteRef.current! : route
-  const leaveSettingsForHome = async (signOut = false) => {
+  const leaveSettings = async (destination: 'home' | 'workspaces' | 'sign-out') => {
+    const signOut = destination === 'sign-out'
     const manuscript = editorReturnRouteRef.current
     const guard = saveBeforeLeaveRef.current
     if (settingsOverEditor && guard) {
@@ -127,14 +129,15 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
     setLaunch(null)
     setLocalLaunch(null)
     setStartCollaborationRoot('')
-    navigate({ destination: 'home' })
+    navigate({ destination: destination === 'workspaces' ? 'workspaces' : 'home' })
     if (signOut) session.signOut()
   }
   const settings = () => <AccountSettings
     section={route.destination === 'settings' ? route.section : 'profile'}
     navigate={section => navigate({ destination: 'settings', section })}
-    onHome={() => void leaveSettingsForHome()}
-    onSignOut={() => void leaveSettingsForHome(true)}
+    onHome={() => void leaveSettings('home')}
+    onSignOut={() => void leaveSettings('sign-out')}
+    onWorkspaces={() => void leaveSettings('workspaces')}
     onBackToManuscript={settingsOverEditor ? () => navigate(editorReturnRouteRef.current!) : undefined}
   />
   const withEditorOverlay = (editor: ReactNode) => <>
@@ -183,6 +186,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const home = (preferredWorkspaceId?: string) => (
     <>
       <Home
+        onWorkspaces={workspaceId => navigate({ destination: 'workspaces', workspaceId })}
         onSettings={(section = 'profile') => { editorReturnRouteRef.current = null; navigate({ destination: 'settings', section }) }}
         preferredWorkspaceId={preferredWorkspaceId}
         onOpenDraft={openDraft}
@@ -281,6 +285,18 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
 
   if (session.pendingInvitation || route.destination === 'invitation') {
     return <InvitationEntry onOpenDraft={openDraft} onBack={() => navigate({ destination: 'home' })} onOpenLegal={openLegal} />
+  }
+
+  if (route.destination === 'workspaces') {
+    if (!session.profile || !session.client) return home()
+    return <Workspaces
+      key={JSON.stringify([session.serviceUrl, session.profile.userId])}
+      workspaceId={route.workspaceId}
+      onSelect={workspaceId => navigate({ destination: 'workspaces', workspaceId }, true)}
+      onHome={() => navigate({ destination: 'home' })}
+      onSettings={openAccountSettings}
+      onOpenDraft={openDraft}
+    />
   }
 
   if (editorRoute.destination === 'collaborative-editor') {

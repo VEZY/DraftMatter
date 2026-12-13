@@ -25,6 +25,10 @@ async function mockIdentityProvider(page: Page | BrowserContext, expectedPrompt:
       const callback = new URL(url.searchParams.get('redirect_uri')!)
       callback.searchParams.set('state', url.searchParams.get('state')!)
       callback.searchParams.set('code', 'mock-authorization-code')
+      // Playwright's WebKit adapter cannot fulfill a mocked 302 response.
+      if (test.info().project.use.browserName === 'webkit') {
+        return route.fulfill({ contentType: 'text/html', body: '<script>location.replace(' + JSON.stringify(callback.href) + ')</script>' })
+      }
       return route.fulfill({ status: 302, headers: { location: callback.href } })
     }
     if (url.pathname === '/token') {
@@ -165,6 +169,7 @@ test('registers through the identity provider and keeps pending alpha accounts o
   expect(await page.evaluate(() => JSON.stringify({ local: Object.values(localStorage), session: Object.values(sessionStorage) }))).not.toMatch(/mock-account-token|mock-identity-hint/)
   await page.screenshot({ path: test.info().outputPath('alpha-pending-approval.png') })
   await page.getByRole('button', {name:/Account menu/}).click()
+  await expect(page.getByRole('button', {name: /Workspaces/i})).toHaveCount(0)
   await page.getByRole('button', {name:'Settings',exact:true}).click()
   await page.getByRole('link', {name:'Password and connections'}).click()
   const orcidLink = page.getByRole('link', { name: 'Connect your ORCID iD' })
@@ -184,6 +189,7 @@ test('pending authors can take the tour inside their example paper', async ({ pa
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Awaiting an invitation' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'How to', exact: true })).toHaveCount(0)
+  await expect.poll(() => requests).toEqual(['/api/session', '/api/account/identity', '/api/author-profile'])
   const before = [...requests]
   await page.getByRole('link', { name: /Try the example while you wait/ }).click()
   await page.getByRole('button', { name: 'Start guided tour' }).click()
@@ -496,4 +502,266 @@ test('keeps a shared manuscript out of the next account in the same browser', as
   await page.evaluate(() => { history.pushState({}, '', '/draft'); dispatchEvent(new PopStateEvent('popstate')) })
   await expect(page.getByText(privateText,{exact:true})).toHaveCount(0)
   expect(await page.evaluate(() => location.pathname)).toBe('/draft')
+})
+
+test('browses workspaces and checks effective paper access from Home and the account menu', async ({ page }) => {
+  const calls: string[] = []
+  const createdAt = '2026-11-17T12:00:00.000Z'
+  const lin = { userId: 'lin', displayName: 'Lin Green', workspaceRole: 'commenter', projectRole: undefined as string | undefined, effectiveRole: 'commenter' }
+  const linWater = { ...lin }
+  const expiresInMs = 7 * 24 * 60 * 60_000
+  const invitation = {
+    id: 'invite-1', workspaceId: 'canopy', createdBy: 'ada', email: 'alex@example.test', role: 'commenter',
+    createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + expiresInMs).toISOString(),
+  }
+  const invitationsPath = '/api/workspaces/canopy/invitations'
+  let pending = false
+  const reviewerPath = '/api/workspaces/canopy/projects/forest/reviewer-invitations'
+  const fileVersion = (id: string, size: number) => ({
+    id, path: 'data/canopy.csv', size, mediaType: 'text/csv', createdAt, createdBy: 'ada', chunkSize: 8 * 1024 * 1024,
+    parts: [{ partNumber: 1, size, sha256: 'a'.repeat(64) }],
+  })
+  const currentFile = fileVersion('file-current', 5120)
+  const reviewer = {
+    ...invitation, id: 'guest-1', projectId: 'forest', email: 'pat@example.test', accessDays: 14, fileIds: [currentFile.id],
+  }
+  let reviewPending = false
+  const responses: Record<string, unknown> = {
+    '/config': { oidc: publicOidc },
+    '/api/session': { userId: 'ada', displayName: 'Ada Researcher', email: 'ada@example.test' },
+    '/api/workspaces': { workspaces: [
+      { id: 'canopy', name: 'Canopy research', role: 'owner', createdAt },
+      { id: 'forest-lab', name: 'Forest lab', role: 'viewer', createdAt },
+      { id: 'nursery', name: 'Nursery', role: 'owner', createdAt },
+    ] },
+    '/api/workspaces/canopy/projects': { projects: [
+      { id: 'forest', workspaceId: 'canopy', name: 'Forest canopy recovery', role: 'owner', createdAt },
+      { id: 'water', workspaceId: 'canopy', name: 'Water use in dry forests', role: 'owner', createdAt },
+    ] },
+    '/api/workspaces/canopy/projects/forest/access': { access: [
+      { userId: 'ada', workspaceRole: 'owner', effectiveRole: 'owner', displayName: 'Ada Researcher' },
+      { userId: 'sam', workspaceRole: 'editor', projectRole: 'viewer', effectiveRole: 'viewer', displayName: 'Sam Lee' },
+      lin,
+    ] },
+    '/api/workspaces/canopy/projects/forest/files': {
+      files: [fileVersion('file-old', 1024), currentFile], uploads: [],
+      heads: [{ path: currentFile.path, versionId: currentFile.id, deleted: false }],
+      quota: { usedBytes: 6144, limitBytes: 1_000_000_000, reservedBytes: 0 },
+    },
+    '/api/workspaces/canopy/projects/water/reviewer-invitations': { invitations: [] },
+    '/api/workspaces/canopy/projects/water/access': { access: [
+      { userId: 'ada', workspaceRole: 'owner', effectiveRole: 'owner', displayName: 'Ada Researcher' },
+      { userId: 'sam', workspaceRole: 'editor', effectiveRole: 'editor', displayName: 'Sam Lee' },
+      linWater,
+    ] },
+    '/api/workspaces/forest-lab/projects': { projects: [
+      { id: 'seed', workspaceId: 'forest-lab', name: 'Seedling recruitment', role: 'commenter', participantCount: 3, createdAt },
+    ] },
+    '/api/workspaces/forest-lab/projects/seed/review-participants': { participants: [
+      { userId: 'jose', displayName: 'José Silva', role: 'owner' }, { userId: 'ada', role: 'commenter' },
+    ] },
+    '/api/workspaces/nursery/projects': { projects: [] },
+    '/api/workspaces/nursery/members': { members: [{ workspaceId: 'nursery', userId: 'ada', role: 'owner', joinedAt: createdAt }] },
+  }
+  await page.addInitScript(service => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
+  await mockIdentityProvider(page)
+  await page.route(serviceUrl + '/**', async route => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' } })
+    const path = new URL(request.url()).pathname
+    calls.push(path)
+    if (path === invitationsPath && request.method() === 'GET') {
+      return route.fulfill({ headers: cors, json: { invitations: pending ? [invitation] : [] } })
+    }
+    if (path === invitationsPath && request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({ email: invitation.email, role: invitation.role, expiresInMs })
+      pending = true
+      return route.fulfill({ status: 201, headers: cors, json: { invitation, token: 'mock-member-invite' } })
+    }
+    if (path === invitationsPath + '/' + invitation.id && request.method() === 'DELETE') {
+      pending = false
+      return route.fulfill({ status: 204, headers: cors })
+    }
+    if (path === reviewerPath && request.method() === 'GET') {
+      return route.fulfill({ headers: cors, json: { invitations: reviewPending ? [reviewer] : [] } })
+    }
+    if (path === reviewerPath && request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({ email: reviewer.email, accessDays: reviewer.accessDays, fileIds: [currentFile.id] })
+      reviewPending = true
+      return route.fulfill({ status: 201, headers: cors, json: { invitation: reviewer, token: 'review.test-secret' } })
+    }
+    if (path === reviewerPath + '/' + reviewer.id && request.method() === 'DELETE') {
+      reviewPending = false
+      return route.fulfill({ status: 204, headers: cors })
+    }
+    if (path === '/api/workspaces/canopy/members/lin' && request.method() === 'POST') {
+      const { role } = request.postDataJSON()
+      for (const access of [lin, linWater]) {
+        access.workspaceRole = role
+        access.effectiveRole = access.projectRole ?? role
+      }
+      return route.fulfill({ headers: cors, json: { userId: 'lin', workspaceId: 'canopy', role, joinedAt: createdAt } })
+    }
+    if (path === '/api/workspaces/canopy/projects/forest/access/lin' && ['POST', 'DELETE'].includes(request.method())) {
+      lin.projectRole = request.method() === 'DELETE' ? undefined : request.postDataJSON().role
+      lin.effectiveRole = lin.projectRole ?? lin.workspaceRole
+      return route.fulfill({ headers: cors, json: lin })
+    }
+    return route.fulfill({ status: responses[path] ? 200 : 404, headers: cors, json: responses[path] ?? { error: 'Unexpected endpoint' } })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse workspaces' }).click()
+  await expect(page.getByRole('heading', { name: 'Workspaces', exact: true })).toBeVisible()
+  await expect(page.getByText('Current and future members', { exact: false })).toBeVisible()
+  const sam = page.getByRole('row', { name: /Sam Lee/ })
+  await expect(page.getByRole('row', { name: /Ada Researcher/ }).getByRole('combobox')).toHaveCount(0)
+  await expect(sam.getByRole('combobox').first()).toHaveValue('editor')
+  await expect(sam.getByRole('combobox').last()).toHaveValue('viewer')
+  const workspaceRole = page.getByRole('combobox', { name: 'Workspace role for Lin Green' })
+  const paperRole = page.getByRole('combobox', { name: 'Paper role for Lin Green' })
+  await expect(workspaceRole).toHaveValue('commenter')
+  await expect(paperRole).toHaveValue('inherit')
+  await page.screenshot({path:test.info().outputPath('workspaces-desktop.png')})
+  const inviteMember = page.getByRole('button', { name: 'Invite member' })
+  const dialog = page.getByRole('dialog', { name: 'Invite member' })
+  const email = dialog.getByLabel('Invitee email')
+  const role = dialog.getByRole('combobox', { name: 'Role' })
+  const create = dialog.getByRole('button', { name: 'Create invitation' })
+  await inviteMember.click()
+  await expect(create).toBeDisabled()
+  await email.fill(invitation.email)
+  await role.selectOption(invitation.role)
+  await expect(create).toBeEnabled()
+  await page.screenshot({path:test.info().outputPath('workspaces-invite.png')})
+  await create.click()
+  const link = dialog.getByLabel('Invitation link')
+  await expect(link).toHaveValue(/\/invite#dm-invite=mock-member-invite&/)
+  await expect(dialog.getByText(/No email has been sent/)).toBeVisible()
+  await page.screenshot({path:test.info().outputPath('workspaces-invite-ready.png')})
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(inviteMember).toBeFocused()
+  await inviteMember.click()
+  const revoke = dialog.getByRole('button', { name: /Revoke/ })
+  await expect(revoke).toBeVisible()
+  await expect(link).toHaveCount(0)
+  await revoke.click()
+  await expect(revoke).toHaveCount(0)
+  expect(pending).toBe(false)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  const inviteReviewer = page.getByRole('button', { name: 'Invite reviewer', exact: true })
+  const reviewDialog = page.getByRole('dialog', { name: 'Invite reviewer' })
+  const createReview = reviewDialog.getByRole('button', { name: 'Create review invitation' })
+  const reviewLink = reviewDialog.getByLabel('Invitation link')
+  const fillReview = async () => {
+    await inviteReviewer.click()
+    await expect(reviewDialog.getByLabel('Review scope')).toContainText('Forest canopy recovery')
+    await expect(createReview).toBeDisabled()
+    await expect(reviewDialog.getByRole('combobox', { name: 'Role' })).toHaveCount(0)
+    await expect(reviewDialog.getByText(/any signed-in/i)).toHaveCount(0)
+    await reviewDialog.getByLabel('Reviewer email').fill(reviewer.email)
+    const duration = reviewDialog.getByRole('combobox', { name: 'Access for' })
+    await expect(duration).toHaveValue('30')
+    await duration.selectOption(String(reviewer.accessDays))
+    await reviewDialog.locator('summary').filter({ hasText: 'Additional files' }).click()
+    await expect(reviewDialog.getByRole('checkbox')).toHaveCount(1)
+    const shareFile = reviewDialog.getByRole('checkbox', { name: /data\/canopy\.csv/ })
+    await expect(shareFile).not.toBeChecked()
+    await shareFile.check()
+    await expect(createReview).toBeEnabled()
+  }
+  await fillReview()
+  await page.screenshot({path:test.info().outputPath('reviewer.png')})
+  await createReview.click()
+  await expect(reviewLink).toHaveValue(/\/invite#dm-invite=review\.test-secret&/)
+  expect(reviewPending).toBe(true)
+  await reviewDialog.getByRole('button', { name: 'Done' }).click()
+  await expect(reviewDialog).toHaveCount(0)
+  await expect(page.getByText(reviewer.email, { exact: true })).toBeVisible()
+  await paperRole.selectOption('commenter')
+  await expect(paperRole).toHaveValue('commenter')
+  await workspaceRole.selectOption('editor')
+  await expect(workspaceRole).toHaveValue('editor')
+  await expect(paperRole).toHaveValue('commenter')
+  await page.getByRole('button', { name: /^Water use/ }).click()
+  await expect(sam.getByRole('combobox').last()).toHaveValue('inherit')
+  await expect(page.getByText(reviewer.email, { exact: true })).toHaveCount(0)
+  await expect(paperRole).toHaveValue('inherit')
+  await expect(paperRole.locator('option:checked')).toHaveText('Use workspace (Editor)')
+  await page.getByRole('button', { name: /^Forest canopy/ }).click()
+  await expect(paperRole).toHaveValue('commenter')
+  await expect(page.getByText(reviewer.email, { exact: true })).toBeVisible()
+  await inviteReviewer.click()
+  await expect(reviewLink).toHaveCount(0)
+  const revokeReview = reviewDialog.getByRole('button', { name: 'Revoke review access for ' + reviewer.email })
+  await revokeReview.click()
+  await expect(revokeReview).toHaveCount(0)
+  expect(reviewPending).toBe(false)
+  await page.keyboard.press('Escape')
+  await expect(reviewDialog).toHaveCount(0)
+  await paperRole.selectOption('inherit')
+  await expect(paperRole).toHaveValue('inherit')
+  await expect(paperRole.locator('option:checked')).toHaveText('Use workspace (Editor)')
+  await page.getByRole('button', { name: /^Forest lab/ }).click()
+  await expect(page).toHaveURL(/workspaces\/forest-lab$/)
+  await expect(page.getByText('Viewer in this workspace')).toBeVisible()
+  await expect(page.getByText('Commenter on this paper')).toBeVisible()
+  await expect(page.getByText(/Only workspace owners/)).toContainText('3 members have access')
+  await expect(page.getByRole('row', { name: /José Silva/ })).toBeVisible()
+  await expect(page.getByText(/Only workspace owners/)).toContainText('viewers')
+  await expect(sam).toHaveCount(0)
+  await expect(page.locator('table select')).toHaveCount(0)
+  await expect(inviteMember).toHaveCount(0)
+  await expect(inviteReviewer).toHaveCount(0)
+  expect(calls.filter(path => path.startsWith('/api/workspaces/forest-lab/') && /\/(access|members|invitations|reviewer-invitations)$/.test(path))).toEqual([])
+  await page.screenshot({path:test.info().outputPath('workspaces-viewer.png')})
+  await page.setViewportSize({width:390,height:844})
+  const workspace = page.getByRole('combobox', { name: 'Workspace', exact: true })
+  await workspace.selectOption('nursery')
+  await expect(page.getByText('No papers in this workspace yet.')).toBeVisible()
+  await expect(page.getByRole('row', { name: /Ada Researcher/ })).toBeVisible()
+  await expect(inviteMember).toBeEnabled()
+  await expect(inviteReviewer).toHaveCount(0)
+  await workspace.selectOption('canopy')
+  await expect(sam.getByRole('combobox').last()).toHaveValue('viewer')
+  await workspaceRole.selectOption('commenter')
+  await expect(paperRole.locator('option:checked')).toHaveText('Use workspace (Commenter)')
+  await page.screenshot({path:test.info().outputPath('workspaces-mobile.png'), fullPage:true})
+  await page.getByRole('button', { name: /^Forest canopy/ }).click()
+  await expect(sam).toBeInViewport()
+  await page.screenshot({path:test.info().outputPath('workspaces-mobile-access.png')})
+  await fillReview()
+  await page.screenshot({path:test.info().outputPath('reviewer-mobile.png')})
+  await page.setViewportSize({width:320,height:680})
+  expect(await reviewDialog.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect()
+    return el.scrollWidth <= el.clientWidth && left >= 0 && right <= window.innerWidth
+  })).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(reviewDialog).toHaveCount(0)
+  await page.setViewportSize({width:390,height:844})
+  await inviteMember.click()
+  await email.fill(invitation.email)
+  await role.selectOption(invitation.role)
+  await expect(create).toBeEnabled()
+  await page.screenshot({path:test.info().outputPath('workspaces-invite-mobile.png')})
+  await page.setViewportSize({width:320,height:680})
+  expect(await dialog.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect()
+    return el.scrollWidth <= el.clientWidth && left >= 0 && right <= window.innerWidth
+  })).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await page.locator('main').evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(320)
+  await page.screenshot({path:test.info().outputPath('workspaces-narrow.png')})
+  await paperRole.selectOption('editor')
+  await expect(paperRole).toHaveValue('editor')
+  await expect(workspaceRole).toHaveValue('commenter')
+  await page.getByRole('button', { name: /Drafts/ }).click()
+  await page.getByRole('button', { name: 'Account menu for Ada Researcher' }).click()
+  await page.getByRole('button', { name: 'Workspaces', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Forest canopy recovery' }).click()
+  await expect(page).toHaveURL(/workspace\/canopy\/project\/forest$/)
 })

@@ -13,6 +13,7 @@ afterEach(() => {
 
 describe('collaboration workspace administration', () => {
   it('loads access and recovery state and creates a one-time invitation', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     const client = {
       urls: { apiUrl: 'https://collab.example.test', websocketUrl: 'wss://collab.example.test' },
       listMembers: vi.fn().mockResolvedValue([
@@ -48,6 +49,7 @@ describe('collaboration workspace administration', () => {
       cancelWorkspaceDeletion: vi.fn().mockResolvedValue({ id: 'delete-1', status: 'cancelled' }),
     } as unknown as CollaborationServiceClient
     const container = document.createElement('div')
+    document.body.append(container)
     const root = createRoot(container)
     await act(async () => root.render(<CollaborationAccessPanel
       client={client}
@@ -69,7 +71,7 @@ describe('collaboration workspace administration', () => {
     expect(container.textContent).toContain('Named cloud recovery · 1')
     expect(container.textContent).toContain('project created')
     expect(container.querySelector('[aria-label="Invitation scope"]')?.textContent).toContain('all current and future papers and shared files')
-    expect(container.textContent).toContain('place it in a separate workspace first')
+    expect(container.textContent).toContain('For one paper, choose Invite reviewer')
     const createInvitation = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Create invitation')!
     expect(createInvitation.disabled).toBe(true)
 
@@ -109,6 +111,7 @@ describe('collaboration workspace administration', () => {
     const unbound = container.querySelector<HTMLInputElement>('.collaboration-invitation-options input[type="checkbox"]')!
     expect(unbound.checked).toBe(false)
     await act(async () => unbound.click())
+    expect(container.textContent).toContain('even if the link was forwarded')
     expect(container.querySelector<HTMLInputElement>('.collaboration-invite-row input[type="email"]')?.disabled).toBe(true)
     expect(createInvitation.disabled).toBe(false)
     vi.mocked(client.createInvitation).mockResolvedValueOnce({
@@ -174,5 +177,6 @@ describe('collaboration workspace administration', () => {
     expect(client.cancelWorkspaceDeletion).toHaveBeenCalledWith('forest')
     expect(container.textContent).toContain('Delete this managed workspace')
     await act(async () => root.unmount())
+    container.remove()
   })
 })

@@ -1,11 +1,8 @@
 import { useState } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
-import type { WorkspaceAuditEvent, WorkspaceInvitation, WorkspaceMembership, WorkspaceProject, WorkspaceProjectAccess, WorkspaceRole } from './collaboration/workspaceService'
+import type { WorkspaceAuditEvent, WorkspaceMembership, WorkspaceProject, WorkspaceProjectAccess, WorkspaceRole } from './collaboration/workspaceService'
 import { CollaborationServiceClient, type CollaborationBackup, type CollaborationRecoveryCheckpoint, type WorkspaceDeletion, type WorkspaceSummary } from './collaboration/serviceClient'
-import { createCollaborationInvitationLink } from './collaboration/invitationLink'
-import { copyPlainText } from './clipboard'
+import { PendingInvitations, WorkspaceInvitationForm, useWorkspaceInvitations } from './WorkspaceInvitations'
 import { Icon } from './Icon'
-import './collaborationInvitation.css'
 
 export interface CollaborationAccessPanelProps {
   client: CollaborationServiceClient
@@ -27,7 +24,7 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
   const [members, setMembers] = useState<WorkspaceMembership[]>([])
   const [projectAccess, setProjectAccess] = useState<WorkspaceProjectAccess[]>([])
   const [availableProjects, setAvailableProjects] = useState<WorkspaceProject[]>(projects)
-  const [invitations, setInvitations] = useState<WorkspaceInvitation[]>([])
+  const invites = useWorkspaceInvitations(client, workspace, busy, setBusy, setProblem)
   const [events, setEvents] = useState<WorkspaceAuditEvent[]>([])
   const [recoveries, setRecoveries] = useState<CollaborationRecoveryCheckpoint[]>([])
   const [backups, setBackups] = useState<CollaborationBackup[]>([])
@@ -36,15 +33,6 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
   const [restoreTargetProjectId, setRestoreTargetProjectId] = useState('')
   const [backupNotice, setBackupNotice] = useState('')
   const [deletionConfirmation, setDeletionConfirmation] = useState('')
-  const [email, setEmail] = useState('')
-  const [allowUnboundInvitation, setAllowUnboundInvitation] = useState(false)
-  const [role, setRole] = useState<Exclude<WorkspaceRole, 'owner'>>('editor')
-  const [createdToken, setCreatedToken] = useState('')
-  const [createdLink, setCreatedLink] = useState('')
-  const [createdEmail, setCreatedEmail] = useState('')
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
-
   const refresh = async () => {
     setBusy('refresh')
     setProblem('')
@@ -62,7 +50,7 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
       setMembers(nextMembers)
       setAvailableProjects(nextProjects)
       setProjectAccess(nextProjectAccess)
-      setInvitations(nextInvitations)
+      invites.setInvitations(nextInvitations)
       setEvents(nextEvents)
       setRecoveries(nextRecoveries)
       setBackups(nextBackups)
@@ -81,47 +69,6 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
     const next = !open
     setOpen(next)
     if (next) void refresh()
-  }
-
-  const invite = async () => {
-    if (busy || (!allowUnboundInvitation && !validEmail)) return
-    setBusy('invite')
-    setProblem('')
-    setCreatedToken('')
-    setCreatedLink('')
-    setCreatedEmail('')
-    setCopyState('idle')
-    try {
-      const created = await client.createInvitation(workspace.id, { role, ...(!allowUnboundInvitation ? { email: email.trim() } : {}), expiresInMs: 7 * 24 * 60 * 60_000 })
-      setInvitations((current) => [...current.filter((item) => item.id !== created.invitation.id), created.invitation])
-      setCreatedToken(created.token)
-      setCreatedEmail(created.invitation.email ?? '')
-      setCreatedLink(isTauri() ? '' : createCollaborationInvitationLink(window.location.href, client.urls.apiUrl, created.token) ?? '')
-      setEmail('')
-      setAllowUnboundInvitation(false)
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
-    } finally {
-      setBusy('')
-    }
-  }
-
-  const copyInvitation = async () => {
-    const copied = await copyPlainText(createdLink || createdToken)
-    setCopyState(copied ? 'copied' : 'failed')
-  }
-
-  const revokeInvitation = async (invitationId: string) => {
-    setBusy(invitationId)
-    setProblem('')
-    try {
-      await client.revokeInvitation(workspace.id, invitationId)
-      setInvitations((current) => current.filter((item) => item.id !== invitationId))
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
-    } finally {
-      setBusy('')
-    }
   }
 
   const removeMember = async (userId: string) => {
@@ -257,29 +204,14 @@ export function CollaborationAccessPanel({ client, workspace, projectId, current
       <button className="collaboration-access-toggle" onClick={toggle} aria-expanded={open}><Icon name="users" size={15} /><span><strong>Invite collaborators</strong><small>Invitations, manuscript roles, activity, and immutable cloud recovery</small></span><Icon name="chevronDown" size={14} /></button>
       {open && (
         <div className="collaboration-access-body">
-          <section className="collaboration-invitation-scope" aria-label="Invitation scope">
-            <strong>Invite to workspace: {workspace.name}</strong>
-            <p>This grants access to all current and future papers and shared files in this workspace. To share only this paper, place it in a separate workspace first.</p>
-          </section>
-          <div className="collaboration-invite-row">
-            <label><span>Invitee email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="coauthor@example.org" required={!allowUnboundInvitation} disabled={allowUnboundInvitation || Boolean(busy)} maxLength={320} /></label>
-            <label><span>Role</span><select value={role} onChange={(event) => setRole(event.target.value as Exclude<WorkspaceRole, 'owner'>)}><option value="editor">Editor</option><option value="commenter">Commenter</option><option value="viewer">Viewer</option></select></label>
-            <button onClick={() => void invite()} disabled={Boolean(busy) || (!allowUnboundInvitation && !validEmail)}>{busy === 'invite' ? 'Creating…' : 'Create invitation'}</button>
-          </div>
-          <div className="collaboration-invitation-options">
-            <p>{role === 'editor' ? 'Editors can read, edit and comment.' : role === 'commenter' ? 'Commenters can read and comment.' : 'Viewers can read.'} The workspace role applies unless you set a different role for a paper.</p>
-            <label><input type="checkbox" checked={allowUnboundInvitation} onChange={(event) => setAllowUnboundInvitation(event.target.checked)} disabled={Boolean(busy)} /><span>Allow any signed-in account with this link to join</span></label>
-            <small>{allowUnboundInvitation ? 'Anyone who receives this one-use link can join the entire workspace. Share it only with the intended person.' : 'Only an account with this verified email address can accept the invitation.'}</small>
-          </div>
-          {createdToken && <div className="collaboration-invite-token"><span><strong>{createdLink ? 'Browser invitation created' : 'Invitation secret created'}</strong><small>{createdEmail ? `For ${createdEmail}. ` : 'Any signed-in account with this link can join the workspace. '}No email has been sent. Copy this {createdLink ? 'link' : 'token'} and send it to your colleague. It can be used once and expires after 7 days. Your colleague needs an activated alpha account.</small></span><input value={createdLink || createdToken} readOnly aria-label={createdLink ? 'Invitation link' : 'Invitation token'} /><button onClick={() => void copyInvitation()}>{copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy'}</button></div>}
-
+          <WorkspaceInvitationForm invites={invites} />
           <div className="collaboration-admin-grid">
             <section><span className="collaboration-section-label">Members · {members.length}</span>{members.map((member) => {
               const access = projectAccess.find((entry) => entry.userId === member.userId)
               const label = member.userId === currentUserId ? 'You' : access?.displayName ?? member.userId
               return <div className="collaboration-admin-item collaboration-member-access" key={member.userId}><span><strong>{label}</strong><small>{member.role} workspace role{access && access.effectiveRole !== member.role ? ` · ${access.effectiveRole} here` : ''}</small></span>{member.role !== 'owner' && <label><span className="sr-only">Project role for {label}</span><select value={access?.projectRole ?? 'inherit'} onChange={(event) => void changeProjectRole(member.userId, event.target.value as 'inherit' | Exclude<WorkspaceRole, 'owner'>)} disabled={Boolean(busy) || !projectId} aria-label={`Project role for ${label}`}><option value="inherit">Inherit {member.role}</option><option value="editor">Editor here</option><option value="commenter">Commenter here</option><option value="viewer">Viewer here</option></select></label>}{workspace.role === 'owner' && member.userId !== currentUserId && <button disabled={Boolean(busy)} onClick={() => void transfer(member.userId, label)}>Transfer ownership</button>}{member.userId !== currentUserId && <button onClick={() => void removeMember(member.userId)} disabled={Boolean(busy)}>Remove</button>}</div>
             })}</section>
-            <section><span className="collaboration-section-label">Open invitations · {invitations.filter((item) => !item.revokedAt && !item.acceptedAt).length}</span>{invitations.filter((item) => !item.revokedAt && !item.acceptedAt).map((invitation) => <div className="collaboration-admin-item" key={invitation.id}><span><strong>{invitation.email ?? 'Share link'}</strong><small>{invitation.role} · expires {new Date(invitation.expiresAt).toLocaleDateString()}</small></span><button onClick={() => void revokeInvitation(invitation.id)} disabled={Boolean(busy)}>Revoke</button></div>)}</section>
+            <PendingInvitations invites={invites} />
           </div>
 
           <div className="collaboration-recovery-row"><span><strong>Named cloud recovery · {recoveries.length}</strong><small>{recoveries[0] ? `${recoveries[0].name} · ${new Date(recoveries[0].createdAt).toLocaleString()}` : 'Immutable managed history, independent of the local working tree.'}</small></span><input value={recoveryName} onChange={(event) => setRecoveryName(event.target.value)} placeholder="Before reviewer revisions" aria-label="Recovery checkpoint name" /><button onClick={() => void createRecovery()} disabled={Boolean(busy) || !projectId || !recoveryName.trim()}>{busy === 'backup' ? 'Saving…' : 'Save named point'}</button></div>

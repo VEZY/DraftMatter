@@ -115,4 +115,19 @@ describe('workspace invitation entry', () => {
     expect(onOpenDraft).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'forest', projectId: 'canopy', canBootstrap: false, profile: session.profile }))
     expect(onBack).not.toHaveBeenCalled()
   })
+
+  it('explains a temporary external review and opens the invited paper even when several reviews are active', async () => {
+    session.profile = { userId: 'ada', email: 'ada@example.test' }
+    session.pendingInvitation = { token: 'review.private-test-key' }
+    session.acceptInvitation.mockResolvedValue({ workspaceId: 'lab', projectId: 'second', role: 'commenter', userId: 'ada' })
+    session.client.listWorkspaces.mockResolvedValue([{ id: 'lab', name: 'Lab', role: 'commenter', reviewOnly: true }])
+    session.client.listProjects.mockResolvedValue(['first', 'second'].map(id => ({ id, workspaceId: 'lab', role: 'commenter' })))
+    await act(async () => root.render(<InvitationEntry onBack={onBack} onOpenDraft={onOpenDraft} />))
+    expect(container.textContent).toContain('read and comment on one manuscript')
+    expect(container.textContent).not.toContain('current and future papers')
+    expect(container.textContent).not.toContain('private-test-key')
+    await act(async () => button('Accept invitation').click())
+    expect(onOpenDraft).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'lab', projectId: 'second', canBootstrap: false }))
+    expect(onBack).not.toHaveBeenCalled()
+  })
 })

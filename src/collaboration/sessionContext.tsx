@@ -54,6 +54,7 @@ export type CollaborationAccountState = 'signed-out' | 'sign-in-required' | 'sig
 
 export interface CatalogueDraft extends WorkspaceProject {
   role: WorkspaceRole
+  reviewOnly?: boolean
   workspaceName: string
   workspaceRole: WorkspaceRole
 }
@@ -342,6 +343,7 @@ export function CollaborationSessionProvider({
           role: project.role ?? workspace.role,
           workspaceName: workspace.name,
           workspaceRole: workspace.role,
+          ...(workspace.reviewOnly ? { reviewOnly: true } : {}),
         })
       }
     })

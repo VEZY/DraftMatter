@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const windowClose = vi.hoisted(() => vi.fn())
 const saveBeforeLeave = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
+const client = vi.hoisted(() => ({
+  urls: { apiUrl: 'https://service.test' },
+  listReviewerInvitations: async () => [],
+  listProjectAccess: async () => [{ userId: 'researcher', workspaceRole: 'owner', effectiveRole: 'owner' }],
+}))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: windowClose }) }))
 const deepLink = vi.hoisted(() => ({
   getCurrent: vi.fn(),
@@ -33,6 +38,11 @@ vi.mock('./collaboration/sessionContext', () => ({
     state: 'ready',
     serviceUrl: 'https://collab.example.test',
     profile: { userId: 'researcher', displayName: 'Researcher' },
+    accountIdentity: { displayName: 'Researcher' },
+    client,
+    workspaces: [{ id: 'forest', name: 'Forest lab', role: 'owner' }],
+    drafts: [{ id: 'canopy', workspaceId: 'forest', name: 'Canopy paper', workspaceName: 'Forest lab', role: 'owner', createdAt: '2026-11-17T12:00:00.000Z' }],
+    workspaceFailures: [],
     pendingInvitation: null,
     launchFor: (_workspaceId: string, projectId: string) => ({
       serviceUrl: 'https://collab.example.test',
@@ -82,6 +92,47 @@ describe('DraftMatter desktop launch handoff', () => {
     expect(container.querySelector('[data-testid="editor"]')?.textContent).toBe('canopy')
     expect(deepLink.onOpenUrl).toHaveBeenCalledOnce()
 
+    await act(async () => root.unmount())
+  })
+
+  it('opens Workspaces from connected desktop Home and launches a paper in the editor', async () => {
+    deepLink.getCurrent.mockResolvedValue([])
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<DraftMatterApplication />))
+    await flush()
+    const browse = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Browse workspaces'))!
+    await act(async () => browse.click())
+    expect(window.location.pathname).toBe('/workspaces')
+    expect(container.querySelector('table')?.textContent).toContain('Researcher (you)')
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Canopy paper"]')!.click())
+    expect(window.location.pathname).toBe('/workspace/forest/project/canopy')
+    expect(container.querySelector('[data-testid="editor"]')?.textContent).toBe('canopy')
+    await act(async () => root.unmount())
+  })
+
+  it('respects the editor save guard when navigating from Settings to Workspaces', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<DraftMatterApplication />))
+    await flush()
+    const editor = container.querySelector('[data-testid="editor"]')
+    const open = [...container.querySelectorAll('button')].find(button => button.textContent === 'Mock account settings')!
+    await act(async () => open.click())
+    const browse = async () => {
+      await act(async () => container.querySelector<HTMLButtonElement>('.dm-account-trigger')!.click())
+      const workspaces = [...container.querySelectorAll('button')].find(button => button.textContent === 'Workspaces')!
+      await act(async () => workspaces.click())
+    }
+    saveBeforeLeave.mockResolvedValueOnce(false)
+    await browse()
+    expect(window.location.pathname).toBe('/settings/profile')
+    expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
+    expect(saveBeforeLeave).toHaveBeenCalledOnce()
+    await browse()
+    expect(window.location.pathname).toBe('/workspaces')
+    expect(container.querySelector('[data-testid="editor"]')).toBeNull()
+    expect(saveBeforeLeave).toHaveBeenCalledTimes(2)
     await act(async () => root.unmount())
   })
 

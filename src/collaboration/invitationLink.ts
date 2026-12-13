@@ -59,8 +59,8 @@ export function createCollaborationInvitationLink(appUrl: string, serviceUrl: st
     return null
   }
   if (!browserOriginAllowed(url)) return null
-  // Invitations grant workspace membership, not access to the sender's current
-  // editor route (which may be private or point to a local filesystem path).
+  // The service determines the paper or workspace from the token. Never share
+  // the sender's current editor route, which may contain a local filesystem path.
   url.pathname = '/invite'
   url.search = ''
   const fragment = new URLSearchParams()

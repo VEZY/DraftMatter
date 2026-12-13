@@ -4,6 +4,7 @@ export type SettingsSection = 'profile' | 'security' | 'data'
 
 export type ApplicationRoute =
   | { destination: 'home'; workspaceId?: string }
+  | { destination: 'workspaces'; workspaceId?: string }
   | { destination: 'collaborative-editor'; workspaceId: string; projectId: string }
   | { destination: 'local-editor'; localProjectId: string; startCollaboration?: boolean }
   | { destination: 'settings'; section: SettingsSection }
@@ -40,6 +41,10 @@ export function parseApplicationRoute(location: Pick<Location, 'pathname' | 'sea
     return { destination: 'collaborative-editor', workspaceId: decoded(parts[1]), projectId: decoded(parts[3]) }
   }
   if (parts[0] === 'workspace' && parts[1]) return { destination: 'home', workspaceId: decoded(parts[1]) }
+  if (parts[0] === 'workspaces' && parts.length <= 2) {
+    const workspaceId = decoded(parts[1])
+    return workspaceId ? { destination: 'workspaces', workspaceId } : { destination: 'workspaces' }
+  }
   if (parts[0] === 'local' && parts[1]) return {
     destination: 'local-editor',
     localProjectId: decoded(parts.slice(1).join('/')),
@@ -56,6 +61,7 @@ export function parseApplicationRoute(location: Pick<Location, 'pathname' | 'sea
 }
 
 export function applicationRoutePath(route: ApplicationRoute) {
+  if (route.destination === 'workspaces') return route.workspaceId ? `/workspaces/${encodeURIComponent(route.workspaceId)}` : '/workspaces'
   if (route.destination === 'settings') return `/settings/${route.section}`
   if (route.destination === 'legal') return `/legal/${route.documentId}`
   if (route.destination === 'collaborative-editor') return `/workspace/${encodeURIComponent(route.workspaceId)}/project/${encodeURIComponent(route.projectId)}`

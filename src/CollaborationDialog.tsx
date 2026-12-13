@@ -3,6 +3,7 @@ import { signInDesktop, usesDesktopIdentity } from './collaboration/oidcDesktop'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CollaborationAccessPanel } from './CollaborationAccessPanel'
 import { CollaborationReviewPanel } from './CollaborationReviewPanel'
+import { ReviewerInvitations } from './ReviewerInvitations'
 import { ProjectFilesPanel, type ProjectFilesPanelProps } from './ProjectFilesPanel'
 import {
   CollaborationServiceClient,
@@ -143,8 +144,8 @@ export function CollaborationDialog({
   const activeProject = projects.find((project) => project.id === projectId)
   const projectRole = activeRole ?? activeProject?.role ?? activeWorkspace?.role
   const activeProjectWorkspace = useMemo(() => activeWorkspace && projectRole ? {
-    id: activeWorkspace.id, name: activeWorkspace.name, createdAt: activeWorkspace.createdAt, role: projectRole,
-  } : undefined, [activeWorkspace?.id, activeWorkspace?.name, activeWorkspace?.createdAt, projectRole])
+    id: activeWorkspace.id, name: activeWorkspace.name, createdAt: activeWorkspace.createdAt, role: projectRole, reviewOnly: activeWorkspace.reviewOnly,
+  } : undefined, [activeWorkspace?.id, activeWorkspace?.name, activeWorkspace?.createdAt, activeWorkspace?.reviewOnly, projectRole])
   const fileService = useMemo<CollaborationFileService | null>(() => connected && serviceClient && activeProjectWorkspace && profile && activeRole ? {
     client: serviceClient, workspace: activeProjectWorkspace, currentUserId: profile.userId, projectId,
   } : null, [connected, serviceClient, activeProjectWorkspace, profile?.userId, projectId, activeRole])
@@ -310,7 +311,7 @@ export function CollaborationDialog({
       const available = await serviceClient.listWorkspaces()
       setWorkspaces(available)
       setWorkspaceId(membership.workspaceId)
-      await loadProjects(serviceClient, membership.workspaceId, '')
+      await loadProjects(serviceClient, membership.workspaceId, membership.projectId ?? '')
     } catch (error) {
       setDetail(error instanceof Error ? error.message : String(error))
     }
@@ -619,6 +620,8 @@ export function CollaborationDialog({
             <div className="collaboration-note"><Icon name="check" size={16} /><span>Offline edits reconnect through Yjs. Incompatible review decisions pause checkpointing until they are explicitly resolved.</span></div>
             {loadResources && (activeRole === 'owner' || activeRole === 'editor') && <div className="collaboration-checkpoint"><span><strong>Figures and references</strong><small>Share an updated local snapshot explicitly. Joining and typing keep the existing shared resources.</small></span><button onClick={() => void shareUpdatedResources()} disabled={sharingResources}>{sharingResources ? 'Sharing…' : 'Share updated figures & references'}</button></div>}
             {serviceClient && activeProjectWorkspace && profile && <CollaborationReviewPanel client={serviceClient} workspace={activeProjectWorkspace} projectId={projectId} currentUserId={profile.userId} />}
+            {serviceClient && activeWorkspace?.role === 'owner' && activeProject && profile &&
+              <ReviewerInvitations client={serviceClient} workspace={activeWorkspace} paper={activeProject} currentUserId={profile.userId} inEditor />}
             {fileService && (onOpenProjectFiles
               ? <div className="collaboration-checkpoint"><span><strong>Project files</strong><small>Browse shared data and saved file versions in the project workspace.</small></span><button onClick={onOpenProjectFiles}>Browse project files</button></div>
               : <ProjectFilesPanel {...fileService} />)}
@@ -639,8 +642,8 @@ export function CollaborationDialog({
 
             {serviceClient ? <div className="collaboration-workspace-browser">
               <div className="collaboration-account"><Icon name="check" size={15} /><span><strong>{profile?.displayName ?? profile?.email ?? profile?.userId ?? 'Authenticated account'}</strong><small>{workspaces.length ? `${workspaces.length} accessible workspace${workspaces.length === 1 ? '' : 's'}` : 'No workspace yet · create one below'}</small></span><button type="button" disabled={serviceState === 'loading' || connectionPendingRef.current} onClick={() => void changeAccount()}>Change</button></div>
-              {workspaces.length > 0 && <div className="collaboration-fields"><label><span>Workspace</span><select value={workspaceId} onChange={(event) => void chooseWorkspace(event.target.value)} required>{workspaces.map((workspace) => <option value={workspace.id} key={workspace.id}>{workspace.name} · {workspace.role}</option>)}</select></label><label><span>Project</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)} required>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select><small>{projects.length ? 'Joining synchronizes this portable manuscript.' : 'Create a project to publish this manuscript.'}</small></label></div>}
-              <div className="collaboration-browser-actions"><button type="button" onClick={() => setCreateMode(createMode === 'workspace' ? null : 'workspace')}><Icon name="plus" size={13} />Workspace</button><button type="button" onClick={() => setCreateMode(createMode === 'project' ? null : 'project')} disabled={!workspaceId}><Icon name="plus" size={13} />Project</button></div>
+              {workspaces.length > 0 && <div className="collaboration-fields"><label><span>Workspace</span><select value={workspaceId} onChange={(event) => void chooseWorkspace(event.target.value)} required>{workspaces.map((workspace) => <option value={workspace.id} key={workspace.id}>{workspace.name} · {workspace.reviewOnly ? 'External review' : workspace.role}</option>)}</select></label><label><span>Project</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)} required>{projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select><small>{projects.length ? 'Joining synchronizes this portable manuscript.' : 'Create a project to publish this manuscript.'}</small></label></div>}
+              <div className="collaboration-browser-actions"><button type="button" onClick={() => setCreateMode(createMode === 'workspace' ? null : 'workspace')}><Icon name="plus" size={13} />Workspace</button><button type="button" onClick={() => setCreateMode(createMode === 'project' ? null : 'project')} disabled={!workspaceId || activeWorkspace?.reviewOnly}><Icon name="plus" size={13} />Project</button></div>
               {createMode === 'workspace' && <div className="collaboration-create-row"><label><span>Workspace name</span><input value={newWorkspaceName} onChange={(event) => { setNewWorkspaceName(event.target.value); setNewWorkspaceId(portableId(event.target.value, 'workspace')) }} placeholder="Forest systems lab" /></label><label><span>Portable ID</span><input value={newWorkspaceId} onChange={(event) => setNewWorkspaceId(event.target.value)} autoCapitalize="none" spellCheck={false} /></label><button type="button" onClick={() => void createWorkspace()} disabled={!newWorkspaceName.trim()}>Create</button></div>}
               {createMode === 'project' && <div className="collaboration-create-row"><label><span>Project name</span><input value={newProjectName} onChange={(event) => { setNewProjectName(event.target.value); setNewProjectId(portableId(event.target.value, 'manuscript')) }} /></label><label><span>Portable ID</span><input value={newProjectId} onChange={(event) => setNewProjectId(event.target.value)} autoCapitalize="none" spellCheck={false} /></label><button type="button" onClick={() => void createProject()} disabled={!newProjectName.trim() || !workspaceId}>Create</button></div>}
               <div className="collaboration-accept"><input value={invitationToken} onChange={(event) => setInvitationToken(event.target.value)} placeholder="Have an invitation token?" aria-label="Invitation token" /><button type="button" onClick={() => void acceptInvitation()} disabled={!invitationToken.trim()}>Accept</button></div>

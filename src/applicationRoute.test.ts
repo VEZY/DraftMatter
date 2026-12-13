@@ -3,6 +3,14 @@ import { applicationRoutePath, parseApplicationRoute } from './applicationRoute'
 import { legalDocuments } from './legalConfig'
 
 describe('application routes', () => {
+  it('distinguishes workspace browsing from the filtered drafts catalogue', () => {
+    for (const route of [{ destination: 'workspaces' }, { destination: 'workspaces', workspaceId: 'forest/lab' }] as const) {
+      const path = applicationRoutePath(route)
+      expect(parseApplicationRoute(new URL(path, 'https://draftmatter.example'))).toEqual(route)
+    }
+    expect(parseApplicationRoute(new URL('/workspace/forest', 'https://draftmatter.example'))).toEqual({ destination: 'home', workspaceId: 'forest' })
+  })
+
   it('keeps existing legal bookmarks stable when the public labels are English', () => {
     expect(legalDocuments.map(({ id, title }) => ({ path: applicationRoutePath({ destination: 'legal', documentId: id }), title }))).toEqual([
       { path: '/legal/mentions-legales', title: 'Legal notice' },

@@ -180,21 +180,21 @@ function ProjectFilesPanelSession({ client, workspace, projectId, currentUserId,
 
   const files = [...catalogue?.files ?? []].sort((left, right) => left.path.localeCompare(right.path) || right.createdAt.localeCompare(left.createdAt))
   const uploads = (catalogue?.uploads ?? []).filter((item) => item.createdBy === currentUserId && item.status === 'uploading')
-  const quota = catalogue?.quota
+  const quota = workspace.reviewOnly ? undefined : catalogue?.quota
   const unavailable = Boolean(active || busyRecord)
 
   return <section className="project-files-panel">
     <button className="project-files-toggle" onClick={() => { const next = !open; if (!next) transferController.current?.abort(); setOpen(next); if (next) { setProblem(''); void refresh() } }} aria-expanded={open}>
-      <Icon name="folder" size={15} /><span><strong>Shared data files</strong><small>Versioned files · resumable transfers · 1 GB per project</small></span><Icon name="chevronDown" size={14} />
+      <Icon name="folder" size={15} /><span><strong>Shared data files</strong><small>{workspace.reviewOnly ? 'Files selected for this review' : 'Versioned files · resumable transfers · 1 GB per project'}</small></span><Icon name="chevronDown" size={14} />
     </button>
     {open && <div className="project-files-body">
-      <div className="project-files-summary"><span>{quota ? `${projectFileSize(quota.usedBytes)} used + ${projectFileSize(quota.reservedBytes)} reserved / ${projectFileSize(quota.limitBytes)}` : loading ? 'Loading project storage…' : 'Project storage unavailable'}</span><button onClick={() => { setProblem(''); void refresh() }} disabled={loading}>Refresh files</button></div>
+      <div className="project-files-summary"><span>{workspace.reviewOnly ? 'Review copies' : quota ? `${projectFileSize(quota.usedBytes)} used + ${projectFileSize(quota.reservedBytes)} reserved / ${projectFileSize(quota.limitBytes)}` : loading ? 'Loading project storage…' : 'Project storage unavailable'}</span><button onClick={() => { setProblem(''); void refresh() }} disabled={loading}>Refresh files</button></div>
       {quota && <meter aria-label="Project file storage used and reserved" min={0} max={quota.limitBytes || PROJECT_FILE_QUOTA_BYTES} value={Math.min(quota.limitBytes, quota.usedBytes + quota.reservedBytes)} />}
-      <p className="project-files-help">Data files are shared only when you choose them here. Transfers pause when this panel closes; unfinished uploads can resume after reopening it.</p>
+      {!workspace.reviewOnly && <p className="project-files-help">Data files are shared only when you choose them here. Transfers pause when this panel closes; unfinished uploads can resume after reopening it.</p>}
       {canWrite ? <form className="project-files-upload" onSubmit={(event) => { event.preventDefault(); if (selectedFile) void upload(selectedFile, path) }}>
         <label><span>Choose a data file</span><input type="file" aria-label="Choose a data file" onChange={(event) => choose(event)} disabled={unavailable} /></label>
         {selectedFile && <><label><span>Shared file path</span><input value={path} onChange={(event) => setPath(event.target.value)} maxLength={1024} disabled={unavailable} placeholder="data/observations.csv" /></label><small>{selectedFile.name} · {projectFileSize(selectedFile.size)}</small><button type="submit" disabled={unavailable}>Upload new version</button></>}
-      </form> : <p className="project-files-help">You can download shared versions. An owner or editor can upload and delete files.</p>}
+      </form> : <p className="project-files-help">{workspace.reviewOnly ? 'Only the file versions selected by the owner are available to you.' : 'You can download shared versions. An owner or editor can upload and delete files.'}</p>}
       <input ref={resumePicker} type="file" aria-label="Choose original file to resume upload" hidden onChange={(event) => choose(event, true)} />
       {active && <div className="project-files-transfer" role="status" aria-live="polite"><strong>{active.phase} · {active.path}</strong><progress aria-label={`${active.kind === 'upload' ? 'Upload' : 'Download'} progress`} max={active.totalBytes || 1} value={active.completedBytes} /><small>{projectFileSize(active.completedBytes)} / {projectFileSize(active.totalBytes)}</small><button onClick={() => transferController.current?.abort()}>Pause {active.kind}</button></div>}
       {notice && <p className="project-files-notice" role="status">{notice}</p>}

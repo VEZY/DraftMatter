@@ -211,12 +211,13 @@ function ProjectFilesWorkspaceSession({
     } catch (error) { if (mounted.current) setProblem(errorMessage(error)) }
   }
 
-  const quota = remoteCatalogue?.quota
+  const reviewOnly = collaborationFileContext?.workspace.reviewOnly
+  const quota = reviewOnly ? undefined : remoteCatalogue?.quota
   const occupied = quota ? quota.usedBytes + quota.reservedBytes : 0
   const syncRows = useMemo(() => new Map(synchronization?.snapshot?.rows.map(row => [row.path, row])), [synchronization?.snapshot])
   const fileSyncControl = (path: string, size?: number) => {
     const row = syncRows.get(path)
-    if (!row || !synchronization?.active) return null
+    if (reviewOnly || !row || !synchronization?.active) return null
     const oversized = Math.max(size ?? 0, row.local?.bytes ?? 0, row.remote?.size ?? 0) > MAX_SELECTIVE_SYNC_FILE_BYTES
     const reserved = remoteCatalogue?.uploads.some(upload => upload.path === path && upload.size === size && upload.expectedVersionId === (row.remote?.versionId ?? null))
     const exceedsQuota = !reserved && quota && (!row.remote || row.remote.deleted) && size !== undefined && size > quota.limitBytes - occupied
@@ -234,10 +235,10 @@ function ProjectFilesWorkspaceSession({
   return <section className={`project-files-workspace ${layout === 'sidebar' ? 'project-files-workspace-sidebar' : ''}`.trim()} aria-labelledby="project-files-workspace-title">
     <header className="project-files-workspace-header"><div>{layout !== 'sidebar' && <span className="eyebrow">Your manuscript and its files</span>}<h2 id="project-files-workspace-title">Files</h2>{layout !== 'sidebar' && <p>Add images to the paper and see where every available file lives.</p>}</div><button type="button" className="icon-button" onClick={onClose} aria-label="Close project files"><Icon name="close" size={layout === 'sidebar' ? 16 : 18} /></button></header>
     <div className="project-files-workspace-body">
-      {(layout !== 'sidebar' || synchronization?.active === false) && synchronizationPanel}
+      {!reviewOnly && (layout !== 'sidebar' || synchronization?.active === false) && synchronizationPanel}
       <ProjectFileBrowser fileSyncControl={fileSyncControl} layout={layout} localFiles={localFiles} onlineFiles={onlineFiles} currentManuscriptPath={currentManuscriptPath} designatedManuscriptPath={designatedManuscriptPath} referencedPaths={usage.referencedPaths} figureLabels={usage.figureLabels} location={location} projectName={projectName ?? project?.config.name} rootPath={project?.root} localInventoryComplete={Boolean(inventory && !inventory.truncated)} onlineInventoryComplete={!collaborationFileContext || Boolean(remoteCatalogue)} liveCollaboration={Boolean(collaborationFileContext)} loading={loading} problem={[problem, remoteProblem].filter(Boolean).join(' ')} onRefresh={project || remoteClient ? () => setRefreshSequence((value) => value + 1) : undefined} onOpenFile={openFile} onSetManuscript={onSetManuscript} manuscriptSelectionBusy={manuscriptSelectionBusy} onInsertFigure={onInsertFigure} insertablePaths={insertablePaths} onDownloadFile={(path) => void download(path)} downloadablePaths={onDownloadFile ? undefined : downloadablePaths}>
         {collaborationFileContext || (layout === 'sidebar' && synchronization?.active !== false && synchronizationPanel) ? <>
-          {layout === 'sidebar' && synchronization?.active !== false && synchronizationPanel}
+          {!reviewOnly && layout === 'sidebar' && synchronization?.active !== false && synchronizationPanel}
           {collaborationFileContext && <ProjectFilesPanel {...collaborationFileContext} onOpenFile={openFile} onCatalogueChange={setRemoteCatalogue} />}
         </> : null}
       </ProjectFileBrowser>

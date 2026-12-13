@@ -87,6 +87,25 @@ describe('project synchronization lifecycle', () => {
     expect(doubles.controllers[0].options.scope).toEqual({ serviceUrl: 'https://collab.example.test', workspaceId: 'lab', projectId: 'paper' })
   })
 
+  it('never syncs pinned review copies into a linked folder, including after a change of access', async () => {
+    const current = options()
+    const service = current.service!
+    const guest = { ...current, service: { ...service, workspace: { ...service.workspace, role: 'commenter' as const, reviewOnly: true } } }
+    await render(guest)
+    expect(observed!.active).toBe(false)
+    expect(doubles.controllers).toHaveLength(0)
+    await render({ ...current, service: { ...service, workspace: { ...service.workspace, role: 'commenter' } } })
+    const first = doubles.controllers[0]
+    expect(first.sync).toHaveBeenCalledOnce()
+    await render(guest)
+    expect(first.dispose).toHaveBeenCalledOnce()
+    expect(observed!.active).toBe(false)
+    await act(async () => { window.dispatchEvent(new Event('focus')); vi.advanceTimersByTime(30_000) })
+    await observed!.syncNow()
+    expect(first.sync).toHaveBeenCalledOnce()
+    expect(doubles.controllers).toHaveLength(1)
+  })
+
   it('does not cross servers with matching IDs and disposes the old session before a relink', async () => {
     const current = options()
     await render(current)
