@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, StrictMode } from 'react'
+import { act, createRef, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,7 +34,9 @@ describe('ProjectFileViewer', () => {
   it('requires explicit editing, preserves a failed-save draft and undo history, then reports success', async () => {
     const onSave = vi.fn().mockRejectedValueOnce(new Error('The file changed on disk.')).mockResolvedValueOnce(undefined)
     const onDirtyChange = vi.fn()
-    await act(async () => root.render(<ProjectFileViewer {...base} onSave={onSave} onDirtyChange={onDirtyChange} />))
+    const draftRef = createRef<() => string | undefined>()
+    await act(async () => root.render(<ProjectFileViewer {...base} onSave={onSave} onDirtyChange={onDirtyChange} draftRef={draftRef} />))
+    expect(draftRef.current!()).toBeUndefined()
     const editor = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
     expect(editor.state.readOnly).toBe(true)
     await act(async () => button('Edit source').click())
@@ -44,6 +46,7 @@ describe('ProjectFileViewer', () => {
     await act(async () => button('Save file').click())
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('changed on disk')
     expect(editor.state.doc.toString()).toBe('threshold = 2')
+    expect(draftRef.current!()).toBe('threshold = 2')
     expect(button('Save file').disabled).toBe(false)
     await act(async () => button('Undo').click())
     expect(editor.state.doc.toString()).toBe('threshold = 1')
@@ -51,6 +54,7 @@ describe('ProjectFileViewer', () => {
     await act(async () => button('Save file').click())
     expect(onSave).toHaveBeenLastCalledWith('threshold = 2')
     expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    expect(draftRef.current!()).toBeUndefined()
     expect(container.textContent).toContain('Saved.')
   })
 

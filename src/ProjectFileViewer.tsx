@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands'
@@ -33,6 +33,7 @@ export interface ProjectFileViewerProps {
   editable: boolean
   onSave?: (content: string) => Promise<void>
   onDirtyChange?: (dirty: boolean) => void
+  draftRef?: Ref<() => string | undefined>
   onInsertFigure?: () => void
   active?: boolean
 }
@@ -77,14 +78,19 @@ function MarkdownPreview({ source }: { source: string }) {
   return <article className="file-markdown-preview" aria-label="Rendered document">{markdownNodes(nodes)}</article>
 }
 
-function SourcePreview({ path, source, editable, visible, onSave, onDirtyChange }: {
+function SourcePreview({ path, source, editable, visible, onSave, onDirtyChange, draftRef }: {
   path: string; source: string; editable: boolean; visible: boolean
   onSave?: (content: string) => Promise<void>; onDirtyChange?: (dirty: boolean) => void
+  draftRef?: ProjectFileViewerProps['draftRef']
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const permission = useRef(new Compartment())
   const saved = useRef(source)
+  useImperativeHandle(draftRef, () => () => {
+    const text = view.current?.state.sliceDoc()
+    return text === saved.current ? undefined : text
+  }, [])
   const [editing, setEditing] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -190,7 +196,7 @@ export function ProjectFileViewer(props: ProjectFileViewerProps) {
       {(kind === 'markdown' || kind === 'table') && <div className="file-preview-toolbar" role="group" aria-label="Preview format"><button type="button" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>{kind === 'table' ? 'Table' : 'Rendered'}</button><button type="button" aria-pressed={mode === 'source'} onClick={() => setMode('source')}>View source</button></div>}
       {kind === 'markdown' && mode === 'preview' && <MarkdownPreview source={text} />}
       {table && mode === 'preview' && <section className="file-table-preview" aria-label="Table preview"><label className="file-table-filter">Filter preview rows <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label><p role="status">{filteredRows.length} of {table.rows.length} preview rows</p><div className="file-table-scroll"><table><thead><tr><th scope="col">Row</th>{table.headers.map((header, index) => <th scope="col" key={index}>{header || `Column ${index + 1}`}</th>)}</tr></thead><tbody>{table.rows.map((row, rowIndex) => filteredRows.includes(row) ? <tr key={rowIndex}><th scope="row">{rowIndex + 1}</th>{Array.from({ length: table.headers.length }, (_, index) => <td key={index}>{row[index] ?? ''}</td>)}</tr> : null)}</tbody></table></div></section>}
-      <SourcePreview path={path} source={text} visible={mode === 'source'} editable={editable && !partial} onSave={onSave} onDirtyChange={onDirtyChange} />
+      <SourcePreview path={path} source={text} visible={mode === 'source'} editable={editable && !partial} onSave={onSave} onDirtyChange={onDirtyChange} draftRef={props.draftRef} />
     </>}
   </section>
 }

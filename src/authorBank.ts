@@ -1,6 +1,8 @@
 import { normalizePublicationOrcid, type PublicationAuthor } from './publicationMetadata'
 
-export const AUTHOR_BANK_KEY = 'draftmatter.author-bank.v1'
+const LEGACY_AUTHOR_BANK_KEY = 'draftmatter.author-bank.v1'
+const bankKey = (identity: string) => 'draftmatter.author-bank.v2:' + identity
+export const AUTHOR_BANK_KEY = bankKey('device')
 
 export interface RememberedAuthor extends PublicationAuthor {
   id: string
@@ -35,9 +37,9 @@ export function normalizeAuthorProfile(author: Partial<PublicationAuthor>) {
   return profile
 }
 
-export function readAuthorBank(storage: Storage): AuthorBank {
+function readBank(storage: Storage, key: string): AuthorBank {
   try {
-    const parsed = JSON.parse(storage.getItem(AUTHOR_BANK_KEY) ?? 'null') as Partial<AuthorBank> | null
+    const parsed = JSON.parse(storage.getItem(key) ?? 'null') as Partial<AuthorBank> | null
     if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.authors)) return EMPTY_AUTHOR_BANK
     const authors = parsed.authors.slice(0, 100).flatMap((author, index) => {
       if (!author || typeof author !== 'object') return []
@@ -54,8 +56,27 @@ export function readAuthorBank(storage: Storage): AuthorBank {
   }
 }
 
-export function saveAuthorBank(storage: Storage, bank: AuthorBank) {
-  storage.setItem(AUTHOR_BANK_KEY, JSON.stringify(bank))
+export function readAuthorBank(storage: Storage, identity: string | null = 'device'): AuthorBank {
+  return identity ? readBank(storage, bankKey(identity)) : EMPTY_AUTHOR_BANK
+}
+
+export function saveAuthorBank(storage: Storage, bank: AuthorBank, identity: string | null = 'device') {
+  if (identity) storage.setItem(bankKey(identity), JSON.stringify(bank))
+}
+
+export function hasLegacyAuthorBank(storage: Storage) {
+  return readBank(storage, LEGACY_AUTHOR_BANK_KEY).authors.length > 0
+}
+
+// The unscoped list may combine several accounts. Only an explicit local
+// import can claim it. Leave the original intact if any entry would be lost.
+export function importLegacyAuthorBank(storage: Storage) {
+  const legacy = readBank(storage, LEGACY_AUTHOR_BANK_KEY)
+  const existing = readAuthorBank(storage)
+  const merged = rememberAuthors(legacy, existing.authors)
+  if (legacy.authors.length + existing.authors.length > 100) throw new Error('Free space in your local author list before importing.')
+  saveAuthorBank(storage, merged)
+  storage.removeItem(LEGACY_AUTHOR_BANK_KEY)
 }
 
 function authorKey(author: PublicationAuthor) {

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useCollaborationSession, useOptionalCollaborationSession } from './collaboration/sessionContext'
 import type { DirectoryAuthor } from './collaboration/serviceClient'
 import { usePublicationProfile } from './usePublicationProfile'
-import { readLocalPublicationName } from './publicationProfile'
+import { forgetSavedPublicationProfile, readLocalPublicationName, saveSavedPublicationProfile } from './publicationProfile'
+import { hasLegacyAuthorBank, importLegacyAuthorBank } from './authorBank'
 
 export function AuthorProfileSettings() {
   const session = useOptionalCollaborationSession()
@@ -30,7 +31,7 @@ export function AuthorProfileSettings() {
   return <div className="settings-fields">
     <p>Your publication name, ORCID and affiliations are used to fill the author details in new papers. You can adjust them for each paper; existing manuscripts keep their current author information.</p>
     <p>{author.connected
-      ? 'This profile is saved with your DraftMatter account and copied to this device for offline use.'
+      ? 'This profile is saved to your account. Your offline profile stays separate unless you choose to replace it.'
       : 'This profile is stored on this device. You can write locally without an account.'}</p>
     {author.loading && <p role="status">Loading your author profile…</p>}
     <form onSubmit={async event => {
@@ -43,7 +44,7 @@ export function AuthorProfileSettings() {
         setName(saved.name)
         setOrcid(saved.orcid ?? '')
         setAffiliations(saved.affiliations.join('\n'))
-        setNotice(author.connected ? 'Profile saved to your account and this device.' : 'Profile saved on this device.')
+        setNotice(author.connected ? 'Profile saved to your account.' : 'Profile saved on this device.')
       } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not save your profile.') }
       finally { setBusy(false) }
     }}>
@@ -58,6 +59,32 @@ export function AuthorProfileSettings() {
       <button disabled={busy || author.loading || !author.canSave || !name.trim()}>{busy ? 'Saving…' : 'Save profile'}</button>
       {author.publicUrl && <a href={author.publicUrl} target="_blank" rel="noreferrer">View public author page</a>}
     </form>
+    {author.connected && author.profile && <details>
+      <summary>Use my saved profile when signed out</summary>
+      <p>This replaces the offline profile. Anyone using DraftMatter on this device while signed out can see your name, ORCID and affiliations.</p>
+      <button type="button" disabled={busy || author.loading} onClick={() => {
+        if (!author.profile) return
+        try {
+          saveSavedPublicationProfile(localStorage, author.profile)
+          setNotice('Saved a copy for offline writing.')
+        } catch { setNotice('Could not save an offline copy.') }
+      }}>Copy saved profile for offline writing</button>
+    </details>}
+    {author.identityKey === 'device' && author.profile && <button type="button" onClick={() => {
+      edited.current = false
+      forgetSavedPublicationProfile(localStorage)
+      setNotice('Offline profile removed. Existing manuscripts are unchanged.')
+    }}>Forget offline profile</button>}
+    {author.identityKey === 'device' && hasLegacyAuthorBank(localStorage) && <details>
+      <summary>Import an older author list</summary>
+      <p>Earlier versions used one list for all accounts. Only import it if it belongs to you. Anyone writing locally on this device will be able to see it.</p>
+      <button type="button" onClick={() => {
+        try {
+          importLegacyAuthorBank(localStorage)
+          setNotice('Imported the older list for local writing only.')
+        } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not import the older list.') }
+      }}>Import into local authors</button>
+    </details>}
     {author.error && <p role="status">{author.error} <button type="button" onClick={() => void author.refresh()}>Retry</button></p>}
     {notice && <p role="status">{notice}</p>}
   </div>

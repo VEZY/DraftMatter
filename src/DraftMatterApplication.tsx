@@ -109,18 +109,32 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
   const settingsOverEditor = route.destination === 'settings' && editorReturnRouteRef.current !== null
   const editorOverlayOpen = languagesOverEditor || settingsOverEditor
   const editorRoute = editorOverlayOpen ? editorReturnRouteRef.current! : route
-  const leaveSettingsForHome = async () => {
-    if (settingsOverEditor && await saveBeforeLeaveRef.current?.() === false) return
+  const leaveSettingsForHome = async (signOut = false) => {
+    const manuscript = editorReturnRouteRef.current
+    const guard = saveBeforeLeaveRef.current
+    if (settingsOverEditor && guard) {
+      const saved = await guard()
+      // Another tab may already have ended this session during the save.
+      if (!saveBeforeLeaveRef.current || manuscript !== editorReturnRouteRef.current) return
+      if (saved === false) {
+        // A cancelled sign-out should expose the dirty file and its actions.
+        // Ordinary Home navigation keeps Settings open until the user returns.
+        if (signOut && manuscript) navigate(manuscript, true)
+        return
+      }
+    }
     editorReturnRouteRef.current = null
     setLaunch(null)
     setLocalLaunch(null)
     setStartCollaborationRoot('')
     navigate({ destination: 'home' })
+    if (signOut) session.signOut()
   }
   const settings = () => <AccountSettings
     section={route.destination === 'settings' ? route.section : 'profile'}
     navigate={section => navigate({ destination: 'settings', section })}
     onHome={() => void leaveSettingsForHome()}
+    onSignOut={() => void leaveSettingsForHome(true)}
     onBackToManuscript={settingsOverEditor ? () => navigate(editorReturnRouteRef.current!) : undefined}
   />
   const withEditorOverlay = (editor: ReactNode) => <>

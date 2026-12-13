@@ -5,7 +5,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
 import { CollaborationSessionProvider, useCollaborationSession } from './sessionContext'
-import { prepareOidcAuthorization } from './oidcBrowser'
+import { prepareOidcAuthorization, relayRecoverySignIn } from './oidcBrowser'
+import { discardInterruptedEdit, interruptedEditsFor, keepInterruptedEdits } from './interruptedEdits'
 import { storePendingCollaborationInvitation, takePendingCollaborationInvitation } from './invitationLink'
 import * as desktopIdentity from './oidcDesktop'
 
@@ -38,6 +39,94 @@ async function prepareCallback() {
 }
 
 describe('shared collaboration session', () => {
+  it('keeps unsaved text in the original page through blocked, spoofed and valid sign-in windows', async () => {
+    const serviceUrl = 'https://sync.example.test'
+    const project = { serviceUrl, profile: { userId: 'alice' }, workspaceId: 'lab', projectId: 'paper' }
+    const edit = { path: 'methods.txt', content: 'Private pending observations' }
+    const exchange = vi.fn()
+    vi.stubGlobal('crypto', webcrypto)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/config') return response({ oidc: publicOidc })
+      if (path === '/.well-known/openid-configuration') return response(discovery)
+      if (path === '/token') {
+        exchange(new URLSearchParams(String(init?.body)))
+        return response({ access_token: 'fresh-identity-token', expires_in: 300 })
+      }
+      if (path === '/api/session') return response(project.profile)
+      if (path === '/api/workspaces') return response({ workspaces: [{ id: 'lab', name: 'Lab', role: 'owner' }] })
+      return response({ projects: [{ id: 'paper', workspaceId: 'lab', name: 'Paper' }] })
+    }))
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return null }
+    const root = createRoot(document.createElement('div'))
+    const navigateToIdentity = vi.fn()
+    try {
+      await act(async () => root.render(<CollaborationSessionProvider initialServiceUrl={serviceUrl} navigateToIdentity={navigateToIdentity}><Harness /></CollaborationSessionProvider>))
+      await act(async () => latest.useAccessToken(serviceUrl, 'original-token'))
+      latest.captureOnLockRef!.current = () => keepInterruptedEdits(project, [edit])
+      const key = 'draftmatter.web-session.v1:' + serviceUrl
+      localStorage.removeItem(key)
+      await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+      expect(latest.state).toBe('signed-out')
+      const open = vi.spyOn(window, 'open').mockReturnValueOnce(null)
+      await act(async () => latest.recoverSignIn!())
+      expect(latest.error).toContain('Allow the sign-in window')
+      expect(navigateToIdentity).not.toHaveBeenCalled()
+      const popup = {
+        opener: window, closed: false, close: vi.fn(),
+        history: { replaceState: vi.fn() }, location: { href: '', replace: vi.fn() },
+      }
+      open.mockReturnValueOnce(popup as unknown as Window)
+      let signingIn!: Promise<void>
+      await act(async () => { signingIn = latest.recoverSignIn!() })
+      await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalledOnce())
+      const authorization = new URL(popup.location.replace.mock.calls[0][0])
+      const state = authorization.searchParams.get('state')!
+      expect(state).toMatch(/^dm-recover-/)
+      expect(authorization.searchParams.get('code_challenge_method')).toBe('S256')
+      const callback = new URL(authorization.searchParams.get('redirect_uri')!)
+      callback.searchParams.set('state', state)
+      callback.searchParams.set('code', 'one-time-code')
+      callback.searchParams.set('iss', publicOidc.issuer)
+      popup.location.href = callback.href
+      const notify = (source: unknown, origin: string, data: string) => window.dispatchEvent(Object.assign(new Event('message'), { source, origin, data }))
+      notify(popup, 'https://other.example.test', state)
+      notify(window, window.location.origin, state)
+      notify(popup, window.location.origin, 'wrong-state')
+      expect(popup.history.replaceState).not.toHaveBeenCalled()
+      expect(exchange).not.toHaveBeenCalled()
+      expect(sessionStorage.length).toBe(0)
+      await act(async () => { notify(popup, window.location.origin, state); await signingIn })
+      expect(popup.close).toHaveBeenCalledOnce()
+      expect(exchange).toHaveBeenCalledOnce()
+      expect(exchange.mock.calls[0][0].get('code')).toBe('one-time-code')
+      expect(exchange.mock.calls[0][0].get('code_verifier')).toMatch(/^[a-zA-Z0-9_-]{64}$/)
+      expect(latest.state).toBe('ready')
+      const verified = latest.launchFor('lab', 'paper')!
+      expect(interruptedEditsFor([verified])).toMatchObject([edit])
+      expect(JSON.stringify([sessionStorage, localStorage])).not.toMatch(/Private pending observations|methods.txt|one-time-code|original-token|fresh-identity-token/)
+    } finally {
+      await act(async () => root.unmount())
+      interruptedEditsFor([project]).forEach(item => discardInterruptedEdit(item.key))
+    }
+  })
+
+  it('relays only a recovery nonce to the exact origin of the opening page', () => {
+    const postMessage = vi.fn()
+    const previous = window.opener
+    window.opener = { postMessage }
+    vi.useFakeTimers()
+    try {
+      expect(relayRecoverySignIn(window.location.origin + '/?code=private-code&state=normal')).toBe(false)
+      expect(postMessage).not.toHaveBeenCalled()
+      expect(relayRecoverySignIn(window.location.origin + '/?code=private-code&state=dm-recover-nonce')).toBe(true)
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith('dm-recover-nonce', window.location.origin)
+    } finally {
+      window.opener = previous
+      vi.useRealTimers()
+    }
+  })
   it('offers optional desktop sign-in without requiring build-time service configuration', async () => {
     vi.spyOn(desktopIdentity, 'usesDesktopIdentity').mockReturnValue(true)
     const signIn = vi.spyOn(desktopIdentity, 'signInDesktop').mockResolvedValue({
@@ -191,7 +280,11 @@ describe('shared collaboration session', () => {
     await expect(latest.createProject('blocked', { id: 'blocked', name: 'Blocked' })).rejects.toThrow(/Sign in/)
     await act(async () => latest.refresh())
     expect(request).toHaveBeenCalledTimes(4)
-    expect({ ...localStorage }).toEqual({ 'draftmatter.web-session-service': 'https://sync.example.test' })
+    expect({ ...localStorage }).toEqual({
+      'draftmatter.web-session-service': 'https://sync.example.test',
+      'draftmatter.web-session.v1:https://sync.example.test': expect.any(String),
+    })
+    expect(JSON.stringify(localStorage)).not.toMatch(/private-access|private-refresh|private-hint/)
     expect(sessionStorage.length).toBe(0)
     const logout = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
       expect(this.method).toBe('post')
@@ -346,6 +439,57 @@ describe('shared collaboration session', () => {
     expect(latest.workspaces).toEqual([])
     expect(latest.drafts).toEqual([])
     expect(request).toHaveBeenCalledTimes(2)
+    await act(async () => root.unmount())
+  })
+
+  it.each(['storage', 'pageshow', 'focus', 'visibilitychange'])('locks a suspended session on %s and preserves the newer account marker', async event => {
+    const service = 'https://sync.example.test'
+    const marker = 'draftmatter.web-session.v1:' + service
+    const request = vi.fn<typeof fetch>(input => String(input).endsWith('/api/session')
+      ? response({ userId: 'alice' }) : response({ workspaces: [] }))
+    vi.stubGlobal('fetch', request)
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return <div>{latest.profile?.userId}</div> }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<CollaborationSessionProvider><Harness /></CollaborationSessionProvider>))
+    await act(async () => latest.useAccessToken(service, 'private-token'))
+    expect(container.textContent).toBe('alice')
+    const capture = vi.fn()
+    latest.captureOnLockRef!.current = capture
+    localStorage.setItem(marker, 'different-login')
+    await act(async () => {
+      if (event === 'storage') window.dispatchEvent(new StorageEvent(event, { key: marker }))
+      else if (event === 'visibilitychange') document.dispatchEvent(new Event(event))
+      else window.dispatchEvent(new Event(event))
+    })
+    expect(container.textContent).toBe('')
+    expect(latest.state).toBe('signed-out')
+    expect(latest.token).toBeNull()
+    expect(latest.client).toBeNull()
+    expect(capture).toHaveBeenCalledOnce()
+    expect(localStorage.getItem(marker)).toBe('different-login')
+    await act(async () => root.unmount())
+  })
+
+  it('keeps offline edits on a connection failure and locks on a confirmed change of identity', async () => {
+    const service = 'https://sync.example.test'
+    let user = 'alice'
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(input => String(input).endsWith('/api/session')
+      ? user ? response({ userId: user }) : Promise.reject(new TypeError('offline'))
+      : response({ workspaces: [] })))
+    let latest!: ReturnType<typeof useCollaborationSession>
+    function Harness() { latest = useCollaborationSession(); return null }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<CollaborationSessionProvider><Harness /></CollaborationSessionProvider>))
+    await act(async () => latest.useAccessToken(service, 'private-token'))
+    user = ''
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(latest.state).toBe('ready')
+    user = 'bob'
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(latest.state).toBe('signed-out')
+    expect(latest.profile).toBeNull()
     await act(async () => root.unmount())
   })
 

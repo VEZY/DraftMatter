@@ -1,5 +1,6 @@
 import { removeLegacySharedDraft } from '../legacySharedDraft'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import {
   CollaborationServiceClient,
   CollaborationServiceError,
@@ -21,8 +22,11 @@ import {
   hasOidcCallback,
   prepareOidcAuthorization,
   readOidcAccountCapabilities,
+  recoverOidcSession,
+  relayRecoverySignIn,
   submitOidcLogout,
   OidcSignInRequiredError,
+  OidcSessionExpiredError,
   type OidcLoginResult,
 } from './oidcBrowser'
 import type {
@@ -33,9 +37,14 @@ import type {
 } from './workspaceService'
 
 import { signInDesktop, signOutDesktop, usesDesktopIdentity } from './oidcDesktop'
+import { hasInterruptedEdits } from './interruptedEdits'
 import { publicRuntimeEnvironment } from '../publicRuntimeConfiguration'
 
 const WEB_SESSION_HINT = 'draftmatter.web-session-service'
+// A fresh nonce distinguishes a new login by the same author after logout.
+// This marker never authenticates a request or supplies an identity to the UI.
+const webSessionKey = (service: string) => 'draftmatter.web-session.v1:' + service
+type WebSession = { key: string; marker: string }
 const DEVELOPMENT_SERVICE_KEY = 'draftmatter.collaboration.development-service.v1'
 // Packaged desktop builds do not load the hosted web configuration. Keep
 // sign-in optional, but give their account button an application-owned service.
@@ -89,10 +98,12 @@ interface CollaborationSessionContextValue {
   token: CollaborationAccessToken | null
   configureDevelopmentService: (serviceUrl: string) => void
   signIn: () => Promise<void>
+  recoverSignIn?: () => Promise<void>
   changePassword?: () => Promise<void>
   register: () => Promise<void>
   useAccessToken: (serviceUrl: string, token: string) => Promise<void>
   signOut: () => void
+  captureOnLockRef?: RefObject<(() => void) | null>
   refresh: () => Promise<void>
   acceptInvitation: () => Promise<WorkspaceMembership>
   dismissInvitation: () => void
@@ -182,6 +193,110 @@ export function CollaborationSessionProvider({
   const callbackStartedRef = useRef(false)
   const sessionGenerationRef = useRef(0)
   const endIdentitySessionRef = useRef<OidcLoginResult['endSession']>(undefined)
+  const webSession = useRef<WebSession | null>(null)
+  const captureOnLockRef = useRef<(() => void) | null>(null)
+  const [lockVersion, setLockVersion] = useState(0)
+
+  const endSession = useCallback((reason: 'sign-out' | 'changed' | 'expired') => {
+    const active = webSession.current
+    const voluntary = reason === 'sign-out'
+    sessionGenerationRef.current++
+    const logout = endIdentitySessionRef.current?.()
+    endIdentitySessionRef.current = undefined
+    webSession.current = null
+    tokenRef.current = null
+    clientRef.current = null
+    // Never let an old tab remove a newer account's session or log it out.
+    const ownsSession = !active || localStorage.getItem(active.key) === active.marker
+    if (reason !== 'changed' && ownsSession) {
+      localStorage.removeItem(WEB_SESSION_HINT)
+      if (active) localStorage.removeItem(active.key)
+    }
+    if (!voluntary) {
+      try { captureOnLockRef.current?.() } catch { /* Recovery must never prevent locking. */ }
+    }
+    discardOidcAuthorization(sessionStorage)
+    takePendingCollaborationInvitation(sessionStorage)
+    setPendingInvitation(null)
+    setPendingAccount(null)
+    setPendingIdentity(null)
+    setClient(null)
+    setProfile(null)
+    setWorkspaces([])
+    setDrafts([])
+    setWorkspaceFailures([])
+    setState('signed-out')
+    setError(voluntary ? '' : 'This session ended. Sign in again to continue.')
+    if (!usesDesktopIdentity()) {
+      window.history.replaceState({}, '', '/')
+      setLockVersion(version => version + 1)
+    }
+    if (voluntary && ownsSession && logout) {
+      if (usesDesktopIdentity()) {
+        void signOutDesktop(logout).catch(() => setError('DraftMatter is disconnected, but the identity browser could not open. Close its sign-in session on shared computers.'))
+      } else submitOidcLogout(logout)
+    }
+  }, [])
+
+  const bindWebSession = useCallback((service: string, userId: string, expected?: string | null) => {
+    if (usesDesktopIdentity()) return true
+    const key = webSessionKey(service)
+    const previous = localStorage.getItem(key)
+    const account = JSON.stringify(userId) + ':'
+    const alreadyActive = webSession.current
+    const superseded = expected !== undefined && expected !== previous
+    // Two tabs may finish their first login to the same account together.
+    // A replacement nonce after logout must still invalidate an old callback.
+    const simultaneousLogin = expected === null && previous?.startsWith(account)
+    if ((alreadyActive && (alreadyActive.marker !== previous || !previous?.startsWith(account)))
+      || (superseded && !simultaneousLogin)) {
+      endSession('changed')
+      return false
+    }
+    const marker = previous?.startsWith(account) ? previous : account + crypto.randomUUID()
+    if (marker !== previous) localStorage.setItem(key, marker)
+    webSession.current = { key, marker }
+    return true
+  }, [endSession])
+
+  useEffect(() => {
+    if (disabledNetwork || usesDesktopIdentity()) return
+    const checkMarker = () => {
+      const active = webSession.current
+      if (!active || localStorage.getItem(active.key) === active.marker) return true
+      // The DOM and live editor must be gone before the returning tab paints.
+      flushSync(() => endSession('changed'))
+      return false
+    }
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key === null || event.key === webSession.current?.key) checkMarker()
+    }
+    let checking = false
+    const resume = async () => {
+      if (!checkMarker() || document.visibilityState === 'hidden' || checking) return
+      const current = clientRef.current
+      if (!current || !profile) return
+      checking = true
+      try {
+        const identity = await current.getSession()
+        if (clientRef.current === current && identity.userId !== profile.userId) endSession('expired')
+      } catch (error) {
+        // Network failures alone must not end an offline editing session.
+        if (clientRef.current === current && (error instanceof OidcSessionExpiredError ||
+          error instanceof CollaborationServiceError && [401, 403].includes(error.status))) endSession('expired')
+      } finally { checking = false }
+    }
+    window.addEventListener('storage', storageChanged)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('focus', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('storage', storageChanged)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('focus', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [disabledNetwork, endSession, profile])
 
   useEffect(() => {
     // Merely opening an invitation must not contact an inviter-selected server.
@@ -202,13 +317,14 @@ export function CollaborationSessionProvider({
     return normalized
   }, [disabledNetwork, trustedServiceUrl])
 
-  const loadCatalogue = useCallback(async (nextClient: CollaborationServiceClient, generation = sessionGenerationRef.current) => {
+  const loadCatalogue = useCallback(async (nextClient: CollaborationServiceClient, generation = sessionGenerationRef.current, marker?: string | null) => {
     if (generation !== sessionGenerationRef.current || nextClient !== clientRef.current) return
     setState('loading')
     setError('')
     // Approval is checked before any catalogue request or user-facing identity.
     const nextProfile = await nextClient.getSession()
     if (generation !== sessionGenerationRef.current || nextClient !== clientRef.current) return
+    if (!bindWebSession(nextClient.urls.apiUrl, nextProfile.userId, marker)) return
     const nextWorkspaces = await nextClient.listWorkspaces()
     if (generation !== sessionGenerationRef.current) return
     const results = await Promise.allSettled(nextWorkspaces.map((workspace) => nextClient.listProjects(workspace.id)))
@@ -236,10 +352,15 @@ export function CollaborationSessionProvider({
     setDrafts(nextDrafts)
     setWorkspaceFailures(failures)
     setState('ready')
-  }, [])
+  }, [bindWebSession])
 
-  const clearFailedAccount = useCallback((nextError: unknown, generation: number) => {
+  const clearFailedAccount = useCallback((nextError: unknown, generation: number, marker?: string | null) => {
     if (generation !== sessionGenerationRef.current) return
+    if (webSession.current && (nextError instanceof OidcSessionExpiredError ||
+      nextError instanceof CollaborationServiceError && [401, 403].includes(nextError.status))) {
+      endSession('expired')
+      return
+    }
     const previousClient = clientRef.current
     tokenRef.current = null
     clientRef.current = null
@@ -262,16 +383,17 @@ export function CollaborationSessionProvider({
     } : null)
     if (pending && previousClient) {
       void previousClient.getAccountIdentity().then(identity => {
-        if (generation === sessionGenerationRef.current) setPendingIdentity(identity)
+        if (generation === sessionGenerationRef.current && bindWebSession(previousClient.urls.apiUrl, identity.userId, marker)) setPendingIdentity(identity)
       }).catch(() => { /* Keep account actions available if the display name cannot load. */ })
     }
     setState(pending ? 'pending-approval' : 'error')
     setError(pending ? '' : readableError(nextError))
-  }, [])
+  }, [bindWebSession, endSession])
 
-  const activate = useCallback(async (nextServiceUrl: string, token: CollaborationAccessToken, endSession?: OidcLoginResult['endSession'], generation = ++sessionGenerationRef.current) => {
+  const activate = useCallback(async (nextServiceUrl: string, token: CollaborationAccessToken, endSession?: OidcLoginResult['endSession'], generation = ++sessionGenerationRef.current, marker?: string | null) => {
     if (generation !== sessionGenerationRef.current) { endSession?.(); return }
     const normalized = checkedService(nextServiceUrl)
+    if (marker === undefined && !usesDesktopIdentity()) marker = localStorage.getItem(webSessionKey(normalized))
     endIdentitySessionRef.current?.()
     endIdentitySessionRef.current = endSession
     setPendingAccount(null)
@@ -285,9 +407,9 @@ export function CollaborationSessionProvider({
     setDrafts([])
     setWorkspaceFailures([])
     try {
-      await loadCatalogue(nextClient, generation)
+      await loadCatalogue(nextClient, generation, marker)
     } catch (nextError) {
-      clearFailedAccount(nextError, generation)
+      clearFailedAccount(nextError, generation, marker)
     }
   }, [checkedService, clearFailedAccount, loadCatalogue])
 
@@ -303,15 +425,19 @@ export function CollaborationSessionProvider({
     setState('signing-in')
     setError('')
     const callbackUrl = window.location.href
+    if (relayRecoverySignIn(callbackUrl)) {
+      setState('signed-out')
+      setError('Return to the original DraftMatter window to finish signing in.')
+      return
+    }
     window.history.replaceState({}, '', cleanOidcCallbackUrl(callbackUrl))
     void completeOidcAuthorization(callbackUrl, sessionStorage, undefined, undefined, trustedServiceUrl || undefined).then(async (result) => {
+      if (generation !== sessionGenerationRef.current) { result?.endSession?.(); return }
       if (!result) {
         localStorage.removeItem(WEB_SESSION_HINT)
         setState('signed-out')
         return
       }
-      if (trustedServiceUrl === result.serviceUrl) localStorage.setItem(WEB_SESSION_HINT, trustedServiceUrl)
-      if (generation !== sessionGenerationRef.current) { result.endSession?.(); return }
       window.history.replaceState({}, '', result.cleanUrl)
       const retainedInvitation = takePendingCollaborationInvitation(sessionStorage)
       if (retainedInvitation?.serviceUrl === result.serviceUrl) {
@@ -320,7 +446,8 @@ export function CollaborationSessionProvider({
           cleanUrl: result.cleanUrl,
         })
       }
-      await activate(result.serviceUrl, result.token, result.endSession, generation)
+      await activate(result.serviceUrl, result.token, result.endSession, generation, result.sessionMarker)
+      if (generation === sessionGenerationRef.current && trustedServiceUrl === result.serviceUrl) localStorage.setItem(WEB_SESSION_HINT, trustedServiceUrl)
     }).catch((nextError) => {
       if (generation !== sessionGenerationRef.current) return
       if (nextError instanceof OidcSignInRequiredError && serviceUrl) {
@@ -343,7 +470,7 @@ export function CollaborationSessionProvider({
     } catch (nextError) { setError(readableError(nextError)) }
   }
 
-  const beginAuthorization = async (intent: 'sign-in' | 'register' | 'restore' | 'password') => {
+  const beginAuthorization = async (intent: 'sign-in' | 'register' | 'restore' | 'password' | 'recover') => {
     if (disabledNetwork || !serviceUrl || state === 'signing-in') {
       if (!serviceUrl) {
         setState('error')
@@ -364,12 +491,19 @@ export function CollaborationSessionProvider({
         await activate(result.serviceUrl, result.token, result.endSession, generation)
         return
       }
+      if (intent === 'recover') {
+        const result = await recoverOidcSession(serviceUrl, localStorage.getItem(webSessionKey(serviceUrl)))
+        if (!result) throw new Error('Sign in again from the original window to recover your edits.')
+        await activate(result.serviceUrl, result.token, result.endSession, generation, result.sessionMarker)
+        if (generation === sessionGenerationRef.current && trustedServiceUrl === result.serviceUrl) localStorage.setItem(WEB_SESSION_HINT, trustedServiceUrl)
+        return
+      }
       const transactionStorage = {
         setItem: (key: string, value: string) => {
           if (generation === sessionGenerationRef.current) sessionStorage.setItem(key, value)
         },
       }
-      const request = await prepareOidcAuthorization(serviceUrl, window.location.href, transactionStorage, undefined, undefined, undefined, intent)
+      const request = await prepareOidcAuthorization(serviceUrl, window.location.href, transactionStorage, undefined, undefined, undefined, intent, localStorage.getItem(webSessionKey(serviceUrl)))
       if (generation !== sessionGenerationRef.current) {
         discardOidcAuthorization(sessionStorage, new URL(request.authorizationUrl).searchParams.get('state') ?? undefined)
         return
@@ -419,26 +553,7 @@ export function CollaborationSessionProvider({
 
   const signOut = () => {
     removeLegacySharedDraft(localStorage, drafts)
-    setPendingAccount(null)
-    localStorage.removeItem(WEB_SESSION_HINT)
-    const logout = endIdentitySessionRef.current?.()
-    endIdentitySessionRef.current = undefined
-    sessionGenerationRef.current++
-    discardOidcAuthorization(sessionStorage)
-    tokenRef.current = null
-    clientRef.current = null
-    setClient(null)
-    setProfile(null)
-    setWorkspaces([])
-    setDrafts([])
-    setWorkspaceFailures([])
-    setState('signed-out')
-    setError('')
-    if (logout) {
-      if (usesDesktopIdentity()) {
-        void signOutDesktop(logout).catch(() => setError('DraftMatter is disconnected, but the identity browser could not open. Close its sign-in session on shared computers.'))
-      } else submitOidcLogout(logout)
-    }
+    endSession('sign-out')
   }
 
   const refresh = async () => {
@@ -535,9 +650,12 @@ export function CollaborationSessionProvider({
     configureDevelopmentService,
     changePassword: () => beginAuthorization('password'),
     signIn,
+    recoverSignIn: !profile && !disabledNetwork && !usesDesktopIdentity() && hasInterruptedEdits(serviceUrl)
+      ? () => beginAuthorization('recover') : undefined,
     register,
     useAccessToken,
     signOut,
+    captureOnLockRef,
     refresh,
     acceptInvitation,
     dismissInvitation,
@@ -547,7 +665,7 @@ export function CollaborationSessionProvider({
     launchFor,
   }), [client, pendingAccount, pendingIdentity, drafts, error, launchFor, pendingInvitation, profile, projectsForWorkspace, registrationEnabled, capabilities?.accountUrl, orcidAccountUrl, serviceUrl, state, workspaceFailures, workspaces])
 
-  return <CollaborationSessionContext.Provider value={value}>{children}</CollaborationSessionContext.Provider>
+  return <CollaborationSessionContext.Provider value={value}><Fragment key={lockVersion}>{children}</Fragment></CollaborationSessionContext.Provider>
 }
 
 export function useCollaborationSession() {

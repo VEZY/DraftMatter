@@ -133,6 +133,7 @@ export function CollaborationDialog({
   const launchStartedRef = useRef('')
   const checkpointedSourceRef = useRef(source)
   const connectionPendingRef = useRef(false)
+  const pendingConnection = useRef<AbortController | null>(null)
   const changingAccountRef = useRef(false)
   const mountedRef = useRef(true)
   const onFileServiceChangeRef = useRef(onFileServiceChange)
@@ -340,6 +341,7 @@ export function CollaborationDialog({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      pendingConnection.current?.abort()
       onSaveGuardChange?.(null)
       onEditorBindingChange?.(null)
       clientRef.current?.destroy()
@@ -376,6 +378,8 @@ export function CollaborationDialog({
   const connect = async () => {
     if (clientRef.current || connectionPendingRef.current) return
     connectionPendingRef.current = true
+    const controller = new AbortController()
+    pendingConnection.current = controller
     onSaveGuardChange?.(async () => {
       setDetail('Wait for collaboration to finish connecting before leaving this manuscript.')
       return false
@@ -404,6 +408,7 @@ export function CollaborationDialog({
       const isCurrentConnection = () => mountedRef.current && (!connectionEstablished || clientRef.current === connectedClient)
       const client = await HocuspocusCollaborationClient.connect({
         url: urls.websocketUrl,
+        signal: controller.signal,
         workspaceId,
         projectId,
         token: accessToken,
@@ -465,6 +470,7 @@ export function CollaborationDialog({
       setBootstrapCollision(Boolean(launch?.requireEmptyForBootstrap && message.includes('did not overwrite')))
       updateStatus('error', message)
     } finally {
+      pendingConnection.current = null
       connectionPendingRef.current = false
     }
   }

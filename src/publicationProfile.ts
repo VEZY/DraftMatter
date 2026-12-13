@@ -10,6 +10,7 @@ export const PUBLICATION_PROFILE_CHANGED = 'draftmatter:publication-profile-chan
 interface SavedPublicationProfiles {
   schemaVersion: 1
   device?: PublicationAuthor
+  deviceExplicit?: boolean
   accounts: Record<string, DirectoryAuthor | null>
 }
 
@@ -43,6 +44,9 @@ function readProfiles(storage: KeyValueStorage): SavedPublicationProfiles {
     if (stored?.schemaVersion !== 1) return result
     if (stored.device) {
       try { result.device = normalizeAuthorProfile(stored.device) } catch { /* Ignore malformed device preferences. */ }
+      // Older versions silently copied a connected profile into this field.
+      // Keep ambiguous data quarantined until the user saves a local profile.
+      result.deviceExplicit = stored.deviceExplicit ?? !Object.keys(stored.accounts ?? {}).length
     }
     if (stored.accounts && typeof stored.accounts === 'object' && !Array.isArray(stored.accounts)) {
       for (const [key, record] of Object.entries(stored.accounts).slice(-20)) {
@@ -62,17 +66,26 @@ function writeProfiles(storage: KeyValueStorage, profiles: SavedPublicationProfi
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(PUBLICATION_PROFILE_CHANGED))
 }
 
-/** The last explicitly saved or downloaded profile remains usable offline. */
+/** Only an explicitly saved device profile is available while signed out. */
 export function readSavedPublicationProfile(storage: KeyValueStorage): PublicationAuthor | undefined {
-  return readProfiles(storage).device
+  const profiles = readProfiles(storage)
+  return profiles.deviceExplicit === true ? profiles.device : undefined
 }
 
 export function saveSavedPublicationProfile(storage: KeyValueStorage, profile: PublicationAuthor): PublicationAuthor {
   const details = normalizeAuthorProfile(profile)
   const profiles = readProfiles(storage)
   profiles.device = details
+  profiles.deviceExplicit = true
   writeProfiles(storage, profiles)
   return details
+}
+
+export function forgetSavedPublicationProfile(storage: KeyValueStorage) {
+  const profiles = readProfiles(storage)
+  delete profiles.device
+  delete profiles.deviceExplicit
+  writeProfiles(storage, profiles)
 }
 
 /** A signed-in account may read only the cache for its own service and user ID. */
@@ -85,7 +98,6 @@ export function saveAccountPublicationProfile(storage: KeyValueStorage, key: str
   const profiles = readProfiles(storage)
   delete profiles.accounts[key]
   profiles.accounts = Object.fromEntries([...Object.entries(profiles.accounts).slice(-19), [key, record]])
-  if (record) profiles.device = record.details
   writeProfiles(storage, profiles)
   return record
 }

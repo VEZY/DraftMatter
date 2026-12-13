@@ -14,12 +14,14 @@ import './projectDocumentWorkspace.css'
 export interface ProjectDocumentWorkspaceHandle {
   openFile: (path: string, options?: ProjectFileOpenOptions) => void
   showManuscript: () => void
-  canLeave: () => boolean
+  canLeave: (reveal?: boolean) => boolean
+  unsavedOnlineFiles: (service: string, workspace: string, project: string, user: string) => Array<{path: string; content: string}>
   reloadFiles: () => void
+  refreshSyncedFile: (path: string, hash: string) => void
 }
 interface Tab {
   id: string; path: string; location: 'local' | 'online'; file?: ProjectFile; versionId?: string; remoteScope?: string
-  keepOpen: boolean; dirty: boolean; loading: boolean; problem?: string
+  keepOpen: boolean; dirty: boolean; loading: boolean; problem?: string; newerCopy?: boolean
   bytes?: Uint8Array; size?: number; truncated?: boolean; hash?: string; provenance?: string; viewerKey?: string
 }
 interface StoredTab { path: string; location: 'local' | 'online'; fileId?: string; remoteScope?: string }
@@ -80,8 +82,9 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
   const [tabs, setTabs] = useState<Tab[]>([])
   const [active, setActive] = useState('manuscript')
   const tabsRef = useRef(tabs); tabsRef.current = tabs
+  const drafts = useRef(new Map<string, () => string | undefined>())
   const mounted = useRef(true)
-  const controllers = useRef(new Set<AbortController>())
+  const controllers = useRef(new Map<string, AbortController>())
   const storageKey = `draftmatter.file-tabs.v1:${scope}`
   const current = useRef({ root, manuscriptPath, context, images, sharedImages, bundledFiles, onNotice, onInsertFigure })
   current.current = { root, manuscriptPath, context, images, sharedImages, bundledFiles, onNotice, onInsertFigure }
@@ -96,11 +99,13 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
   }
   useEffect(() => { onManuscriptVisible(active === 'manuscript') }, [active, onManuscriptVisible])
   const load = async (tab: Tab, fileId?: string) => {
-    const controller = new AbortController(); controllers.current.add(controller)
+    controllers.current.get(tab.id)?.abort()
+    const controller = new AbortController()
+    controllers.current.set(tab.id, controller)
     const values = current.current
     const viewerKey = crypto.randomUUID()
     if (tab.location === 'online' && tab.remoteScope !== remoteIdentity(values.context)) {
-      controllers.current.delete(controller)
+      if (controllers.current.get(tab.id) === controller) controllers.current.delete(tab.id)
       update(tab.id, { loading: false, problem: 'Reconnect to the original project and account to read this online file.' })
       return
     }
@@ -116,7 +121,7 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
         if (!controller.signal.aborted && tab.remoteScope === remoteIdentity(current.current.context)) update(tab.id, { bytes: preview.bytes, size: file.size, truncated: preview.truncated, file, viewerKey, provenance: `Online · Version ${file.id} · ${file.createdAt}`, loading: false })
       } else if (tab.location === 'local' && values.root && desktopHost.available) {
         const preview = await desktopHost.readProjectFilePreview(values.root, tab.path, limit)
-        if (!controller.signal.aborted) update(tab.id, { bytes: Uint8Array.from(preview.bytes), size: preview.size, truncated: preview.truncated, hash: preview.hash ?? undefined, viewerKey, provenance: `Local · ${preview.hash ? `SHA-256 ${preview.hash}` : 'Partial preview'} · ${new Date(preview.modifiedMs).toLocaleString()}`, loading: false })
+        if (!controller.signal.aborted) update(tab.id, { newerCopy: false, bytes: Uint8Array.from(preview.bytes), size: preview.size, truncated: preview.truncated, hash: preview.hash ?? undefined, viewerKey, provenance: `Local · ${preview.hash ? `SHA-256 ${preview.hash}` : 'Partial preview'} · ${new Date(preview.modifiedMs).toLocaleString()}`, loading: false })
       } else {
         const image = (tab.location === 'online' ? values.sharedImages : values.images).find((candidate) => candidate.path === tab.path)
         const bundle = tab.location === 'local' ? values.bundledFiles.find((candidate) => candidate.path === tab.path) : undefined
@@ -126,7 +131,7 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
       }
     } catch (error) { if (!controller.signal.aborted) update(tab.id, { problem: message(error), loading: false }) }
     finally {
-      controllers.current.delete(controller)
+      if (controllers.current.get(tab.id) === controller) controllers.current.delete(tab.id)
       // A context change can intentionally discard a response. The original tab
       // must still be reloadable after reconnecting with the same account.
       if (!controller.signal.aborted) update(tab.id, { loading: false })
@@ -148,15 +153,33 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
     tabsRef.current = [...retained, tab]; setTabs(tabsRef.current); setActive(id)
     void load(tab, fileId)
   }
-  useImperativeHandle(workspaceRef, () => ({ openFile: open, showManuscript: () => setActive('manuscript'), reloadFiles: () => {
-    for (const controller of controllers.current) controller.abort()
+  useImperativeHandle(workspaceRef, () => ({ openFile: open, showManuscript: () => setActive('manuscript'), refreshSyncedFile: (path, hash) => {
+    for (const tab of tabsRef.current) {
+      // An online tab identifies an immutable version and must stay pinned.
+      if (tab.location !== 'local' || tab.path !== path || tab.hash === hash) continue
+      if (tab.dirty || drafts.current.get(tab.id)?.() !== undefined) {
+        update(tab.id, { newerCopy: true })
+        current.current.onNotice(`A newer copy of ${path} synced. Your unsaved edits are still open.`)
+      } else {
+        update(tab.id, { loading: true, problem: undefined })
+        void load(tab)
+      }
+    }
+  }, reloadFiles: () => {
+    for (const controller of controllers.current.values()) controller.abort()
     controllers.current.clear()
     for (const tab of tabsRef.current) if (!tab.dirty) {
       update(tab.id, { loading: true, problem: undefined })
       void load(tab, tab.file?.id ?? tab.versionId)
     }
-  }, canLeave: () => {
-    if (!tabsRef.current.some((tab) => tab.dirty)) return true
+  }, unsavedOnlineFiles: (service, workspace, project, user) => tabsRef.current.flatMap(tab => {
+    if (tab.location !== 'online' || tab.remoteScope !== [service, workspace, project, user].join(':')) return []
+    const content = drafts.current.get(tab.id)?.()
+    return content === undefined ? [] : [{ path: tab.path, content }]
+  }), canLeave: (reveal = false) => {
+    const edited = tabsRef.current.find((tab) => tab.dirty)
+    if (!edited) return true
+    if (reveal) setActive(edited.id)
     current.current.onNotice('Save or close your edited file tabs before leaving this project.'); return false
   } }))
   useEffect(() => {
@@ -168,7 +191,7 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
       }
       setActive('manuscript')
     } catch { /* Unavailable storage does not prevent file browsing. */ }
-    return () => { mounted.current = false; for (const controller of controllers.current) controller.abort() }
+    return () => { mounted.current = false; for (const controller of controllers.current.values()) controller.abort() }
   }, [])
   useEffect(() => {
     const paths: StoredTab[] = tabs.filter((tab) => tab.keepOpen).map((tab) => ({ path: tab.path, location: tab.location, ...(tab.versionId ? { fileId: tab.versionId } : {}), ...(tab.remoteScope ? { remoteScope: tab.remoteScope } : {}) }))
@@ -224,8 +247,11 @@ function ProjectDocumentWorkspaceSession({ workspaceRef, scope, root, manuscript
     </div>
     {tabs.map((tab, index) => <section key={tab.id} id={`file-panel-${index}`} role="tabpanel" aria-labelledby={`file-tab-${index}`} hidden={active !== tab.id} className="project-file-tab-panel">
       <div className="project-file-tab-actions"><span>{tab.path}</span>{!tab.keepOpen && <button onClick={() => update(tab.id, { keepOpen: true })}>Keep open</button>}{tab.bytes && !tab.truncated && !tab.dirty && (tab.location !== 'online' || tab.remoteScope === remoteIdentity(context)) && <button onClick={() => void download(tab)}>Download file</button>}<button disabled={tab.dirty || tab.loading} onClick={() => { update(tab.id, { loading: true, problem: undefined }); void load(tab, tab.file?.id ?? tab.versionId) }}>Reload file</button></div>
+      {tab.newerCopy && <p role="alert">A newer copy synced to this folder. Copy your edits before discarding them and reloading the file.</p>}
       {tab.location === 'online' && tab.remoteScope !== remoteIdentity(context) && <p role="alert">Reconnect to the original project and account to access this online tab. Its unsaved edits are kept here.</p>}
-      <div className="project-file-tab-content" hidden={tab.location === 'online' && tab.remoteScope !== remoteIdentity(context)}>{tab.loading ? <p role="status">Loading file preview…</p> : tab.problem ? <p role="alert">{tab.problem}</p> : tab.bytes && <ProjectFileViewer key={tab.viewerKey} active={active === tab.id} path={tab.path} bytes={tab.bytes} totalBytes={tab.size ?? tab.bytes.length} truncated={Boolean(tab.truncated)} provenance={tab.provenance ?? tab.location} editable={!tab.truncated && (tab.location === 'local' ? Boolean(root && tab.hash) : Boolean(tab.file && context && ['owner', 'editor'].includes(context.workspace.role))) && (tab.size ?? 0) <= TEXT_LIMIT} onSave={(content) => save(tab, content)} onDirtyChange={(dirty) => update(tab.id, { dirty, ...(dirty ? { keepOpen: true } : {}) })} onInsertFigure={onInsertFigure && !tab.truncated ? () => { void onInsertFigure(tab.path, tab.bytes!, tab.location === 'online').then(() => setActive('manuscript')).catch((error) => onNotice(message(error))) } : undefined} />}</div>
+      <div className="project-file-tab-content" hidden={tab.location === 'online' && tab.remoteScope !== remoteIdentity(context)}>{tab.loading ? <p role="status">Loading file preview…</p> : tab.problem ? <p role="alert">{tab.problem}</p> : tab.bytes && <ProjectFileViewer key={tab.viewerKey}
+        draftRef={read => { if (read) drafts.current.set(tab.id, read); else drafts.current.delete(tab.id) }}
+        active={active === tab.id} path={tab.path} bytes={tab.bytes} totalBytes={tab.size ?? tab.bytes.length} truncated={Boolean(tab.truncated)} provenance={tab.provenance ?? tab.location} editable={!tab.truncated && (tab.location === 'local' ? Boolean(root && tab.hash) : Boolean(tab.file && context && ['owner', 'editor'].includes(context.workspace.role))) && (tab.size ?? 0) <= TEXT_LIMIT} onSave={(content) => save(tab, content)} onDirtyChange={(dirty) => update(tab.id, { dirty, ...(dirty ? { keepOpen: true } : {}) })} onInsertFigure={onInsertFigure && !tab.truncated ? () => { void onInsertFigure(tab.path, tab.bytes!, tab.location === 'online').then(() => setActive('manuscript')).catch((error) => onNotice(message(error))) } : undefined} />}</div>
     </section>)}
   </>
 }

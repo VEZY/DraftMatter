@@ -2,6 +2,7 @@ import { normalizeCollaborationServiceUrl } from './serviceClient'
 
 const TRANSACTION_KEY = 'draftmatter.collaboration.oidc.v1'
 const TRANSACTION_TTL_MS = 10 * 60_000
+const RECOVERY_STATE_PREFIX = 'dm-recover-'
 
 interface OidcPublicConfig {
   oidc: { issuer: string; clientId: string; registrationEnabled?: boolean; orcidLinkingEnabled?: boolean }
@@ -17,6 +18,7 @@ interface OidcDiscovery {
 
 interface OidcTransaction {
   restore?: boolean
+  sessionMarker?: string | null
   version: 1
   state: string
   verifier: string
@@ -35,6 +37,7 @@ export interface OidcAuthorizationRequest {
 }
 
 export interface OidcLoginResult {
+  sessionMarker?: string | null
   accessToken: string
   token: () => Promise<string>
   expiresAt?: number
@@ -51,6 +54,8 @@ export class OidcSignInRequiredError extends Error {
     super('Sign in again in this tab to continue with your account.')
   }
 }
+
+export class OidcSessionExpiredError extends Error {}
 
 interface OidcTokenPayload {
   access_token?: string
@@ -80,7 +85,7 @@ class OidcTokenSession {
   async getAccessToken() {
     if (this.closed) throw new Error('The collaboration session has been signed out.')
     if (!this.expiresAt || this.expiresAt > this.clock() + 30_000) return this.accessToken
-    if (!this.refreshToken) throw new Error('The collaboration session expired. Sign in again to continue.')
+    if (!this.refreshToken) throw new OidcSessionExpiredError('The collaboration session expired. Sign in again to continue.')
     if (!this.refreshInFlight) this.refreshInFlight = this.refresh().finally(() => { this.refreshInFlight = undefined })
     return this.refreshInFlight
   }
@@ -97,6 +102,7 @@ class OidcTokenSession {
     const payload = await response.json() as OidcTokenPayload
     if (this.closed) throw new Error('The collaboration session has been signed out.')
     if (!response.ok || !payload.access_token || payload.access_token.length > 16_384) {
+      if (payload.error === 'invalid_grant' || response.status === 401) throw new OidcSessionExpiredError('The collaboration session expired. Sign in again to continue.')
       throw new Error(payload.error_description || payload.error || 'The collaboration session could not be refreshed. Sign in again.')
     }
     this.accessToken = payload.access_token
@@ -225,7 +231,8 @@ export async function prepareOidcAuthorization(
   request: typeof fetch = fetch,
   webCrypto: Crypto = crypto,
   clock: () => number = Date.now,
-  intent: 'sign-in' | 'register' | 'restore' | 'password' = 'sign-in',
+  intent: 'sign-in' | 'register' | 'restore' | 'password' | 'recover' = 'sign-in',
+  sessionMarker?: string | null,
 ): Promise<OidcAuthorizationRequest> {
   const urls = normalizeCollaborationServiceUrl(serviceUrl)
   const publicConfig = await json<OidcPublicConfig>(request, `${urls.apiUrl}/config`, { credentials: 'omit' })
@@ -245,11 +252,12 @@ export async function prepareOidcAuthorization(
   const verifierBytes = webCrypto.getRandomValues(new Uint8Array(48))
   const stateBytes = webCrypto.getRandomValues(new Uint8Array(32))
   const verifier = base64Url(verifierBytes)
-  const state = base64Url(stateBytes)
+  const state = (intent === 'recover' ? RECOVERY_STATE_PREFIX : '') + base64Url(stateBytes)
   const challenge = base64Url(new Uint8Array(await webCrypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
   const redirectUri = callbackUri(locationUrl)
   const transaction: OidcTransaction = {
     version: 1,
+    sessionMarker,
     ...(intent === 'restore' ? { restore: true } : {}),
     state,
     verifier,
@@ -275,6 +283,63 @@ export async function prepareOidcAuthorization(
   if (intent === 'password') authorization.searchParams.set('kc_action', 'UPDATE_PASSWORD')
   if (intent === 'register') authorization.searchParams.set('prompt', 'create')
   return { authorizationUrl: authorization.toString(), serviceUrl: urls.apiUrl }
+}
+
+/** Only the opener can finish PKCE. Notify it without sending a code or token. */
+export function relayRecoverySignIn(callbackUrl: string) {
+  const state = new URL(callbackUrl).searchParams.get('state')
+  if (!state?.startsWith(RECOVERY_STATE_PREFIX)) return false
+  const clean = () => window.history.replaceState({}, '', cleanOidcCallbackUrl(callbackUrl))
+  if (!window.opener) { clean(); return true }
+  window.opener.postMessage(state, window.location.origin)
+  // The opener normally clears and closes this page as soon as it reads the
+  // return URL. Also clean it if the original page went away in the meantime.
+  window.setTimeout(clean, 3000)
+  return true
+}
+
+/** Keep the page holding isolated edits alive during the normal OIDC exchange.
+ * The PKCE verifier remains in this page alone, including if the popup is lost. */
+export async function recoverOidcSession(serviceUrl: string, marker: string | null) {
+  const popup = window.open('about:blank', '_blank', 'popup,width=700,height=720')
+  if (!popup) throw new Error('Allow the sign-in window and try again. Keep this page open to preserve unsaved edits.')
+  let transaction: string | null = null
+  const storage = {
+    setItem: (_key: string, value: string) => { transaction = value },
+    getItem: () => transaction,
+    removeItem: () => { transaction = null },
+  }
+  try {
+    const request = await prepareOidcAuthorization(serviceUrl, window.location.href, storage, undefined, undefined, undefined, 'recover', marker)
+    const state = new URL(request.authorizationUrl).searchParams.get('state')
+    const callback = await new Promise<string>((resolve, reject) => {
+      const cancel = () => {
+        dispose()
+        reject(new Error('The sign-in window closed or could not reconnect. Keep this page open and try again.'))
+      }
+      const timeout = window.setTimeout(cancel, TRANSACTION_TTL_MS)
+      const closed = window.setInterval(() => { if (popup.closed) cancel() }, 500)
+      function dispose() {
+        window.clearTimeout(timeout)
+        window.clearInterval(closed)
+        window.removeEventListener('message', returned)
+      }
+      const returned = (event: MessageEvent) => {
+        if (event.origin !== window.location.origin || event.source !== popup || event.data !== state) return
+        try {
+          if (popup.opener !== window) return
+          const href = popup.location.href
+          if (new URL(href).searchParams.get('state') !== state) return
+          popup.history.replaceState({}, '', cleanOidcCallbackUrl(href))
+          dispose()
+          resolve(href)
+        } catch { cancel() }
+      }
+      window.addEventListener('message', returned)
+      try { popup.location.replace(request.authorizationUrl) } catch { cancel() }
+    })
+    return await completeOidcAuthorization(callback, storage, undefined, undefined, serviceUrl)
+  } finally { popup.close() }
 }
 
 export async function completeOidcAuthorization(
@@ -348,6 +413,7 @@ export async function completeOidcAuthorization(
   const tokenSession = new OidcTokenSession(payload.access_token, payload.refresh_token, expiresAt, transaction.tokenEndpoint, transaction.clientId, request, clock, transaction.logoutEndpoint, typeof payload.id_token === 'string' && payload.id_token.length <= 32_768 ? payload.id_token : undefined)
   return {
     accessToken: payload.access_token,
+    sessionMarker: transaction.sessionMarker,
     token: () => tokenSession.getAccessToken(),
     ...(expiresAt ? { expiresAt } : {}),
     serviceUrl: transaction.serviceUrl,

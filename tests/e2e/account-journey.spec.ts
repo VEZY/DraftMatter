@@ -6,7 +6,7 @@ const publicOidc = { issuer: identityUrl, clientId: 'draftmatter-public', regist
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' }
 
 /** Mock only the identity provider: the app still creates and consumes real PKCE transactions. */
-async function mockIdentityProvider(page: Page, expectedPrompt: 'create' | null = null) {
+async function mockIdentityProvider(page: Page | BrowserContext, expectedPrompt: 'create' | null = null) {
   await page.route(`${identityUrl}/**`, async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -367,12 +367,14 @@ test('editor obtains Zenodo consent on first use and publishes only after an exp
   expect(publications).toBe(1)
 })
 
-test('keeps a shared manuscript out of the next account in the same browser', async ({page}) => {
-  let user = 'alice'
-  const title = 'Unpublished field trial from Alice'
+const title = 'Unpublished field trial from Alice'
+const privateText = 'Unpublished measurements known only to Alice'
+
+async function mockPrivateCatalogue(page: Page, currentUser: () => string) {
   await page.addInitScript(service => localStorage.setItem('draftmatter.collaboration.development-service.v1', service), serviceUrl)
   await mockIdentityProvider(page)
   await page.route(serviceUrl + '/**', async route => {
+    const user = currentUser()
     const path = new URL(route.request().url()).pathname
     if (route.request().method() === 'OPTIONS') return route.fulfill({status:204, headers:cors})
     const workspace = {id:user, name:user + ' workspace', role:'owner', createdAt:'2026-01-01T00:00:00Z'}
@@ -385,22 +387,106 @@ test('keeps a shared manuscript out of the next account in the same browser', as
     return route.fulfill({status:json ? 200 : 404,headers:cors,json:json ?? {error:'Unavailable'}})
   })
   await page.goto('/')
-  const signIn = () => page.getByRole('button',{name:'Sign in',exact:true}).click()
-  await signIn()
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
+  await expect(page.getByLabel('Signed-in account',{exact:true})).toContainText(currentUser() + '@example.test')
+}
+
+async function editPrivateManuscript(page: Page) {
   await page.getByLabel('My drafts').getByRole('button',{name:new RegExp(title)}).click()
   await page.getByRole('button',{name:'Close collaboration'}).click()
-  const privateText = 'Unpublished measurements known only to Alice'
   const editor = page.getByRole('textbox',{name:'Rendered manuscript editor'})
   await editor.click()
   await page.keyboard.insertText(privateText)
   await expect(editor).toContainText(privateText)
+}
+
+test('locks another tab offline on sign-out and checks the account again after browser history navigation', async ({ page, context }) => {
+  let user = 'alice'
+  await mockPrivateCatalogue(page, () => user)
+  await editPrivateManuscript(page)
+  const second = await context.newPage()
+  await mockPrivateCatalogue(second, () => user)
+  await expect(page.getByRole('textbox',{name:'Rendered manuscript editor'})).toContainText(privateText)
+  // Only the second tab can reach the identity service. The editor must lock locally.
+  await page.route('**/*', route => route.abort('internetdisconnected'))
+  await second.getByRole('button',{name:/Account menu/}).click()
+  await second.getByRole('button',{name:'Sign out',exact:true}).click()
+  await expect(second.getByText('Signed out of the mocked identity provider.')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible()
+  await expect(page.locator('.draftmatter-editor-route')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText(privateText)
+  await expect(page.locator('body')).not.toContainText(title)
+  expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).not.toContain(privateText)
+  await page.unroute('**/*')
+  user = 'bob'
+  await second.goto('/')
+  await second.getByRole('button',{name:'Sign in',exact:true}).click()
+  await expect(second.getByLabel('Signed-in account',{exact:true})).toContainText('bob@example.test')
+  await page.bringToFront()
+  await page.goBack()
+  await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
+  await expect(page.getByLabel('Signed-in account',{exact:true})).toContainText('bob@example.test')
+  await expect(page.locator('body')).not.toContainText(privateText)
+  await expect(page.locator('body')).not.toContainText(title)
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(privateText)
+  await expect(page.getByRole('region',{name:'Recover unsaved edits'})).toHaveCount(0)
+})
+
+for (const returningUser of ['alice', 'bob']) {
+  test('recovers interrupted work only for the original account when signing back in as ' + returningUser, async ({ page, context }) => {
+    let user = 'alice'
+    // The popup is a new page. Reuse the normal mocked provider for its redirect.
+    await mockIdentityProvider(context)
+    await mockPrivateCatalogue(page, () => user)
+    await editPrivateManuscript(page)
+    const second = await context.newPage()
+    await mockPrivateCatalogue(second, () => user)
+    await second.getByRole('button', { name: /Account menu/ }).click()
+    await second.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(second.getByText('Signed out of the mocked identity provider.')).toBeVisible()
+    const recover = page.getByRole('button', { name: 'Sign in to recover edits' })
+    await expect(recover).toBeVisible()
+    await expect(page.locator('body')).not.toContainText(privateText)
+    await expect(page.locator('body')).not.toContainText(title)
+    user = returningUser
+    await recover.click()
+    await expect(page.getByLabel('Signed-in account', { exact: true })).toContainText(user + '@example.test')
+    const recovery = page.getByRole('region', { name: 'Recover unsaved edits' })
+    if (user === 'alice') {
+      await recovery.locator('summary').first().click()
+      await expect(recovery.getByRole('textbox').first()).toHaveValue(new RegExp(privateText))
+    } else {
+      await expect(recovery).toHaveCount(0)
+      await expect(page.locator('body')).not.toContainText(title)
+      await expect(page.locator('body')).not.toContainText(privateText)
+    }
+    expect(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).not.toContain(privateText)
+  })
+}
+
+test('replacing the signed-in account locks all older manuscript tabs without another logout', async ({ page, context }) => {
+  await mockPrivateCatalogue(page, () => 'alice')
+  await editPrivateManuscript(page)
+  const second = await context.newPage()
+  await mockPrivateCatalogue(second, () => 'bob')
+  await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible()
+  await expect(page.locator('.draftmatter-editor-route')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText(privateText)
+  await expect(second.getByLabel('Signed-in account',{exact:true})).toContainText('bob@example.test')
+})
+
+test('keeps a shared manuscript out of the next account in the same browser', async ({page}) => {
+  let user = 'alice'
+  await mockPrivateCatalogue(page, () => user)
+  await editPrivateManuscript(page)
   await page.getByRole('button',{name:'DraftMatter home'}).click()
   await page.getByRole('button',{name:/Account menu/}).click()
   await page.getByRole('button',{name:'Sign out',exact:true}).click()
   await expect(page.getByText('Signed out of the mocked identity provider.')).toBeVisible()
   user = 'bob'
   await page.goto('/')
-  await signIn()
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
   await expect(page.getByLabel('Signed-in account',{exact:true})).toContainText('bob@example.test')
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(privateText)
   await page.evaluate(() => { history.pushState({}, '', '/workspace/alice/project/private-paper'); dispatchEvent(new PopStateEvent('popstate')) })

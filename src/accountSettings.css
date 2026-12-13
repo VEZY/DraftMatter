@@ -79,3 +79,6 @@
 .settings-security > p { color: #595f59; }
 
 .zenodo-account { border-top: 1px solid #dedfd8; margin-top: 1.5rem; padding-top: 1.5rem; }
+.home-interrupted-edits { padding: 1.25rem; border: 1px solid #d6d7ce; border-radius: 12px; background: white; margin-bottom: 1.5rem; overflow-wrap: anywhere; }
+.home-interrupted-edits h2 { margin: 0; font-size: 1.25rem; }
+.home-interrupted-edits textarea { display: block; font-family: monospace; }

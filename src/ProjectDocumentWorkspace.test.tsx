@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef, useState } from 'react'
+import { act, createRef, useImperativeHandle, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProjectDocumentWorkspace, type ProjectDocumentWorkspaceHandle } from './ProjectDocumentWorkspace'
@@ -12,6 +12,7 @@ import type { CollaborationFileContext } from './ProjectFilesWorkspace'
 
 vi.mock('./ProjectFileViewer', () => ({ ProjectFileViewer: (props: ProjectFileViewerProps) => {
   const [draft, setDraft] = useState(new TextDecoder().decode(props.bytes))
+  useImperativeHandle(props.draftRef, () => () => draft.startsWith('edited') ? draft : undefined)
   const [problem, setProblem] = useState('')
   return <div data-viewer={props.path} data-editable={String(props.editable)}>
     <span>{props.provenance}</span><output>{draft}</output>
@@ -65,6 +66,40 @@ async function clickWithin(element: Element, label: string) {
 }
 
 describe('project document workspace integration', () => {
+  it('reveals the unsaved tab and captures its buffer only for its originating project after disconnect', async () => {
+    await render({ context: context() })
+    await open(file.path, { location: 'online', file })
+    await clickWithin(viewer(), 'Change draft')
+    await act(async () => workspace.current!.showManuscript())
+    await act(async () => { expect(workspace.current!.canLeave(true)).toBe(false) })
+    expect(tabs()[1].getAttribute('aria-selected')).toBe('true')
+    await render()
+    expect(workspace.current!.unsavedOnlineFiles('https://files.example.test', 'team', 'paper', 'bob')).toEqual([])
+    expect(workspace.current!.unsavedOnlineFiles('https://files.example.test', 'team', 'paper', 'alice')).toEqual([
+      { path: file.path, content: 'edited ' + file.path },
+    ])
+    await render({ context: context() })
+    await clickWithin(viewer(), 'Save draft')
+    expect(workspace.current!.canLeave()).toBe(true)
+  })
+  it('reloads a synced CSV without disturbing other tabs and warns before replacing unsaved edits', async () => {
+    await render()
+    await open('notes.md', { keepOpen: true })
+    await open('data.csv', { keepOpen: true })
+    const next = new TextEncoder().encode('new data')
+    vi.mocked(desktopHost.readProjectFilePreview).mockResolvedValueOnce({ path: 'data.csv', bytes: [...next], size: next.length, hash: nextHash, modifiedMs: 2, truncated: false })
+    await act(async () => workspace.current!.refreshSyncedFile('data.csv', nextHash))
+    const data = container.querySelector('[data-viewer="data.csv"]')!
+    expect(data.querySelector('output')?.textContent).toBe('new data')
+    await clickWithin(data, 'Change draft')
+    await act(async () => workspace.current!.refreshSyncedFile('data.csv', originalHash))
+    expect(container.querySelector('[data-viewer="data.csv"]')).toBe(data)
+    expect(data.querySelector('output')?.textContent).toBe('edited data.csv')
+    expect(container.textContent).toContain('A newer copy synced')
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('data.csv'))
+    expect(desktopHost.readProjectFilePreview).toHaveBeenCalledTimes(3)
+  })
+
   it('reloads clean file tabs after external Git changes without replacing the manuscript', async () => {
     await render()
     await open('notes/methods.md', { keepOpen: true })

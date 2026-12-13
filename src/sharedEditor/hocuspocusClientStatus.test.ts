@@ -41,6 +41,15 @@ function opening(extra: Partial<CollaborationClientOptions> = {}) {
 }
 
 describe('collaborative room readiness', () => {
+  it('closes the socket if the session locks during the handshake', async () => {
+    const controller = new AbortController()
+    const f = opening({ signal: controller.signal })
+    await vi.waitFor(() => expect(providers).toHaveLength(1))
+    controller.abort()
+    await expect(f.pending).rejects.toThrow('session ended')
+    expect(providers[0].disconnect).toHaveBeenCalledOnce()
+    expect(providers[0].destroy).toHaveBeenCalledOnce()
+  })
   it.each([true, false])('delivers the decision and accepted text in one wire update (editor initialized: %s)', async (initialized) => {
     const source = 'We recorded one mark.\n'
     const author = { id: 'alice', name: 'Alice' }

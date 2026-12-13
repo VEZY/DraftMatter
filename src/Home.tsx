@@ -1,5 +1,6 @@
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AccountMenu } from './AccountSettings'
+import { discardInterruptedEdit, interruptedEditsFor } from './collaboration/interruptedEdits'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
 import { desktopHost } from './desktopHost'
@@ -120,7 +121,7 @@ function AlphaLegalFooter({ onOpenLegal }: Pick<HomeProps, 'onOpenLegal'>) {
 }
 
 function HomeFeedback({ localProblem }: { localProblem?: string }) {
-  const { error, state, signIn } = useCollaborationSession()
+  const { error, state, signIn, recoverSignIn } = useCollaborationSession()
   const needsSignIn = state === 'sign-in-required'
   const feedback = useRef<HTMLDivElement>(null)
 
@@ -129,7 +130,7 @@ function HomeFeedback({ localProblem }: { localProblem?: string }) {
     if (page) page.scrollTop = 0
   }, [error, localProblem, needsSignIn])
 
-  if (!needsSignIn && !error && !localProblem) return null
+  if (!recoverSignIn && !needsSignIn && !error && !localProblem) return null
   return (
     <div ref={feedback} className="home-feedback">
       {needsSignIn && <div className="home-sign-in-notice">
@@ -137,9 +138,35 @@ function HomeFeedback({ localProblem }: { localProblem?: string }) {
         <button className="home-primary" onClick={() => void signIn()}>Sign in to continue</button>
       </div>}
       {error && <p className="home-account-error" role="alert">{error}</p>}
+      {recoverSignIn && <div className="home-sign-in-notice">
+        <p>Unsaved edits are held only in this page. Use the separate sign-in window with the original account to recover them. Regular sign-in, reloading or closing this page will discard them.</p>
+        <button className="home-primary" onClick={() => void recoverSignIn()}>Sign in to recover edits</button>
+      </div>}
       {localProblem && <p className="home-account-error" role="alert">{localProblem}</p>}
     </div>
   )
+}
+
+function InterruptedEdits() {
+  const { state, profile, serviceUrl, drafts } = useCollaborationSession()
+  const [revision, setRevision] = useState(0)
+  const edits = useMemo(() => state === 'ready' && profile
+    ? interruptedEditsFor(drafts.map(({ workspaceId, id }) => ({ serviceUrl, profile, workspaceId, projectId: id })))
+    : [], [state, serviceUrl, profile, drafts, revision])
+  if (!edits.length) return null
+  return <section className="settings-fields home-interrupted-edits" aria-label="Recover unsaved edits">
+    <h2>Recover unsaved edits</h2>
+    <p>Copy the text you want to keep before closing or reloading this page. No files have been overwritten.</p>
+    {edits.map(edit => <details key={edit.key}>
+      <summary>{edit.path}</summary>
+      <textarea readOnly aria-label={'Recovered text of ' + edit.path} value={edit.content} rows={8} onFocus={event => event.currentTarget.select()} />
+      <button onClick={() => {
+        if (!window.confirm('Discard this recovery copy? Your project files will stay unchanged.')) return
+        discardInterruptedEdit(edit.key)
+        setRevision(value => value + 1)
+      }}>Discard recovery copy</button>
+    </details>)}
+  </section>
 }
 
 function DesktopDownloadLink() {
@@ -397,6 +424,7 @@ function Catalogue({
 
       <div className="home-catalogue-content">
         <HomeFeedback localProblem={desktopHost.available ? localProblem : undefined} />
+        <InterruptedEdits />
         {session.workspaceFailures.length > 0 && (
           <section className="home-partial-failure" role="status" aria-label="Some workspaces could not be loaded">
             <Icon name="info" size={17} />

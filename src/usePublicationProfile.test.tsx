@@ -60,6 +60,16 @@ describe('publication profile on this device and account', () => {
     expect(latest().profile).toBe(profile)
   })
 
+  it('quarantines automatic legacy offline copies without losing a saved local-only profile', () => {
+    const key = 'draftmatter.publication-profile.v1'
+    const account = publicationProfileAccountKey('https://draftmatter.test', 'alice')
+    localStorage.setItem(key, JSON.stringify({ schemaVersion: 1, device: alice.details, accounts: { [account]: alice } }))
+    expect(readSavedPublicationProfile(localStorage)).toBeUndefined()
+    expect(readAccountPublicationProfile(localStorage, account)).toEqual(alice)
+    localStorage.setItem(key, JSON.stringify({ schemaVersion: 1, device: bob.details, accounts: {} }))
+    expect(readSavedPublicationProfile(localStorage)).toEqual(bob.details)
+  })
+
   it('uses only an explicitly saved valid review name as the publication-name fallback', () => {
     expect(readLocalPublicationName(localStorage)).toBe('')
     localStorage.setItem(USER_SETTINGS_KEY, JSON.stringify({ schemaVersion: 1, author: { id: 'dm-author-12345678', name: '  Ada  Researcher ' } }))
@@ -68,7 +78,7 @@ describe('publication profile on this device and account', () => {
     expect(readLocalPublicationName(localStorage)).toBe('')
   })
 
-  it('downloads the account profile and retains it for local offline papers', async () => {
+  it('keeps the account profile out of local offline papers by default', async () => {
     const client = { authorProfile: vi.fn().mockResolvedValue(alice), saveAuthorProfile: vi.fn() }
     account('alice', client)
     await act(async () => root.render(<Probe />))
@@ -78,8 +88,8 @@ describe('publication profile on this device and account', () => {
     expect(client.saveAuthorProfile).not.toHaveBeenCalled()
     mocked.session = null
     await act(async () => root.render(<Probe />))
-    expect(latest().profile).toEqual(alice.details)
-    expect(latest().origin).toBe('device')
+    expect(latest().profile).toBeUndefined()
+    expect(latest().origin).toBeUndefined()
     expect(latest().published).toBe(false)
   })
 
@@ -105,7 +115,7 @@ describe('publication profile on this device and account', () => {
     await act(async () => second.resolve(bob))
     await act(async () => first.resolve(alice))
     expect(latest().profile).toEqual(bob.details)
-    expect(readSavedPublicationProfile(localStorage)).toEqual(bob.details)
+    expect(readSavedPublicationProfile(localStorage)).toEqual(alice.details)
     expect(readAccountPublicationProfile(localStorage, publicationProfileAccountKey('https://draftmatter.test', 'alice'))).toBeUndefined()
   })
 
@@ -130,7 +140,7 @@ describe('publication profile on this device and account', () => {
     await act(async () => { await latest().save(next.details) })
     expect(client.saveAuthorProfile).toHaveBeenCalledWith(next.details, true)
     expect(latest().profile).toEqual(next.details)
-    expect(readSavedPublicationProfile(localStorage)).toEqual(next.details)
+    expect(readSavedPublicationProfile(localStorage)).toBeUndefined()
   })
 
   it('requires a successful account read before saving unknown profile details or visibility', async () => {
@@ -195,7 +205,7 @@ describe('publication profile on this device and account', () => {
     await act(async () => root.render(<Probe />))
     await act(async () => saving.resolve(alice))
     expect((await result as Error).message).toContain('account changed')
-    expect(readSavedPublicationProfile(localStorage)).toEqual(bob.details)
+    expect(readSavedPublicationProfile(localStorage)).toBeUndefined()
   })
 
   it('offers editable publication details locally without requiring sign-in or publishing a profile', async () => {
@@ -236,8 +246,10 @@ describe('publication profile on this device and account', () => {
     })
     await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     expect(client.saveAuthorProfile).toHaveBeenCalledWith(updated.details, true)
+    expect(readSavedPublicationProfile(localStorage)).toBeUndefined()
+    expect(container.textContent).toContain('Profile saved to your account.')
+    await act(async () => container.querySelector<HTMLButtonElement>('details button')!.click())
     expect(readSavedPublicationProfile(localStorage)).toEqual(updated.details)
-    expect(container.textContent).toContain('Profile saved to your account and this device.')
     expect(published.checked).toBe(true)
   })
 })

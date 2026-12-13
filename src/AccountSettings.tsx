@@ -8,7 +8,7 @@ import { desktopHost } from './desktopHost'
 import { legalConfiguration } from './legalConfig'
 import './accountSettings.css'
 
-export function AccountMenu({ onSettings }: { onSettings?: () => void }) {
+export function AccountMenu({ onSettings, onSignOut }: { onSettings?: () => void; onSignOut?: () => void }) {
   const session = useCollaborationSession()
   const name = session.accountIdentity?.displayName || session.accountIdentity?.email || 'Account'
   const [open, setOpen] = useState(false)
@@ -33,18 +33,19 @@ export function AccountMenu({ onSettings }: { onSettings?: () => void }) {
     </button>
     {open && <div className="dm-account-panel">
       <button onClick={() => { setOpen(false); onSettings?.() }}><Icon name="settings" size={16}/>Settings</button>
-      <button onClick={session.signOut}><Icon name="signOut" size={16}/>Sign out</button>
+      <button onClick={() => { setOpen(false); (onSignOut ?? session.signOut)() }}><Icon name="signOut" size={16}/>Sign out</button>
     </div>}
   </div>
 }
 
 const sections = {profile: 'Author profile', security: 'Password and connections', data: 'My account data'} as const
 
-export function AccountSettings({section, navigate, onHome, onBackToManuscript}: {
+export function AccountSettings({section, navigate, onHome, onBackToManuscript, onSignOut}: {
   section: SettingsSection
   navigate: (section: SettingsSection) => void
   onHome: () => void
   onBackToManuscript?: () => void
+  onSignOut?: () => void
 }) {
   const session = useCollaborationSession()
   const signedIn = Boolean(session.accountIdentity || session.accountClient || session.profile)
@@ -54,7 +55,7 @@ export function AccountSettings({section, navigate, onHome, onBackToManuscript}:
     <header className="home-catalogue-bar">
       <a className="home-brand" href="/" onClick={event => { event.preventDefault(); onHome() }}><img src={`${import.meta.env.BASE_URL}draftmatter-pencil-mark.svg`} alt="" /><span>DraftMatter</span></a>
       {onBackToManuscript && <button className="home-link-button" onClick={onBackToManuscript}><span aria-hidden="true">←</span>Back to manuscript</button>}
-      {signedIn && <AccountMenu onSettings={() => navigate('profile')} />}
+      {signedIn && <AccountMenu onSettings={() => navigate('profile')} onSignOut={onSignOut} />}
     </header>
     <div className="dm-settings">
       <h1>Settings</h1>

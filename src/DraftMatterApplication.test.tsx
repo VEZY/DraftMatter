@@ -1,23 +1,33 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, useImperativeHandle } from 'react'
+import type { EditorSaveGuard } from './App'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DraftMatterApplication } from './DraftMatterApplication'
 import { webcrypto } from 'node:crypto'
 import { prepareOidcAuthorization } from './collaboration/oidcBrowser'
+import { useCollaborationSession } from './collaboration/sessionContext'
 
+const saveGuard = vi.hoisted(() => vi.fn(async () => true))
+const captureOnLock = vi.hoisted(() => vi.fn())
 vi.mock('./App', () => ({
-  default: ({ initialExperience, startExampleTour, active = true, onOpenLanguages, onOpenAccountSettings }: { initialExperience?: string; startExampleTour?: boolean; active?: boolean; onOpenLanguages?: () => void; onOpenAccountSettings?: () => void }) => <>
-    <div data-testid="editor" data-example-tour={startExampleTour ? 'open' : 'closed'} data-active={active}>{initialExperience ?? 'editor'}<input aria-label="Mock manuscript" defaultValue="Original draft" /></div>
-    <button onClick={onOpenLanguages}>Mock language guide</button>
-    <button onClick={onOpenAccountSettings}>Mock account settings</button>
-  </>,
+  default: ({ initialExperience, startExampleTour, active = true, onOpenLanguages, onOpenAccountSettings, saveBeforeLeaveRef }: { initialExperience?: string; startExampleTour?: boolean; active?: boolean; onOpenLanguages?: () => void; onOpenAccountSettings?: () => void; saveBeforeLeaveRef?: EditorSaveGuard }) => {
+    useImperativeHandle(saveBeforeLeaveRef, () => saveGuard)
+    useImperativeHandle(useCollaborationSession().captureOnLockRef, () => captureOnLock)
+    return <>
+      <div data-testid="editor" data-example-tour={startExampleTour ? 'open' : 'closed'} data-active={active}>{initialExperience ?? 'editor'}<input aria-label="Mock manuscript" defaultValue="Original draft" /></div>
+      <button onClick={onOpenLanguages}>Mock language guide</button>
+      <button onClick={onOpenAccountSettings}>Mock account settings</button>
+    </>
+  },
 }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 afterEach(() => {
+  saveGuard.mockReset()
+  captureOnLock.mockReset()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   localStorage.clear()
@@ -52,6 +62,53 @@ async function prepareAccountCallback(serviceUrl: string) {
 }
 
 describe('DraftMatter application entry', () => {
+  it.each(['voluntary', 'remote'])('handles a %s sign-out with dirty files under settings', async mode => {
+    const service = 'https://sync.example.test'
+    window.history.replaceState({}, '', '/workspace/lab/project/paper')
+    await prepareAccountCallback(service)
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/token') return jsonResponse({ access_token: 'mock-access', expires_in: 300 })
+      if (path === '/api/session') return jsonResponse({ userId: 'alice', displayName: 'Alice' })
+      if (path === '/api/workspaces') return jsonResponse({ workspaces: [{ id: 'lab', name: 'Lab', role: 'owner' }] })
+      if (path === '/api/workspaces/lab/projects') return jsonResponse({ projects: [{ id: 'paper', workspaceId: 'lab', name: 'Paper' }] })
+      return new Response(null, { status: 404 })
+    }))
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<DraftMatterApplication collaboration={{ initialServiceUrl: service }} />))
+    await waitFor(() => Boolean(container.querySelector('[data-testid="editor"]')))
+    const editor = container.querySelector('[data-testid="editor"]')
+    const openSettings = async () => {
+      await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Mock account settings')!.click())
+    }
+    const signOut = async () => {
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Account menu for Alice"]')!.click())
+      await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Sign out')!.click())
+    }
+    saveGuard.mockResolvedValueOnce(false)
+    await openSettings()
+    if (mode === 'remote') {
+      const key = 'draftmatter.web-session.v1:' + service
+      localStorage.removeItem(key)
+      await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key })) })
+      expect(saveGuard).not.toHaveBeenCalled()
+      expect(captureOnLock).toHaveBeenCalledOnce()
+    } else {
+      await signOut()
+      expect(saveGuard).toHaveBeenCalledOnce()
+      expect(window.location.pathname).toBe('/workspace/lab/project/paper')
+      expect(container.querySelector('[data-testid="editor"]')).toBe(editor)
+      expect(editor!.getAttribute('data-active')).toBe('true')
+      await openSettings()
+      await signOut()
+      expect(saveGuard).toHaveBeenCalledTimes(2)
+      expect(captureOnLock).not.toHaveBeenCalled()
+    }
+    expect(container.querySelector('[data-testid="editor"]')).toBeNull()
+    expect(container.textContent).toContain('Welcome to DraftMatter')
+    await act(async () => root.unmount())
+  })
   it('welcomes hosted guests and sends enabled registration to the identity provider', async () => {
     vi.stubGlobal('crypto', webcrypto)
     const request = vi.fn<typeof fetch>(async (input) => String(input).endsWith('/config')

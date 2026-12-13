@@ -112,7 +112,8 @@ import { authorInitials, readUserSettings, renameLocalAuthor, saveUserSettings }
 import { buildPublicationByline, parsePublicationMetadata, publishedPdfUrl, storePreprintDoi, updatePublicationAuthorDetails, type PublicationAuthor, type PublicationByline } from './publicationMetadata'
 import { forgetAuthor, normalizeAuthorProfile, readAuthorBank, rememberAuthors, saveAuthorBank, type RememberedAuthor } from './authorBank'
 import { usePublicationProfile } from './usePublicationProfile'
-import { readLocalPublicationName } from './publicationProfile'
+import { publicationProfileAccountKey, readLocalPublicationName } from './publicationProfile'
+import { keepInterruptedEdits } from './collaboration/interruptedEdits'
 import { copyPlainText } from './clipboard'
 import { parseRetainedPublishedValues } from './publishedValues'
 import { computedValueSource } from './publishedValueHints'
@@ -854,7 +855,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [publicationAuthorsOpen, setPublicationAuthorsOpen] = useState(false)
   const [publicationAuthorNames, setPublicationAuthorNames] = useState<PublicationAuthorDraft[]>(() => [publicationAuthorDraft()])
   const [publicationAuthorsProblem, setPublicationAuthorsProblem] = useState('')
-  const [authorBank, setAuthorBank] = useState(() => readAuthorBank(localStorage))
   const [tourHistory, setTourHistory] = useState<TourPanel>()
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   const [findOpen, setFindOpen] = useState(false)
@@ -879,6 +879,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   figureCollaborationBindingRef.current = collaborativeEditorBinding
   const [collaborationUncheckpointed, setCollaborationUncheckpointed] = useState(false)
   const activeCollaborationLaunch = linkedCollaborationLaunch ?? (!dismissedInitialCollaboration ? collaborationLaunch : undefined)
+  const authorIdentity = activeCollaborationLaunch
+    ? publicationProfileAccountKey(activeCollaborationLaunch.serviceUrl, activeCollaborationLaunch.profile.userId)
+    : publicationProfile.identityKey
+  const authorScope = demoMode || authorIdentity === 'waiting-for-account' || (collaborationSessionActive && authorIdentity === 'device')
+    ? null : authorIdentity
+  const [authorBankRevision, refreshAuthorBank] = useState(0)
+  const authorBank = useMemo(() => readAuthorBank(localStorage, authorScope), [authorScope, authorBankRevision])
+  const defaultPublicationName = () => authorScope === 'device' ? readLocalPublicationName(localStorage)
+    : collaborationSession?.accountIdentity?.displayName ?? ''
   // The collaborative journal already provides durable, per-user recovery.
   // Editor snapshots must never populate the anonymous browser draft.
   const privateEditorStorage = useMemo(createMemoryStorage, [
@@ -967,7 +976,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [newProjectParent, setNewProjectParent] = useState('')
   const [newProjectName, setNewProjectName] = useState('')
   const [newProjectAuthorSelection, setNewProjectAuthorSelection] = useState('new')
-  const [newProjectAuthor, setNewProjectAuthor] = useState<PublicationAuthorDraft>(() => publicationAuthorDraft({ name: readLocalPublicationName(localStorage) }))
+  const [newProjectAuthor, setNewProjectAuthor] = useState<PublicationAuthorDraft>(() => publicationAuthorDraft({ name: defaultPublicationName() }))
   const [newProjectAiEnabled, setNewProjectAiEnabled] = useState(false)
   const [newProjectProblem, setNewProjectProblem] = useState('')
   const [localExecutionCopyOpen, setLocalExecutionCopyOpen] = useState(false)
@@ -1438,7 +1447,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   const openPublicationAuthors = () => {
     if (!canEditManuscript) return
-    setAuthorBank(readAuthorBank(localStorage))
+    refreshAuthorBank(value => value + 1)
     setPublicationAuthorNames(publicationMetadata.authorDetails.length
       ? publicationMetadata.authorDetails.map((author, sourceIndex) => publicationAuthorDraft(author, sourceIndex))
       : [publicationAuthorDraft()])
@@ -1491,9 +1500,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const removeRememberedAuthor = (id: string) => {
-    const next = forgetAuthor(authorBank, id)
-    saveAuthorBank(localStorage, next)
-    setAuthorBank(next)
+    const next = forgetAuthor(readAuthorBank(localStorage, authorScope), id)
+    saveAuthorBank(localStorage, next, authorScope)
+    refreshAuthorBank(value => value + 1)
   }
 
   const commitPublicationAuthors = (event: FormEvent<HTMLFormElement>) => {
@@ -1503,9 +1512,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const populated = publicationAuthorNames.filter((author) => author.name.trim())
       const details = populated.map((author) => normalizeAuthorProfile({ name: author.name, orcid: author.orcid, affiliations: author.affiliations }))
       const nextSource = updatePublicationAuthorDetails(manuscriptSource, details, populated.map((author) => author.sourceIndex))
-      const nextBank = rememberAuthors(readAuthorBank(localStorage), populated.map((author, index) => ({ ...details[index], id: author.id })))
-      saveAuthorBank(localStorage, nextBank)
-      setAuthorBank(nextBank)
+      const nextBank = rememberAuthors(readAuthorBank(localStorage, authorScope), populated.map((author, index) => ({ ...details[index], id: author.id })))
+      saveAuthorBank(localStorage, nextBank, authorScope)
+      refreshAuthorBank(value => value + 1)
       if (!structuredMode) setStructuredMode(true)
       updateStructuredManuscript(nextSource)
       setPublicationAuthorsOpen(false)
@@ -1854,7 +1863,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const flushDraftBeforeLeave = async () => {
-    if (fileWorkspaceRef.current && !fileWorkspaceRef.current.canLeave()) return false
+    if (fileWorkspaceRef.current && !fileWorkspaceRef.current.canLeave(true)) return false
     if (sourceEditing && sourceBuffer !== manuscriptSourceRef.current) {
       setToast('Apply or cancel your source edits before leaving the manuscript.')
       return false
@@ -1881,6 +1890,18 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   useImperativeHandle(saveBeforeLeaveRef, () => flushDraftBeforeLeave)
+
+  useImperativeHandle(collaborationSession?.captureOnLockRef, () => () => {
+    const project = activeCollaborationLaunch
+    if (!project || desktopSessionRef.current || project.profile.userId !== collaborationSession?.profile?.userId
+      || project.serviceUrl !== collaborationSession.serviceUrl) return
+    const files = fileWorkspaceRef.current?.unsavedOnlineFiles(project.serviceUrl, project.workspaceId, project.projectId, project.profile.userId) ?? []
+    // Connected editors already journal their updates under this identity.
+    // A disconnected draft or unapplied source buffer has no such journal.
+    if (sourceEditing && sourceBuffer !== manuscriptSourceRef.current) files.push({ path: filename, content: sourceBuffer })
+    else if (!collaborativeEditorBinding && draftRevisionRef.current > 0) files.push({ path: filename, content: manuscriptSourceRef.current })
+    keepInterruptedEdits(project, files)
+  })
 
   const leaveEditor = async (navigate?: () => void) => {
     if (navigate && await flushDraftBeforeLeave()) navigate()
@@ -5289,11 +5310,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     try {
       const parent = await desktopHost.pickProjectFolder('Choose where to create the new project')
       if (!parent) return
-      const remembered = readAuthorBank(localStorage)
+      const remembered = readAuthorBank(localStorage, authorScope)
       const ownProfile = publicationProfileRef.current
-      const localName = readLocalPublicationName(localStorage)
+      const localName = defaultPublicationName()
       const firstAuthor = remembered.authors.find(author => author.name === localName)
-      setAuthorBank(remembered)
+      refreshAuthorBank(value => value + 1)
       setNewProjectParent(parent)
       setNewProjectName('')
       setNewProjectAuthorSelection(ownProfile ? 'profile' : firstAuthor?.id ?? 'new')
@@ -5317,12 +5338,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setProjectBusy(true)
     try {
       const firstAuthor = normalizeAuthorProfile(newProjectAuthor)
-      const nextBank = rememberAuthors(readAuthorBank(localStorage), [{
+      const nextBank = rememberAuthors(readAuthorBank(localStorage, authorScope), [{
         ...firstAuthor,
         ...(['new', 'profile'].includes(newProjectAuthorSelection) ? {} : { id: newProjectAuthorSelection }),
       }])
-      saveAuthorBank(localStorage, nextBank)
-      setAuthorBank(nextBank)
+      saveAuthorBank(localStorage, nextBank, authorScope)
+      refreshAuthorBank(value => value + 1)
       const project = newProjectAiEnabled
         ? await desktopHost.createProject(newProjectParent, name, firstAuthor, true)
         : await desktopHost.createProject(newProjectParent, name, firstAuthor)
@@ -7931,14 +7952,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               <button className="icon-button" type="button" onClick={() => setPublicationAuthorsOpen(false)} aria-label="Close manuscript authors"><Icon name="close" /></button>
             </div>
             <div className="publication-authors-body">
-              {publicationProfile.profile && <section className="remembered-author-bank" aria-label="Your author profile">
+              {authorScope && authorIdentity === publicationProfile.identityKey && publicationProfile.profile && <section className="remembered-author-bank" aria-label="Your author profile">
                 <div><span><strong>Your author profile</strong><small>{publicationProfile.profile.name}{publicationProfile.profile.affiliations?.length ? ` · ${publicationProfile.profile.affiliations.join('; ')}` : ' · No affiliations saved'}</small></span>
                   <button type="button" onClick={useMyPublicationProfile}>Use my profile</button></div>
                 <p>Add or update your entry below, then choose Save authors to apply it to this paper.</p>
               </section>}
               {publicationProfile.loading && <p role="status">Loading your author profile…</p>}
               {collaborationSession?.client && <AuthorDirectorySearch onAdd={author => addRememberedAuthorToManuscript({id: author.id, ...author.details})} />}
-              <section className="remembered-author-bank" aria-labelledby="remembered-authors-title">
+              {authorScope && <section className="remembered-author-bank" aria-labelledby="remembered-authors-title">
                 <div><span><strong id="remembered-authors-title">Remembered authors</strong><small>Add a saved profile to this manuscript, or remove profiles you no longer need.</small></span><span>{authorBank.authors.length}</span></div>
                 {authorBank.authors.length ? <div className="remembered-author-list">
                   {authorBank.authors.map((author) => (
@@ -7951,8 +7972,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                       <button type="button" className="remembered-author-remove" onClick={() => removeRememberedAuthor(author.id)} aria-label={`Forget ${author.name}`} title="Remove from remembered authors"><Icon name="x" size={13} /></button>
                     </div>
                   ))}
-                </div> : <p>No saved authors yet. Authors are remembered on this device when you save them below.</p>}
-              </section>
+                </div> : <p>No saved authors yet. Saving authors remembers them on this device {authorScope === 'device' ? 'for anyone writing locally' : 'for this account only'}.</p>}
+              </section>}
               <div className="publication-author-list">
                 {publicationAuthorNames.map((author, index) => (
                   <div className="publication-author-row" key={author.id}>
@@ -8157,7 +8178,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 const remembered = authorBank.authors.find((author) => author.id === selection)
                 setNewProjectAuthor(selection === 'profile' && publicationProfile.profile ? publicationAuthorDraft(publicationProfile.profile) : remembered
                   ? { ...publicationAuthorDraft(remembered), id: remembered.id }
-                  : publicationAuthorDraft({ name: readLocalPublicationName(localStorage) }))
+                  : publicationAuthorDraft({ name: defaultPublicationName() }))
               }} aria-label="First author saved profile">
                 {publicationProfile.profile && <option value="profile">My author profile · {publicationProfile.profile.name}</option>}
                 {authorBank.authors.map((author) => <option value={author.id} key={author.id}>{author.name}</option>)}

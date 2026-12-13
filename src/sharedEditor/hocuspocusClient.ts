@@ -33,6 +33,7 @@ export interface CollaborationClientOptions {
   requireEmptyForBootstrap?: boolean
   presence: CollaboratorPresence
   timeoutMs?: number
+  signal?: AbortSignal
   onStatus?: (status: CollaborationClientStatus, detail?: string) => void
   onPortableSource?: (source: string) => void
   resources?: ProjectResources
@@ -167,6 +168,7 @@ export class HocuspocusCollaborationClient {
   }
 
   static async connect(options: CollaborationClientOptions) {
+    options.signal?.throwIfAborted()
     const url = validateCollaborationServiceUrl(options.url)
     const name = documentName(options.workspaceId, options.projectId)
     if (typeof options.token === 'string' && (!options.token.trim() || options.token.length > 16_384)) throw new Error('A valid short-lived collaboration token is required.')
@@ -181,6 +183,11 @@ export class HocuspocusCollaborationClient {
     } catch (error) {
       collaboration.destroy()
       throw error
+    }
+    if (options.signal?.aborted) {
+      recovery.close()
+      collaboration.destroy()
+      options.signal.throwIfAborted()
     }
     collaboration.setLocalPresence(options.presence)
     setCollaborativeEditorPresence(collaboration.awareness, {
@@ -200,6 +207,7 @@ export class HocuspocusCollaborationClient {
     let initialized = false
     let roomCloseReason: string | undefined
     const requireRoom = () => {
+      options.signal?.throwIfAborted()
       if (!roomSynced) throw new Error(roomCloseReason || 'The collaborative room disconnected before initialization completed. Your local recovery is preserved.')
     }
     const providerOptions = {
@@ -253,6 +261,11 @@ export class HocuspocusCollaborationClient {
     }
     collaboration.doc.getMap('draftmatter:resources').observe(client.resourceHandler)
     const timeout = window.setTimeout(() => rejectSync(new Error('The collaboration service did not synchronize in time.')), options.timeoutMs ?? 10_000)
+    const abort = () => {
+      provider.disconnect()
+      rejectSync(new Error('The collaboration session ended.'))
+    }
+    options.signal?.addEventListener('abort', abort)
     try {
       await synced
       window.clearTimeout(timeout)
@@ -281,7 +294,7 @@ export class HocuspocusCollaborationClient {
       client.destroy()
       options.onStatus?.('error', error instanceof Error ? error.message : String(error))
       throw error
-    }
+    } finally { options.signal?.removeEventListener('abort', abort) }
   }
 
   publishPortableSource(source: string) {
