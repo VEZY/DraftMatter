@@ -6,7 +6,11 @@ import { publishedPdfUrl, type PublicationAuthor } from './publicationMetadata'
 import { Icon } from './Icon'
 import { PreprintPreview } from './PreprintPreview'
 import { archiveLimit, preparePublicationFiles, publicationArchive, type PreparedPublicationFile, type PublicationFile } from './zenodoProjectFiles'
+import { storedZipByteLength } from './zipArchive'
 import './zenodoPublication.css'
+
+const requestLimit = 24 * 1024 * 1024
+const requestSizeWarning = 'The publication exceeds 24 MiB including the HTML and encoded ZIP. Deselect files or reduce the manuscript assets.'
 
 export interface SandboxPaper {
   publishedDoi?: string
@@ -156,7 +160,18 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
   const pendingFiles = prepared?.filter(file => file.pending) ?? []
   const pending = paper.pending.length + pendingFiles.reduce((sum, file) => sum + file.pending, 0)
   const confirmed = !!prepared && confirmedFiles === prepared
-  const canPublish = prepared && (!pending || confirmed) && (!nextVersion || (previous.record && confirmedParent === previous.record))
+  const publication = useMemo(() => ({
+    html: paper.html, title: paper.title, authors: paper.authors,
+    ...(nextVersion ? { previousVersionDoi: parent } : linked ? { independentFromDoi: linked } : {}),
+    ...(!client && { allowOfflineReader }),
+  }), [paper, nextVersion, parent, linked, client, allowOfflineReader])
+  // Base64 carries three bytes per four characters and never needs JSON escaping.
+  // Account for packaging before asking for confirmation or downloading large files.
+  const bodyBytes = useMemo(() => new Blob([JSON.stringify(publication)]).size, [publication])
+  const requestTooLarge = prepared && bodyBytes + (prepared.length
+    ? ',"projectArchive":""'.length + 4 * Math.ceil(storedZipByteLength(prepared) / 3)
+    : 0) > requestLimit
+  const canPublish = prepared && !requestTooLarge && (!pending || confirmed) && (!nextVersion || (previous.record && confirmedParent === previous.record))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<PublishedPreprint>()
@@ -180,11 +195,9 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
     setBusy(true)
     setError('')
     try {
-      const {html, title, authors} = paper
-      const submission = {html, title, authors, ...(nextVersion ? {previousVersionDoi: parent} : linked ? {independentFromDoi: linked} : {}), projectArchive: await publicationArchive(prepared, confirmed)}
-      const payload = client ? submission : { ...submission, allowOfflineReader }
-      const body = JSON.stringify(payload)
-      if (new Blob([body]).size > 24 * 1024 * 1024) throw Error('The publication exceeds 24 MiB including the HTML and encoded ZIP. Deselect files or reduce the manuscript assets.')
+      const submission = { ...publication, projectArchive: await publicationArchive(prepared, confirmed) }
+      const body = JSON.stringify(submission)
+      if (new Blob([body]).size > requestLimit) throw Error(requestSizeWarning)
       let data: PublishedPreprint
       if (client) data = await client.publishPreprint(submission)
       else {
@@ -237,6 +250,7 @@ export function ZenodoSandboxDialog({ paper, close, review, onPublished, client 
         <PublicationFileSelection files={paper.files.map(file => checkedFiles.get(file.path) ?? file)} excluded={excluded}
           setExcluded={next => { setExcluded(next); setError('') }} busy={busy} />
         {check?.selected !== selected ? <p>Checking selected files…</p> : check.error && <p className="zenodo-error" role="alert">{check.error}</p>}
+        {requestTooLarge && <p className="zenodo-error" role="alert">{requestSizeWarning}</p>}
         <PreprintPreview key={version} renderPublication={async () => paper.html} version={version} mode={sandbox ? 'sandbox' : 'public'} disabled={busy || !ready} />
         {error && <p className="zenodo-error" role="alert">{error}</p>}
         {client && !connected && hosted.status?.available && <p>Connect your Zenodo account to publish this preprint. DraftMatter remembers your connection for future papers.</p>}

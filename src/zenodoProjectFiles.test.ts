@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { storedZipByteLength } from './zipArchive'
 import { PROJECT_FILE_CHUNK_BYTES } from './collaboration/projectFiles'
 import { CollaborationServiceClient } from './collaboration/serviceClient'
 import { desktopHost } from './desktopHost'
@@ -85,6 +86,15 @@ it('counts applied open proposals once and protects the other Markdown sources i
   expect(archive).toContain('The trees.')
   expect(archive).not.toContain('The old trees.')
   expect(archive).not.toContain('.draftmatter-reviews')
+})
+
+it('predicts the encoded ZIP size with Unicode filenames before creating it', async () => {
+  const files = await publicationFiles({ manuscript: 'paper.qmd', source: 'Test', resources: new Map([['données.csv', 'éç']]) })
+  const prepared = await preparePublicationFiles(files)
+  expect(prepared).toHaveLength(2)
+  const archive = await publicationArchive(prepared)
+  expect(archive?.length).toBe(4 * Math.ceil(storedZipByteLength(prepared) / 3))
+  expect(atob(archive!).length).toBe(storedZipByteLength(prepared))
 })
 
 it('checks individual and combined sizes before reading, then verifies the actual bytes', async () => {

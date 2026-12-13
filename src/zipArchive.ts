@@ -12,6 +12,12 @@ interface ZipEntry {
 
 const encoder = new TextEncoder()
 
+// Each uncompressed entry has a local and central header, both with its UTF-8 name.
+// The end record adds another 22 bytes, independent of the number of entries.
+export function storedZipByteLength(files: readonly { path: string; size: number }[]) {
+  return files.reduce((bytes, file) => bytes + file.size + 30 + 46 + 2 * encoder.encode(file.path).byteLength, 22)
+}
+
 function crc32(bytes: Uint8Array) {
   let crc = 0xffffffff
   for (const byte of bytes) {

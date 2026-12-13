@@ -23,10 +23,10 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function display(files: PublicationFile[]) {
+async function display(files: PublicationFile[], html = '') {
   const request = vi.fn(async () => Response.json({ available: true, connected: true, environment: 'production' }))
   const client = new CollaborationServiceClient('https://example.test', 'fixture', request)
-  const paper = { title: 'Paper', authors: [], files, html: '', pending: [] }
+  const paper = { title: 'Paper', authors: [], files, html, pending: [] }
   await act(async () => root.render(<ZenodoSandboxDialog client={client} paper={paper} onPublished={vi.fn()} review={vi.fn()} close={vi.fn()} />))
   return container.querySelector<HTMLButtonElement>('.zenodo-primary')!
 }
@@ -47,6 +47,18 @@ it('blocks oversize selections before downloads and recovers when enough files a
   expect(read).not.toHaveBeenCalled()
   await act(async () => checkbox('input1.md').click())
   expect(read).toHaveBeenCalledOnce()
+  expect(container.querySelector('[role=alert]')).toBeNull()
+  expect(publish.disabled).toBe(false)
+})
+
+it('flags the encoded upload limit before reading a large data file even when the file quota fits', async () => {
+  const read = vi.fn(async () => '')
+  const mib = 1024 * 1024
+  const publish = await display([{ path: 'input.csv', hint: '', size: 16 * mib, read }], 'x'.repeat(3 * mib))
+  expect(container.textContent).toContain('exceeds 24 MiB')
+  expect(publish.disabled).toBe(true)
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => checkbox('input.csv').click())
   expect(container.querySelector('[role=alert]')).toBeNull()
   expect(publish.disabled).toBe(false)
 })
