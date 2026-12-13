@@ -96,16 +96,15 @@ afterEach(async () => {
   localStorage.clear()
 })
 
-it('keeps trust for shared prose and requires review before running changed code, even during native revocation', async () => {
-  let finishRevocation!: () => void
-  const revoke = vi.spyOn(desktopHost, 'revokeProjectTrust').mockImplementation(() => new Promise((resolve) => {
-    finishRevocation = () => resolve({ ...nativeTrust, trusted: false })
-  }))
-  // Deliver the editor document as well as the portable update, as a connected peer does.
-  const deliver = (next: string) => act(async () => {
-    reconcileCollaborativeProseMirrorDocument(binding, parseStructuredManuscript(next).document)
-    room.onRemoteSource(next)
-  })
+// Deliver the editor document as well as the portable update, as a connected peer does.
+const deliver = (next: string) => act(async () => {
+  reconcileCollaborativeProseMirrorDocument(binding, parseStructuredManuscript(next).document)
+  room.onRemoteSource(next)
+})
+const runCell = () => act(async () => container.querySelector<HTMLButtonElement>('.structured-code-cell .structured-code-run')!.click())
+
+it('retains explicit project trust across collaborative edits without executing anything on receipt', async () => {
+  const revoke = vi.spyOn(desktopHost, 'revokeProjectTrust')
   const prose = source.replace('preliminary', 'final')
   await deliver(prose)
   expect(container.querySelector('.ProseMirror')?.textContent).toContain('Measurements are final.')
@@ -113,19 +112,65 @@ it('keeps trust for shared prose and requires review before running changed code
   expect(JSON.parse(localStorage.getItem(trustKey)!)).toContain(rootPath)
 
   await deliver(prose.replace('print(24)', 'print(43)'))
-  expect(revoke).toHaveBeenCalledExactlyOnceWith(rootPath)
-  expect(JSON.parse(localStorage.getItem(trustKey)!)).not.toContain(rootPath)
+  expect(revoke).not.toHaveBeenCalled()
+  expect(JSON.parse(localStorage.getItem(trustKey)!)).toContain(rootPath)
   expect(desktopHost.executeKernel).not.toHaveBeenCalled()
-  await act(async () => container.querySelector<HTMLButtonElement>('.structured-code-cell .structured-code-run')!.click())
-  const dialog = container.querySelector<HTMLElement>('[aria-labelledby="execution-trust-title"]')!
-  expect(dialog.textContent).toContain('A collaborator changed executable code')
-  expect(desktopHost.executeKernel).not.toHaveBeenCalled()
-  expect(desktopHost.trustProjectForSession).not.toHaveBeenCalled()
-  await act(async () => dialog.querySelector<HTMLButtonElement>('.primary-button')!.click())
-  expect(desktopHost.trustProjectForSession).not.toHaveBeenCalled()
-  expect(desktopHost.executeKernel).not.toHaveBeenCalled()
-  await act(async () => { finishRevocation() })
+  await runCell()
+  expect(container.querySelector('[aria-labelledby="execution-trust-title"]')).toBeNull()
   await vi.waitFor(() => expect(desktopHost.executeKernel).toHaveBeenCalledTimes(1))
-  expect(desktopHost.trustProjectForSession).toHaveBeenCalledExactlyOnceWith(rootPath, 'run-project-code-with-user-permissions')
+  expect(desktopHost.trustProjectForSession).not.toHaveBeenCalled()
+  expect(vi.mocked(desktopHost.executeKernel).mock.calls[0][0]).toMatchObject({ cellId: 'height', code: 'print(43)' })
+})
+
+it.each(['check', 'approval'] as const)('cancels Run when collaborative code changes during a native trust %s', async phase => {
+  let finish!: (value: typeof nativeTrust) => void
+  const waiting = new Promise<typeof nativeTrust>(resolve => { finish = resolve })
+  if (phase === 'check') {
+    vi.mocked(desktopHost.executionTrustStatus).mockReturnValueOnce(waiting)
+  } else {
+    vi.mocked(desktopHost.executionTrustStatus).mockResolvedValueOnce({ ...nativeTrust, trusted: false })
+    vi.mocked(desktopHost.trustProjectForSession).mockReturnValueOnce(waiting)
+  }
+  await runCell()
+  if (phase === 'approval') {
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-labelledby="execution-trust-title"] .primary-button')!.click())
+    expect(desktopHost.trustProjectForSession).toHaveBeenCalledOnce()
+  }
+  await deliver(source.replace('print(24)', 'print(43)'))
+  await act(async () => { finish(nativeTrust) })
+  expect(container.querySelector('[aria-labelledby="execution-trust-title"]')).toBeNull()
+  expect(desktopHost.executeKernel).not.toHaveBeenCalled()
+  expect(JSON.parse(localStorage.getItem(trustKey)!)).toContain(rootPath)
+  await runCell()
+  await vi.waitFor(() => expect(desktopHost.executeKernel).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(desktopHost.executeKernel).mock.calls[0][0]).toMatchObject({ cellId: 'height', code: 'print(43)' })
+})
+
+it('keeps the requested run when only prose changes during the trust check', async () => {
+  let finish!: (value: typeof nativeTrust) => void
+  vi.mocked(desktopHost.executionTrustStatus).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await runCell()
+  await deliver(source.replace('preliminary', 'final'))
+  await act(async () => { finish(nativeTrust) })
+  await vi.waitFor(() => expect(desktopHost.executeKernel).toHaveBeenCalledOnce())
+  expect(vi.mocked(desktopHost.executeKernel).mock.calls[0][0]).toMatchObject({ cellId: 'height', code: 'print(24)' })
+})
+
+it('does not resume a cancelled run when project preparation finishes', async () => {
+  vi.mocked(desktopHost.discoverJupyterKernels)
+    .mockResolvedValueOnce({ health: 'available', searchedLocations: [], kernels: [] })
+    .mockResolvedValueOnce({ health: 'available', searchedLocations: [], kernels: [
+      { name: 'trial-env', displayName: 'DraftMatter Python', language: 'python', resourceDir: '/kernels/python', health: 'available' },
+    ] })
+  let finish!: (value: ProjectSnapshot) => void
+  const saving = vi.spyOn(desktopHost, 'setExecutionPreferences').mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await runCell()
+  expect(saving).toHaveBeenCalledOnce()
+  await deliver(source.replace('print(24)', 'print(43)'))
+  await act(async () => { finish(project) })
+  expect(desktopHost.executeKernel).not.toHaveBeenCalled()
+  expect(JSON.parse(localStorage.getItem(trustKey)!)).toContain(rootPath)
+  await runCell()
+  await vi.waitFor(() => expect(desktopHost.executeKernel).toHaveBeenCalledOnce())
   expect(vi.mocked(desktopHost.executeKernel).mock.calls[0][0]).toMatchObject({ cellId: 'height', code: 'print(43)' })
 })

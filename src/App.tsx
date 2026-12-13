@@ -357,6 +357,8 @@ type ExecutionCommand =
   | { kind: 'language'; language: ExecutionLanguage }
   | { kind: 'clean-all' }
 
+type PendingExecution = { command: ExecutionCommand; cells: ExecutableCell[] }
+
 function executionTargets(command: ExecutionCommand, cells: ExecutableCell[]) {
   if (command.kind === 'cell') return cells.filter((cell) => cell.id === command.cellId && (command.expectedSource === undefined || command.expectedSource === cell.source))
   if (command.kind === 'above') {
@@ -1068,7 +1070,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const executionSequenceRef = useRef(0)
   const kernelFreshRef = useRef<Record<ExecutionLanguage, boolean>>({ python: true, r: true, julia: true })
   const executionPlanBusyRef = useRef<symbol | undefined>(undefined)
-  const pendingExecutionCommandRef = useRef<ExecutionCommand | undefined>(undefined)
+  const pendingExecutionCommandRef = useRef<PendingExecution | undefined>(undefined)
   const pendingConsoleRef = useRef<{ language: ExecutionLanguage; code: string; resolve: (result: NormalizedExecutionResult) => void; reject: (error: Error) => void } | undefined>(undefined)
   const setupActivityIdRef = useRef<string | undefined>(undefined)
   const pendingSetupLanguagesRef = useRef<ExecutionLanguage[]>([])
@@ -2689,11 +2691,14 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         return extractExecutableCells(projected.ok ? projected.source : source).cells
       }
       if (executableContentChanged(cells(manuscriptSourceRef.current), cells(remoteSource))) {
-        executionTrust.invalidate(local.root)
-        forgetProjectTrust(localStorage, local.root)
-        setProjectExecutionTrust(executionTrust.review)
-        pendingExecutionCommandRef.current = undefined
-        setExecutionTrustOpen(false)
+        // Trust belongs to the project. Cancel pending work, never run new code on receipt.
+        executionAbortRef.current?.abort()
+        if (pendingExecutionCommandRef.current) {
+          pendingExecutionCommandRef.current = undefined
+          pendingSetupLanguagesRef.current = []
+          setExecutionTrustOpen(false)
+          setExecutionProblem('The code changed before execution. Review the updated cells and run again.')
+        }
       }
     }
     const parsed = parsePortableDocument(remoteSource, initialDraft)
@@ -3396,14 +3401,25 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
   }
 
-  const ensureProjectLanguageSetup = async (languages: ExecutionLanguage[], command?: ExecutionCommand) => {
+  const prepareAndRun = async (languages: ExecutionLanguage[], pending: PendingExecution | undefined) => {
+    const session = desktopSessionRef.current
+    if (!session) return
+    const ready = await prepareTrustedProjectLanguages(languages)
+    if (pending !== pendingExecutionCommandRef.current) return
+    pendingExecutionCommandRef.current = undefined
+    if (ready && pending && desktopSessionRef.current?.root === session.root && desktopSessionRef.current.path === session.path) await runExecutionCommandTrusted(pending)
+  }
+
+  const ensureProjectLanguageSetup = async (languages: ExecutionLanguage[], command?: PendingExecution) => {
     const session = desktopSessionRef.current
     if (!session || languages.length === 0 || projectSetupRunningRef.current) return
     pendingExecutionCommandRef.current = command
     try {
       let trust = await executionTrust.executionTrustStatus(session.root)
+      if (command !== pendingExecutionCommandRef.current) return
       if (!trust.trusted && !executionTrust.needsReview(session.root) && trustedProjectRoots(localStorage).has(session.root)) {
         trust = await executionTrust.trustProjectForSession(session.root, EXECUTION_TRUST_ACKNOWLEDGEMENT)
+        if (command !== pendingExecutionCommandRef.current) return
       }
       setProjectExecutionTrust(trust)
       if (desktopSessionRef.current?.root !== session.root || desktopSessionRef.current.path !== session.path) {
@@ -3422,11 +3438,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         setExecutionTrustOpen(true)
         return
       }
-      const ready = await prepareTrustedProjectLanguages(languages)
-      pendingExecutionCommandRef.current = undefined
-      if (ready && command && desktopSessionRef.current?.root === session.root && desktopSessionRef.current.path === session.path) await runExecutionCommandTrusted(command)
+      await prepareAndRun(languages, command)
     } catch (error) {
-      pendingExecutionCommandRef.current = undefined
+      if (command === pendingExecutionCommandRef.current) pendingExecutionCommandRef.current = undefined
       const message = normaliseHostFailure(error).message
       setExecutionProblem(message)
       setToast(message)
@@ -3591,7 +3605,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }
   }
 
-  const runExecutionCommandTrusted = async (command: ExecutionCommand) => {
+  const runExecutionCommandTrusted = async ({ command, cells: requestedCells }: PendingExecution) => {
     const session = desktopSessionRef.current
     if (!session || executionPlanBusyRef.current || !manuscriptEditAllowedRef.current || executionTrust.needsReview(session.root)) return
     let checkedSource = manuscriptSourceRef.current
@@ -3602,6 +3616,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       return
     }
     const cells = extractExecutableCells(projection.source).cells
+    // Code may also have changed locally during discovery, approval or setup.
+    if (executableContentChanged(requestedCells, cells)) {
+      setExecutionProblem('The code changed before execution. Review the updated cells and run again.')
+      return
+    }
     const runToken = Symbol()
     const checkRunContext = () => {
       if (executionPlanBusyRef.current !== runToken || desktopSessionRef.current?.root !== session.root || desktopSessionRef.current.path !== session.path
@@ -3800,32 +3819,40 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       setToast('Execution blocked · resolve overlapping review alternatives')
       return
     }
-    const targets = executionTargets(command, extractExecutableCells(projection.source).cells)
+    const cells = extractExecutableCells(projection.source).cells
+    const targets = executionTargets(command, cells)
     if (targets.length === 0) {
       setToast(command.kind === 'above' ? 'There are no executable cells above this cell' : 'No matching executable cells were found')
       return
     }
+    const pending = { command, cells }
+    pendingExecutionCommandRef.current = pending
     const inventory = runtimeInventory ?? await discoverExecutionEnvironments()
-    if (!inventory || desktopSessionRef.current?.root !== session.root || desktopSessionRef.current.path !== session.path) return
+    if (pending !== pendingExecutionCommandRef.current) return
+    if (!inventory || desktopSessionRef.current?.root !== session.root || desktopSessionRef.current.path !== session.path) {
+      pendingExecutionCommandRef.current = undefined
+      return
+    }
     const unavailableCells = targets.filter((cell) => !executionEnvironmentAvailable(cell, inventory))
     const unavailable = [...new Set(unavailableCells.map((cell) => cell.language))]
     if (unavailable.length) {
       setSelectedEnvironmentLanguage(unavailable[0])
-      await ensureProjectLanguageSetup(unavailable, command)
+      await ensureProjectLanguageSetup(unavailable, pending)
       return
     }
     try {
       const trust = await executionTrust.executionTrustStatus(session.root)
+      if (pending !== pendingExecutionCommandRef.current) return
       if (!trust.trusted) {
-        pendingExecutionCommandRef.current = command
         setExecutionTrustPurpose('run')
         setExecutionTrustWarning(trust.warning)
         setExecutionTrustOpen(true)
         return
       }
       pendingExecutionCommandRef.current = undefined
-      await runExecutionCommandTrusted(command)
+      await runExecutionCommandTrusted(pending)
     } catch (error) {
+      if (pending === pendingExecutionCommandRef.current) pendingExecutionCommandRef.current = undefined
       const message = normaliseHostFailure(error).message
       setExecutionProblem(message)
       setToast(message)
@@ -4158,6 +4185,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const confirmExecutionTrust = async () => {
     const session = desktopSessionRef.current
     if (!session || executionTrustBusy) return
+    const command = pendingExecutionCommandRef.current
     setExecutionTrustBusy(true)
     try {
       const trust = await executionTrust.trustProjectForSession(session.root, EXECUTION_TRUST_ACKNOWLEDGEMENT)
@@ -4175,12 +4203,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         return
       }
       if (executionTrustPurpose === 'project-setup') {
+        if (command !== pendingExecutionCommandRef.current) return
         const languages = pendingSetupLanguagesRef.current
-        const command = pendingExecutionCommandRef.current
         pendingSetupLanguagesRef.current = []
-        pendingExecutionCommandRef.current = undefined
-        const ready = await prepareTrustedProjectLanguages(languages)
-        if (ready && command && desktopSessionRef.current?.root === session.root && desktopSessionRef.current.path === session.path) await runExecutionCommandTrusted(command)
+        await prepareAndRun(languages, command)
         return
       }
       if (executionTrustPurpose === 'packages') {
@@ -4213,16 +4239,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         }
         return
       }
-      const projection = cleanExecutionProjection(manuscriptSourceRef.current)
-      if (!projection.ok) throw new Error('Execution needs a clean Final projection. Resolve overlapping review alternatives before running code.')
-      const cells = extractExecutableCells(projection.source).cells
-      const fallback = cells.find((cell) => cell.id === PRIMARY_EXECUTION_CELL) ?? cells[0]
-      const command = pendingExecutionCommandRef.current ?? (fallback ? { kind: 'cell' as const, cellId: fallback.id } : undefined)
+      if (!command || command !== pendingExecutionCommandRef.current) return
       pendingExecutionCommandRef.current = undefined
-      if (command) await runExecutionCommandTrusted(command)
+      await runExecutionCommandTrusted(command)
     } catch (error) {
       const message = normaliseHostFailure(error).message
-      pendingExecutionCommandRef.current = undefined
+      if (command === pendingExecutionCommandRef.current) pendingExecutionCommandRef.current = undefined
       if (executionTrustPurpose === 'console') {
         pendingConsoleRef.current?.reject(error instanceof Error ? error : new Error(message))
         pendingConsoleRef.current = undefined
@@ -4238,7 +4260,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const session = desktopSessionRef.current
     if (!session) return
     try {
-      const trust = await desktopHost.revokeProjectTrust(session.root)
+      const trust = await executionTrust.revokeProjectTrust(session.root)
       if (desktopSessionRef.current?.root === session.root) setProjectExecutionTrust(trust)
       forgetProjectTrust(localStorage, session.root)
       pendingSetupLanguagesRef.current = []
@@ -7957,7 +7979,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <div className="execution-trust-body">
               <p>{executionTrustWarning || 'Project code can read and change files and use the network with your user permissions. Local execution is not a sandbox.'}</p>
               <div className="execution-project-root"><Icon name="folder" size={15} /><span>{desktopSession?.root}</span></div>
-              <p className="execution-trust-note">DraftMatter remembers this choice on this device. Manuscript cells run only when you ask. You can forget trust from Code & computation.</p>
+              <p className="execution-trust-note">Trust applies to this project folder on this device, including later edits by collaborators. Manuscript cells run only when you ask. You can forget trust from Code & computation.</p>
             </div>
             <div className="execution-dialog-actions">
               <button onClick={cancelExecutionTrust} disabled={executionTrustBusy}>Cancel</button>

@@ -28,15 +28,17 @@ export function executableContentChanged(before: ExecutableCell[], after: Execut
 export class SharedCodeTrust implements ExecutionTrustHost {
   private readonly pending = new Map<string, Promise<void>>()
   readonly review: ExecutionTrustStatus = {
-    trusted: false, scope: 'session', warning: 'A collaborator changed executable code. Review the updated cells before trusting this project again.',
+    trusted: false, scope: 'session', warning: 'Trust for this project was withdrawn. Review the code before trusting it again.',
   }
 
   constructor(private host: ExecutionTrustHost) {}
   get available() { return this.host.available }
   needsReview(root: string) { return this.pending.has(root) }
 
-  invalidate(root: string) {
-    this.pending.set(root, this.host.revokeProjectTrust(root).then(() => {}, () => {}))
+  revokeProjectTrust(root: string) {
+    const revocation = this.host.revokeProjectTrust(root)
+    this.pending.set(root, revocation.then(() => {}, () => {}))
+    return revocation
   }
 
   async executionTrustStatus(root: string) {
@@ -51,14 +53,12 @@ export class SharedCodeTrust implements ExecutionTrustHost {
     if (revision !== this.pending.get(root)) return this.review
     const status = await this.host.trustProjectForSession(root, acknowledgement)
     if (revision !== this.pending.get(root)) {
-      this.invalidate(root)
+      await this.revokeProjectTrust(root)
       return this.review
     }
     if (status.trusted) this.pending.delete(root)
     return status
   }
-
-  revokeProjectTrust(root: string) { return this.host.revokeProjectTrust(root) }
 }
 
 export type ExecutionBlockReason = 'browser-unavailable' | 'project-untrusted'

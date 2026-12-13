@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { desktopHost, type JuliaEnvironment, type ProjectSnapshot } from './desktopHost'
 
-const rootPath = '/research/shared-kernel-execution'
 const source = `---
 title: Shared kernel execution
 ---
@@ -34,8 +33,8 @@ a = 42
 \`\`\`
 `
 
-const project: ProjectSnapshot = {
-  root: rootPath,
+const projectTemplate: ProjectSnapshot = {
+  root: '/research/shared-kernel-execution',
   config: {
     schemaVersion: 1, name: 'Shared kernel execution', mainDocument: 'paper.qmd', citationStyle: 'draftmatter-author-date', citationLocale: 'en-US',
     execution: { python: { kernel: 'python-fixture' }, r: { kernel: 'r-fixture' }, julia: { kernel: 'julia-fixture' } },
@@ -63,13 +62,18 @@ function pendingStep() {
 }
 
 describe('shared Jupyter execution workspace', () => {
+  let rootPath: string
+  let project: ProjectSnapshot
   let container: HTMLDivElement
   let appRoot: ReturnType<typeof createRoot>
   let previousAvailability: boolean
   let executionSequence: number
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // Revocation survives remounting an editor for the same project in this session.
+    rootPath = `${projectTemplate.root}/${task.id}`
+    project = { ...projectTemplate, root: rootPath }
     localStorage.clear()
     localStorage.setItem('draftmatter.last-project-root.v1', rootPath)
     previousAvailability = desktopHost.available
@@ -827,8 +831,8 @@ describe('shared Jupyter execution workspace', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
     })
-    await settle()
-    expect(container.querySelector('[aria-label="Shared kernel terminal"] [role="tab"][aria-selected="true"]')?.textContent).toContain('ready')
+    await settleUntil(() => container.querySelector('[aria-label="Shared kernel terminal"] [role="tab"][aria-selected="true"]')?.textContent?.includes('ready') ?? false)
+    expect(desktopHost.executeKernel).toHaveBeenCalledOnce()
     expect(container.textContent).toContain('Interactive · Run all cells will restart this kernel')
 
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Close kernel terminal"]')!.click())

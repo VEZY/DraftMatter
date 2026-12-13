@@ -50,13 +50,13 @@ describe('trusted Jupyter execution', () => {
     expect(executableContentChanged(cells('Hello'), cells('Hello', 'print(5)', 'inputs="data.csv"'))).toBe(true)
   })
 
-  it('requires fresh consent before running remote code, even when a native approval races another edit', async () => {
+  it('requires fresh consent after forgetting trust, even if a native approval is in flight', async () => {
     const native = host(true)
     const guard = new SharedCodeTrust(native)
     const execution = kernels()
     const broker = createTrustedKernelExecution(guard, execution)
-    guard.invalidate('/project')
-    await expect(broker.run('/project', request)).rejects.toThrow(/collaborator/)
+    await guard.revokeProjectTrust('/project')
+    await expect(broker.run('/project', request)).rejects.toThrow(/withdrawn/)
     let completeApproval!: () => void
     const waiting = new Promise<void>((resolve) => { completeApproval = resolve })
     vi.mocked(native.trustProjectForSession).mockImplementationOnce(async () => {
@@ -65,10 +65,10 @@ describe('trusted Jupyter execution', () => {
     })
     const approval = guard.trustProjectForSession('/project', EXECUTION_TRUST_ACKNOWLEDGEMENT)
     await vi.waitFor(() => expect(native.trustProjectForSession).toHaveBeenCalled())
-    guard.invalidate('/project')
+    await guard.revokeProjectTrust('/project')
     completeApproval()
     expect((await approval).trusted).toBe(false)
-    await expect(broker.run('/project', request)).rejects.toThrow(/collaborator/)
+    await expect(broker.run('/project', request)).rejects.toThrow(/withdrawn/)
     expect(execution.execute).not.toHaveBeenCalled()
     await guard.trustProjectForSession('/project', EXECUTION_TRUST_ACKNOWLEDGEMENT)
     await broker.run('/project', request)
