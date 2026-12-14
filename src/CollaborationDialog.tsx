@@ -19,6 +19,7 @@ import { cleanOidcCallbackUrl, completeOidcAuthorization, hasOidcCallback, prepa
 import type { CollaborationSessionProfile, WorkspaceProject, WorkspaceRole } from './collaboration/workspaceService'
 import type { CollaborationProjectLaunch } from './collaboration/sessionContext'
 import { Icon } from './Icon'
+import { PaperLoading } from './PaperOpening'
 import {
   HocuspocusCollaborationClient,
   workingReviewSource,
@@ -132,6 +133,8 @@ export function CollaborationDialog({
   const accessTokenRef = useRef<CollaborationAccessToken | null>(null)
   const oidcCallbackStartedRef = useRef(false)
   const launchStartedRef = useRef('')
+  const [finishedLaunch, setFinishedLaunch] = useState('')
+  const launchKey = launch ? JSON.stringify([launch.serviceUrl, launch.profile.userId, launch.workspaceId, launch.projectId]) : ''
   const checkpointedSourceRef = useRef(source)
   const connectionPendingRef = useRef(false)
   const pendingConnection = useRef<AbortController | null>(null)
@@ -478,17 +481,17 @@ export function CollaborationDialog({
 
   useEffect(() => {
     if (!open || !launch || !serviceClient || serviceState !== 'ready' || status !== 'disconnected') return
-    const key = `${launch.workspaceId}:${launch.projectId}`
-    if (launchStartedRef.current === key) return
-    launchStartedRef.current = key
-    void connect()
+    if (launchStartedRef.current === launchKey) return
+    launchStartedRef.current = launchKey
+    void connect().finally(() => setFinishedLaunch(launchKey))
   // connect intentionally reads the state hydrated from this launch.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launch, open, serviceClient, serviceState, status])
+  }, [launch, launchKey, open, serviceClient, serviceState, status])
 
   useEffect(() => {
     if (!openRemoteWithoutBootstrap || status !== 'error') return
     launchStartedRef.current = ''
+    setFinishedLaunch('')
     updateStatus('disconnected')
   // Changing the collision policy deliberately retries the same linked room.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -596,6 +599,10 @@ export function CollaborationDialog({
   }
 
   if (!open) return null
+  if (launch && finishedLaunch !== launchKey && !connectionReady) {
+    const paper = launch.projects.find(project => project.id === launch.projectId)
+    return <PaperLoading modal title={paper?.name} message="Syncing your paper…" />
+  }
   const canCheckpoint = activeRole === 'owner'
 
   return (

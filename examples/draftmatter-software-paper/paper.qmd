@@ -172,8 +172,6 @@ The three counts are transcribed from the published results of Hardwicke and col
 
 The author develops DraftMatter. The article illustrates a workflow using published data. It reports no independent evaluation of the software.
 
-## Appendix: calculations {.unnumbered}
-
 ```julia {#cell-julia-values .execute inputs="data/outcomes.csv" output="values" publishes="unaided_rate,assisted_rate" role="values"}
 counts = Dict(
     outcome => parse(Int, articles)

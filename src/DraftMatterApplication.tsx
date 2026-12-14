@@ -3,6 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorSaveGuard } from './App'
 import { desktopLaunchTarget } from './desktopLaunch'
+import { PaperLoading, PaperSignIn } from './PaperOpening'
 import { AccountSettings } from './AccountSettings'
 import { Home } from './Home'
 import { Workspaces } from './Workspaces'
@@ -40,6 +41,11 @@ const isEditorRoute = (route: ApplicationRoute) => ['collaborative-editor', 'loc
 function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBeforeLeaveRef: EditorSaveGuard; demoMode?: boolean }) {
   const session = useCollaborationSession()
   const [route, setRoute] = useState<ApplicationRoute>(() => parseApplicationRoute(window.location))
+  // A running desktop app may have loaded its catalogue before this paper
+  // was created or shared. A new sign-in already fetches a fresh catalogue.
+  const [checkingAccess, setCheckingAccess] = useState(() => desktopHost.available && route.destination === 'collaborative-editor' && session.state === 'ready')
+  const accessCheck = useRef<Promise<void> | null>(null)
+  const [unavailable, setUnavailable] = useState<ApplicationRoute>()
   const [launch, setLaunch] = useState<CollaborationProjectLaunch | null>(null)
   const [localLaunch, setLocalLaunch] = useState<{ project: ProjectSnapshot; selectedPath?: string } | null>(null)
   const [startCollaborationRoot, setStartCollaborationRoot] = useState('')
@@ -236,8 +242,16 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
       return
     }
     if (route.destination !== 'collaborative-editor' || launch || session.state !== 'ready') return
+    if (checkingAccess) {
+      accessCheck.current ??= session.refresh().finally(() => setCheckingAccess(false))
+      return
+    }
     const nextLaunch = session.launchFor(route.workspaceId, route.projectId, { canBootstrap: false })
-    if (!nextLaunch) return
+    if (!nextLaunch) {
+      setUnavailable(route)
+      return
+    }
+    setUnavailable(undefined)
     if (!desktopHost.available) { setLaunch(nextLaunch); return }
     let cancelled = false
     void findLocalManuscript(localStorage, { schemaVersion: 1, serviceUrl: nextLaunch.serviceUrl,
@@ -247,7 +261,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
       else setLaunch(nextLaunch)
     })
     return () => { cancelled = true }
-  }, [launch, route, session])
+  }, [checkingAccess, launch, route, session])
 
   useEffect(() => {
     if (route.destination !== 'local-editor' || localLaunch || !desktopHost.available || route.localProjectId === 'open') return
@@ -269,7 +283,7 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
 
   // This document's isolation lasts until a full navigation, even after a
   // browser history change. Account routes must never mount inside the demo.
-  if (demoMode) return <App demoMode startExampleTour={new URLSearchParams(window.location.search).get('tour') === '1'} initialExperience="complete-example" onNavigateHome={() => window.location.assign('/')} />
+  if (demoMode) return <App demoMode startExampleTour={new URLSearchParams(window.location.search).get('tour') !== '0'} initialExperience="complete-example" onNavigateHome={() => window.location.assign('/')} />
 
   // Legal information remains public, including while an invitation is pending.
   if (route.destination === 'legal') return <LegalPage documentId={route.documentId} onNavigate={openLegal} onBack={() => navigate(session.pendingInvitation ? { destination: 'invitation' } : legalReturnRouteRef.current)} />
@@ -303,20 +317,22 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
     if (launch && session.profile?.userId === launch.profile.userId && session.serviceUrl === launch.serviceUrl) {
       return withEditorOverlay(<App key={JSON.stringify([launch.serviceUrl, launch.profile.userId, launch.workspaceId, launch.projectId])} active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} collaborationLaunch={launch} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setLaunch(null); navigate({ destination: 'home', workspaceId: launch.workspaceId }) }} />)
     }
+    if (session.state === 'loading') return <PaperLoading message="Checking access…" />
     if (!session.profile) {
+      if (desktopHost.available && session.serviceUrl) return <PaperSignIn onBack={() => navigate({ destination: 'home' }, true)} />
       return home()
     }
-    if (session.state === 'loading') return <div className="home-route-status" role="status">Opening manuscript…</div>
+    if (unavailable !== editorRoute) return <PaperLoading />
     return <main className="home-route-status"><section><h1>Manuscript unavailable</h1><p>This draft is not available to your account, or its workspace could not be loaded.</p><button onClick={() => navigate({ destination: 'home' })}>Return to Home</button></section></main>
   }
 
   if (editorRoute.destination === 'local-editor') {
-    if (!localLaunch && desktopHost.available && editorRoute.localProjectId !== 'open') return <main className="home-route-status" role="status">Opening manuscript…</main>
+    if (!localLaunch && desktopHost.available && editorRoute.localProjectId !== 'open') return <PaperLoading />
     if (!localLaunch) return <main className="home-route-status"><section><h1>Open the local project from Home</h1><p>DraftMatter needs permission to read a project folder on this computer.</p><button onClick={() => navigate({ destination: 'home' })}>Return to Home</button></section></main>
     return withEditorOverlay(<App active={!editorOverlayOpen} key={localLaunch.project.root} saveBeforeLeaveRef={saveBeforeLeaveRef} desktopProjectLaunch={localLaunch.project} selectedManuscriptPath={localLaunch.selectedPath} startCollaborationOnMount={startCollaborationRoot === localLaunch.project.root} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenAiLearn={() => navigate({ destination: 'learn-ai' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setLocalProjects(readLocalProjectRecents(localStorage)); setStartCollaborationRoot(''); setLocalLaunch(null); navigate({ destination: 'home' }) }} />)
   }
 
-  if (editorRoute.destination === 'example') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => navigate({ destination: 'home' })} />)
+  if (editorRoute.destination === 'example' || editorRoute.destination === 'tutorial') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" startExampleTour onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => navigate({ destination: 'home' })} />)
   if (route.destination === 'learn') return <Learn onBack={() => navigate({ destination: 'home' })} onStartTour={() => !desktopHost.available && session.serviceUrl ? window.location.assign('/demo?tour=1') : navigate({ destination: 'tutorial' })} />
   if (route.destination === 'learn-ai') return (
     <>
@@ -325,7 +341,6 @@ function ApplicationRouter({ saveBeforeLeaveRef, demoMode = false }: { saveBefor
     </>
   )
   if (route.destination === 'languages' && !languagesOverEditor) return <ProgrammingLanguages onBack={() => navigate({ destination: 'home' })} />
-  if (editorRoute.destination === 'tutorial') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience="complete-example" startExampleTour onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => navigate({ destination: 'home' })} />)
   if (editorRoute.destination === 'browser-editor') return withEditorOverlay(<App active={!editorOverlayOpen} saveBeforeLeaveRef={saveBeforeLeaveRef} initialExperience={browserDraftIsNew ? 'browser-new' : undefined} onOpenLearn={() => navigate({ destination: 'learn' })} onOpenLanguages={openLanguages} onOpenAccountSettings={openAccountSettings} onNavigateHome={() => { setBrowserDraftIsNew(false); navigate({ destination: 'home' }) }} />)
 
   return home(route.destination === 'home' ? route.workspaceId : undefined)
@@ -340,6 +355,7 @@ export function DraftMatterApplication({ collaboration }: DraftMatterApplication
   const desktop = isTauri()
   const [desktopLaunchReady, setDesktopLaunchReady] = useState(!desktop)
   const [sessionGeneration, setSessionGeneration] = useState(0)
+  const [routeGeneration, setRouteGeneration] = useState(0)
   const lastDesktopTargetRef = useRef('')
   const saveBeforeLeaveRef = useRef<(() => Promise<boolean>) | null>(null)
 
@@ -371,9 +387,16 @@ export function DraftMatterApplication({ collaboration }: DraftMatterApplication
       if (await saveBeforeLeaveRef.current?.() === false || !active) return
       lastDesktopTargetRef.current = target
       window.history.replaceState({}, '', target)
-      setSessionGeneration((current) => current + 1)
+      // Re-read the destination without dropping the running desktop account.
+      // Invitation fragments still need a fresh provider to consume them.
+      if (parseApplicationRoute(window.location).destination === 'collaborative-editor' && !window.location.hash) {
+        setRouteGeneration((current) => current + 1)
+      } else {
+        setSessionGeneration((current) => current + 1)
+      }
     }
     void import('@tauri-apps/plugin-deep-link').then(async ({ getCurrent, onOpenUrl }) => {
+      if (!active) return
       await open(await getCurrent(), true)
       if (!active) return
       unlisten = await onOpenUrl(open)
@@ -387,7 +410,7 @@ export function DraftMatterApplication({ collaboration }: DraftMatterApplication
   }, [desktop])
 
   if (!desktopLaunchReady) return <div className="home-route-status" role="status">Opening DraftMatter…</div>
-  const routes = <Suspense fallback={<div className="home-route-status" role="status">Opening manuscript…</div>}><ApplicationRouter saveBeforeLeaveRef={saveBeforeLeaveRef} demoMode={demoMode} /></Suspense>
+  const routes = <Suspense key={routeGeneration} fallback={<PaperLoading />}><ApplicationRouter saveBeforeLeaveRef={saveBeforeLeaveRef} demoMode={demoMode} /></Suspense>
   return <CollaborationSessionProvider key={sessionGeneration} {...collaboration} disabledNetwork={demoMode || collaboration?.disabledNetwork}>
     {desktop && !demoMode ? <DesktopUpdateNotice save={async () => (await saveBeforeLeaveRef.current?.()) !== false}>{routes}</DesktopUpdateNotice> : routes}
   </CollaborationSessionProvider>

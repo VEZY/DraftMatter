@@ -62,11 +62,10 @@ for (const width of [1440, 1080, 390]) {
       const requestCount = serviceRequests.length
       await demo.click()
       await expect(page).toHaveURL(/\/demo$/)
-      await expect(page.getByRole('complementary', { name: 'Interactive example' })).toBeVisible()
       await expect(page.getByRole('textbox', { name: 'Rendered manuscript editor' })).toBeVisible({ timeout: 30_000 })
-      await page.getByRole('button', { name: 'Start guided tour' }).click()
       const tour = page.locator('.example-tour')
       await expect(tour.getByRole('heading')).toHaveText('Explore this paper')
+      await expect(page.getByRole('button', { name: 'Start guided tour' })).toHaveCount(0)
       for (const title of [
         'Find any tool in seconds',
         'Write a section',
@@ -139,6 +138,8 @@ for (const width of [1440, 1080, 390]) {
       }
       await tour.getByRole('button', { name: 'Finish' }).click()
       await expect(tour).toHaveCount(0)
+      await expect(page.getByRole('complementary', { name: 'Interactive example' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Start guided tour' })).toBeVisible()
       await expect(page).toHaveURL(/\/demo$/)
       expect(serviceRequests).toHaveLength(requestCount)
     }

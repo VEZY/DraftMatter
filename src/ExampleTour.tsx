@@ -212,7 +212,7 @@ export function ExampleTour({ onClose, browserDemo = false, projectFiles = [], m
   const card = useRef<HTMLElement>(null)
   const chapter = chapters.filter(item => item.start <= index).at(-1)!
   const practice = step.target.startsWith('.tour-')
-  const writingTools = step.target.startsWith('.toolbar-')
+  const writingTools = index === 0 || minimized || step.target.startsWith('.toolbar-')
   useLayoutEffect(() => {
     const element = card.current
     const shell = element?.closest<HTMLElement>('.app-shell')

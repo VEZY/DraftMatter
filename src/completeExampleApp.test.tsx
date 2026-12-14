@@ -149,10 +149,13 @@ describe('built-in complete example project', () => {
     await act(async () => root.render(<App initialExperience="complete-example" />))
     await flush()
     if (entry === 'temporary') {
+      expect(container.querySelector('.example-tour h2')?.textContent).toBe('Explore this paper')
+      await act(async () => buttonWithText(container, 'Skip tour').click())
       await act(async () => buttonWithText(container, 'Make project copy').click())
       const dialog = container.querySelector<HTMLElement>('[aria-labelledby="local-execution-copy-title"]')!
       await act(async () => buttonWithText(dialog, 'Use a temporary working copy').click())
     } else {
+      expect(container.querySelector('.example-tour')).toBeNull()
       expect(pick).toHaveBeenCalledTimes(1)
       expect(desktopHost.createProject).toHaveBeenCalledWith('/tmp/DraftMatter', 'Complete example paper')
     }

@@ -79,6 +79,8 @@ it('exports real citations and retained results with an embedded figure and numb
   expect(html).toContain('https://orcid.org/0000-0002-0808-1461')
   expect(html).toContain('31.4 %')
   expect(html).toContain('62.9 %')
+  expect(html).toContain('37.1 %')
+  expect(html).not.toContain('Appendix: calculations')
   expect(html).not.toContain('dm-thread-denominator')
 })
 

@@ -29,6 +29,29 @@ afterEach(() => {
 })
 
 describe('collaboration dialog', () => {
+  it('lets the user retry if the automatic sync fails', async () => {
+    const project = { id: 'paper', workspaceId: 'forest', name: 'Shared paper', role: 'editor' as const, createdAt: '2026-07-15T00:00:00.000Z' }
+    const client = new CollaborationServiceClient('https://collab.example.test', 'short-lived')
+    const launch: CollaborationProjectLaunch = {
+      client, serviceUrl: client.urls.apiUrl, token: 'short-lived', profile: { userId: 'ada', displayName: 'Ada' },
+      workspaces: [{ id: 'forest', name: 'Forest lab', role: 'editor', createdAt: project.createdAt }],
+      projects: [project], workspaceId: 'forest', projectId: 'paper',
+    }
+    const connect = vi.spyOn(HocuspocusCollaborationClient, 'connect').mockRejectedValue(new Error('Sync timed out.'))
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(<CollaborationDialog open source="# Draft" launch={launch}
+        onClose={vi.fn()} onRemoteSource={vi.fn()} onStatus={vi.fn()} onCheckpoint={vi.fn()}
+        checkpointMode="download" checkpointTarget="paper.qmd" onOpenProjectFiles={vi.fn()} />))
+      expect(container.querySelector('.paper-loading')).toBeNull()
+      expect(container.textContent).toContain('Sync timed out.')
+      expect(connect).toHaveBeenCalledOnce()
+      await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      expect(connect).toHaveBeenCalledTimes(2)
+    } finally { await act(async () => root.unmount()) }
+  })
+
   it('uses the verified launch presence even when the initial local author is a different identity', async () => {
     const project = { id: 'paper', workspaceId: 'forest', name: 'Shared paper', role: 'editor' as const, createdAt: '2026-07-15T00:00:00.000Z' }
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ projects: [project] })))
@@ -143,6 +166,9 @@ describe('collaboration dialog', () => {
     const root = createRoot(container)
     await act(async () => root.render(<CollaborationDialog open source="# Draft" {...props} onFileServiceChange={(service) => onFileServiceChange(service)} />))
     expect(onFileServiceChange.mock.calls).toEqual([[null]])
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Syncing your paper')
+    expect(container.querySelector('h2')?.textContent).toBe('Shared paper')
+    expect(container.querySelector('form')).toBeNull()
     const destroy = vi.fn()
     await act(async () => {
       finish({ publishPortableSource: (nextSource: string) => nextSource, flushRecovery: async () => true, destroy, editorBinding: {} } as unknown as HocuspocusCollaborationClient)
@@ -165,6 +191,7 @@ describe('collaboration dialog', () => {
     expect(onFileServiceChange).toHaveBeenCalledTimes(notifications)
     await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Leave session')!.click())
     expect(onFileServiceChange).toHaveBeenLastCalledWith(null)
+    expect(container.textContent).toContain('Join a workspace')
     expect(destroy).toHaveBeenCalledOnce()
     await act(async () => root.unmount())
     expect(onFileServiceChange).toHaveBeenLastCalledWith(null)

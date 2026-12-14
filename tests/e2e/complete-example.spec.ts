@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test'
 
 test.describe('built-in complete example', () => {
+  test('allows a direct reading link and starts the tour on a fresh reset', async ({ page }) => {
+    await page.goto('/demo?tour=0')
+    await expect(page.locator('.project-switcher-name')).toHaveText('Complete example paper')
+    await expect(page.locator('.example-tour')).toHaveCount(0)
+    await page.getByRole('link', { name: 'Reset example' }).click()
+    await expect(page.locator('.example-tour h2')).toHaveText('Explore this paper')
+  })
+
   test('introduces the command palette in the guided tour', async ({ page }) => {
     await page.goto('/tutorial')
 
@@ -82,7 +90,10 @@ test.describe('built-in complete example', () => {
 
     const manuscript = page.getByRole('article', { name: 'Editable manuscript' })
     await expect(page.locator('.project-switcher-name')).toHaveText('Complete example paper')
+    await expect(page.locator('.example-tour h2')).toHaveText('Explore this paper')
+    await page.getByRole('button', { name: 'Skip guided tour' }).click()
     await expect(manuscript.getByRole('heading', { level: 1 })).toHaveText('DraftMatter: make science reproducible and inspectable')
+    await expect(manuscript.getByRole('heading', { name: 'Appendix: calculations' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Manage manuscript authors, 1 listed' })).toBeVisible()
     await expect(manuscript.getByText(/Hardwicke et al., 2018/).first()).toBeVisible()
     await expect(manuscript.locator('.structured-cross-reference[data-reference-status="valid"]')).toHaveCount(3)
@@ -110,6 +121,7 @@ test.describe('built-in complete example', () => {
 
     await page.reload()
     await expect(page.locator('.project-switcher-name')).toHaveText('Complete example paper')
+    await expect(page.locator('.example-tour')).toHaveCount(0)
     await expect(manuscript.locator('.structured-output-image img')).toHaveCount(1)
     await expect(manuscript.locator('.structured-output-image img').first()).toHaveAttribute('src', /^data:image\/svg\+xml/)
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('draftmatter.citations.v1') ?? '[]').length)).toBe(12)

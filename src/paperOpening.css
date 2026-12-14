@@ -1,0 +1,147 @@
+.paper-opening-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--workspace-chrome);
+}
+.paper-opening-dialog::backdrop { background: var(--workspace-chrome); }
+.paper-opening-dialog:focus { outline: none; }
+.paper-opening {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 24px;
+  overflow: auto;
+  background: var(--workspace-chrome);
+  text-align: center;
+  color: var(--graphite);
+}
+.paper-opening-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: 500 21px/1.2 Georgia, serif;
+  letter-spacing: -.04em;
+}
+.paper-opening-brand img { width: 29px; height: 29px; }
+.paper-opening :is(h1, h2) {
+  margin: 24px 0 0;
+  font: 500 clamp(26px, 3vw, 32px)/1.16 Georgia, serif;
+  letter-spacing: -.03em;
+  overflow-wrap: anywhere;
+}
+.paper-opening p {
+  margin: 12px auto 0;
+  max-width: 39ch;
+  font-size: 15px;
+  line-height: 1.55;
+  color: #536159;
+  overflow-wrap: anywhere;
+}
+.paper-opening p[role="alert"] { color: #913e2a; }
+.paper-sign-in > section {
+  width: min(100%, 460px);
+  padding: clamp(24px, 5vw, 44px) clamp(18px, 4vw, 36px) 28px;
+  border: 1px solid var(--workspace-divider);
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 8px 36px #354a3710;
+}
+.paper-sign-in button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 24px auto 0;
+  min-height: 42px;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 14px;
+}
+.paper-sign-in .paper-sign-in-action { width: 100%; background: var(--sage-dark); color: white; font-weight: 600; }
+.paper-sign-in .paper-sign-in-action:hover { background: #254533; }
+.paper-sign-in .paper-sign-in-back { margin-top: 10px; background: transparent; color: var(--sage-dark); }
+.paper-sign-in .paper-sign-in-back:hover { text-decoration: underline; }
+.paper-loading > div { max-width: min(100%, 34rem); }
+.paper-opening-track {
+  margin: 24px auto 0;
+  width: min(100%, 200px);
+  background: #dce5de;
+  border-radius: 4px;
+  height: 4px;
+  overflow: hidden;
+}
+.paper-opening-track::after {
+  content: '';
+  display: block;
+  background: var(--sage);
+  height: 100%;
+  width: 40%;
+  border-radius: inherit;
+  animation: opening-paper 1.3s ease-in-out infinite alternate;
+}
+@keyframes opening-paper { to { transform: translateX(150%); } }
+@media (prefers-reduced-motion: reduce) {
+  .paper-opening-track::after { animation: none; width: 100%; }
+}
+
+.desktop-handoff { flex: none; position: relative; }
+.desktop-handoff-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 33px;
+  padding: 0 11px;
+  border: 1px solid #c9d9cf;
+  border-radius: 7px;
+  background: #edf4ef;
+  color: #355945;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.desktop-handoff-link:is(:hover, :focus-visible) { background: #dfede4; border-color: #9fb6a7; }
+.desktop-handoff-help {
+  position: absolute;
+  z-index: 150;
+  top: calc(100% + 10px);
+  left: 0;
+  width: min(278px, calc(100vw - 24px));
+  display: grid;
+  gap: 9px;
+  padding: 14px 36px 14px 16px;
+  border: 1px solid var(--workspace-divider);
+  border-radius: 10px;
+  background: white;
+  box-shadow: var(--shadow-md);
+  color: #394840;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.desktop-handoff-help a { display: flex; gap: 5px; align-items: center; color: var(--sage-dark); font-weight: 600; text-underline-offset: 3px; }
+.app-shell .topbar .desktop-handoff-help .compact-tool { position: absolute; right: 3px; top: 4px; }
+@media (min-width: 1001px) {
+  .app-shell .topbar:has(.desktop-handoff) {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, min(22vw, 320px)) minmax(max-content, 1fr);
+  }
+}
+@media (max-width: 1000px) {
+  .desktop-handoff-link { width: 33px; padding: 0; }
+  .desktop-handoff-link span { display: none; }
+  .desktop-handoff-help { left: -60px; }
+}
+@media (max-width: 560px) {
+  .desktop-handoff-link { width: 30px; height: 30px; }
+  .desktop-handoff-help { position: fixed; top: 62px; left: auto; right: 10px; }
+}

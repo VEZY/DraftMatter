@@ -59,6 +59,9 @@ test('finds owned and shared papers, shows the signed-in identity and opens new-
     const path = new URL(request.url()).pathname
     if (path === '/config') return route.fulfill({ headers, json: { oidc: { ...publicOidc, orcidLinkingEnabled: true } } })
     expect(request.headers().authorization).toBe('Bearer mock-account-token')
+    if (path === '/api/workspaces/my-lab/members') {
+      return route.fulfill({ headers, json: { members: [{ userId: 'ada', role: 'owner' }] } })
+    }
     const response = path === '/api/session'
       ? { userId: 'ada', displayName: 'Ada Researcher', email: 'ada@example.test' }
       : path === '/api/workspaces'
@@ -116,6 +119,10 @@ test('finds owned and shared papers, shows the signed-in identity and opens new-
   await expect(workspaceSelect.locator('option')).toHaveCount(2)
   await expect(workspaceSelect.locator('option[value="my-lab"]')).toHaveCount(1)
   await expect(workspaceSelect.locator('option[value="colleague-lab"]')).toHaveCount(0)
+  await workspaceSelect.selectOption('my-lab')
+  const wizard = page.getByRole('dialog', { name: 'Name the work', exact: true })
+  await expect(wizard.getByText('Only you', { exact: true })).toBeVisible()
+  await expect(wizard.getByRole('checkbox', { name: /Share this project/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Close new draft', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByLabel('Signed-in account', { exact: true })).toBeVisible()
@@ -192,6 +199,8 @@ test('pending authors can take the tour inside their example paper', async ({ pa
   await expect.poll(() => requests).toEqual(['/api/session', '/api/account/identity', '/api/author-profile'])
   const before = [...requests]
   await page.getByRole('link', { name: /Try the example while you wait/ }).click()
+  await expect(page.getByRole('heading', { name: 'Explore this paper' })).toBeVisible()
+  await page.getByRole('button', { name: 'Skip guided tour' }).click()
   await page.getByRole('button', { name: 'Start guided tour' }).click()
   await expect(page.getByRole('heading', { name: 'Explore this paper' })).toBeVisible()
   await page.getByRole('button', { name: 'Skip guided tour' }).click()

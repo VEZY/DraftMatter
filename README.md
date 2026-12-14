@@ -157,7 +157,7 @@ Set the repository Actions variable `DRAFTMATTER_ALPHA_SIGNUP_URL` to point **Re
 
 Choose **Try it** on the home page or **Open complete example** from the project menu to open [the inspectable manuscript](examples/draftmatter-software-paper/README.md).
 
-The article examines two definitions of success in a published reproducibility audit. Read the percentages in the abstract, inspect their Julia source and compare them with the three counts in the CSV. The manuscript includes a figure generated in R, a Python table, a numbered equation, cross-references, a bibliography and a computational appendix. An attributed suggestion and a comment thread show how co-authors can review the interpretation of a result.
+The article shows how DraftMatter connects a manuscript to its data and code using counts from a published reproducibility audit. Select either percentage in the abstract to inspect its Julia source and compare it with the three counts in the CSV. The manuscript includes a figure generated in R, a Python table, a numbered equation, cross-references and a bibliography. An attributed suggestion and a comment thread show how co-authors can review the interpretation of a result.
 
 The browser displays the saved computations. To run the cells yourself, open a trusted working copy in DraftMatter Desktop.
 

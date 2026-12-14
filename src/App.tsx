@@ -1,6 +1,7 @@
 import { createMemoryStorage } from './browserDemo'
 import { citationLabelRuns } from './citation'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
+import { DesktopHandoff, PaperLoading } from './PaperOpening'
 import { AuthorDirectorySearch } from './AuthorDirectory'
 import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { ReviewMargin } from './ReviewMargin'
@@ -682,7 +683,7 @@ format:
 Start writing here.
 `
 
-function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaborationLaunch, desktopProjectLaunch, selectedManuscriptPath, onNavigateHome, initialExperience, startExampleTour = false, startCollaborationOnMount = false, browserDocumentLaunch, onOpenLearn, onOpenAiLearn, onOpenLanguages, onOpenAccountSettings }: AppProps = {}) {
+function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaborationLaunch, desktopProjectLaunch, selectedManuscriptPath, onNavigateHome, initialExperience, startExampleTour = true, startCollaborationOnMount = false, browserDocumentLaunch, onOpenLearn, onOpenAiLearn, onOpenLanguages, onOpenAccountSettings }: AppProps = {}) {
   const collaborationSession = useOptionalCollaborationSession()
   const publicationProfile = usePublicationProfile()
   const publicationProfileRef = useRef(publicationProfile.profile)
@@ -835,7 +836,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const browserAssetScopeRef = useRef(browserAssetScope)
   browserAssetScopeRef.current = browserAssetScope
   const tourFilePanel = useRef<{ open: boolean; files: boolean; git: boolean } | null>(null)
-  const [exampleTourOpen, setExampleTourOpen] = useState(startExampleTour)
+  const [exampleTourOpen, setExampleTourOpen] = useState(false)
   const [builtInProject, setBuiltInProject] = useState<BuiltInExampleId | null>(() =>
     initialExperience === 'browser-new' ? null : savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
   )
@@ -1577,6 +1578,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     if (next) localStorage.setItem(BUILT_IN_PROJECT_KEY, next)
     else localStorage.removeItem(BUILT_IN_PROJECT_KEY)
     setBuiltInProject(next)
+    if (!next) setExampleTourOpen(false)
   }
 
   const replaceManuscriptSource = (next: string) => {
@@ -2409,7 +2411,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const demoInitialSource = useMemo(() => demoMode ? workingReviewSource(inspectableExample.source) : '', [demoMode])
   const demoEdited = demoMode && builtInProject === 'inspectable-paper' && manuscriptSource !== demoInitialSource
   const resultDesktopHref = !desktopHost.available && builtInProject ? exampleDesktopUrl : openInDesktopHref
-  const [desktopHandoffRequested, setDesktopHandoffRequested] = useState(false)
   const setupCells = executableCells.filter(isSetupCell)
   const setupCell = setupCells[0]
   const panelManagedCells = executableCells.filter(isPanelManagedCell).sort((left, right) => (
@@ -4835,15 +4836,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     return true
   }
 
-  const openPortableFile = async (file: File, options: PortableFileOpenOptions = {}) => {
-    if (liveDocumentSwitchBlocked()) return
+  const openPortableFile = async (file: File, options: PortableFileOpenOptions = {}): Promise<boolean> => {
+    if (liveDocumentSwitchBlocked()) return false
     if (!/\.(qmd|md)$/i.test(file.name)) {
       setToast('Choose a Markdown or Quarto manuscript (.md or .qmd)')
-      return
+      return false
     }
     if (file.size > 5 * 1024 * 1024) {
       setToast('Manuscripts larger than 5 MB are not opened')
-      return
+      return false
     }
 
     const source = workingReviewSource(await file.text())
@@ -4851,12 +4852,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const nextName = file.name.replace(/\.(qmd|md)$/i, '')
     const cacheResult = readCitationCache(localStorage, `browser:${file.name}`)
     const executionTracker = await ExecutionFreshnessTracker.create(parsed.executableCells, exampleRuns(options.builtInProject).map(run => run.manifest))
-    if (!await flushDraftBeforeLeave()) return
+    if (!await flushDraftBeforeLeave()) return false
     const previousRevision = draftRevisionRef.current
     await resetKernelSessions()
     if (draftRevisionRef.current !== previousRevision) {
       setToast('The manuscript changed while opening the file. Open it again after finishing your edit.')
-      return
+      return false
     }
     replaceDesktopSession(null)
     setDesktopProject(null)
@@ -4925,14 +4926,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const warnings = parsed.diagnostics.filter((item) => item.level !== 'info').length
     setToast(options.successMessage
       ?? `${warnings ? `Opened ${file.name} · ${warnings} check${warnings === 1 ? '' : 's'} to review` : `Opened ${file.name}`}${recoveryAvailable ? '' : ' · local recovery unavailable'}`)
+    return true
   }
 
-  const openCompleteExample = async () => {
+  const openCompleteExample = async (startTour = true) => {
     if (liveDocumentSwitchBlocked()) return
     if (projectBusy) return
     setProjectBusy(true)
     try {
-      await openPortableFile({
+      const opened = await openPortableFile({
         name: COMPLETE_EXAMPLE_FILENAME,
         size: new TextEncoder().encode(inspectableExample.source).byteLength,
         text: async () => inspectableExample.source,
@@ -4945,6 +4947,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         builtInProject: 'inspectable-paper',
         successMessage: 'Opened the complete example · editable browser copy',
       })
+      if (opened) setExampleTourOpen(startTour)
     } catch (error) {
       setToast(`Could not open the complete example · ${readableError(error)}`)
     } finally {
@@ -4955,7 +4958,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   useEffect(() => {
     if (initialExperience !== 'complete-example' || initialExperienceOpenedRef.current) return
     initialExperienceOpenedRef.current = true
-    void openCompleteExample()
+    // The desktop handoff loads the example only to create or reopen a working copy.
+    const openingCopy = desktopHost.available && new URLSearchParams(location.search).get('copy') === '1'
+    void openCompleteExample(startExampleTour && !openingCopy)
   // This is a one-time route intent; opening the example updates the editor state itself.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialExperience])
@@ -6722,16 +6727,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   if (awaitingDesktopLaunch) {
     if (manuscriptPicker) return manuscriptPicker
-    return <main className="home-route-status">{openProblem
-      ? <section><h1>Could not open manuscript</h1><p role="alert">{openProblem}</p><button onClick={onNavigateHome}>Return to Home</button></section>
-      : <span role="status">Opening manuscript…</span>}</main>
+    if (!openProblem) return <PaperLoading />
+    return <main className="home-route-status"><section><h1>Could not open manuscript</h1><p role="alert">{openProblem}</p><button onClick={onNavigateHome}>Return to Home</button></section></main>
   }
 
   return (
     <>
     {manuscriptPicker}
     <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${decisionTarget ? 'reviewing-decision' : ''} ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
-      {demoMode && <BrowserDemoNotice onStartTour={() => setExampleTourOpen(true)} />}
+      {demoMode && <BrowserDemoNotice onStartTour={exampleTourOpen ? undefined : () => setExampleTourOpen(true)} />}
       <svg className="app-sketch-defs" aria-hidden="true">
         <defs>
           <filter id="app-pencil-wobble" x="-8%" y="-8%" width="116%" height="116%" colorInterpolationFilters="sRGB">
@@ -6834,14 +6838,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         </button>
 
         <div className="topbar-actions">
-          {openInDesktopHref && <div className="desktop-handoff">
-            <a href={openInDesktopHref} onClick={() => setDesktopHandoffRequested(true)}>Open in Desktop</a>
-            {desktopHandoffRequested && <div className="desktop-handoff-help" role="status">
-              <span>Follow your browser’s prompt to open DraftMatter.</span>
-              <a href="https://www.draftmatter.eu/#download" target="_blank" rel="noopener noreferrer">Need the desktop app? Download it</a>
-              <button type="button" onClick={() => setDesktopHandoffRequested(false)}>Dismiss</button>
-            </div>}
-          </div>}
+          {openInDesktopHref && <DesktopHandoff href={openInDesktopHref} />}
           <div className="topbar-primary-workspaces">
             {structuredMode && <button
               data-tooltip={`Code & computation · ${codeWorkspaceState}`} className={`topbar-code-workspace compact-tool ${executionWorkspaceOpen ? 'active' : ''} ${desktopSession ? '' : 'browser-view-only'}`.trim()}
@@ -8617,7 +8614,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         </div>
       )}
 
-      {exampleTourOpen && <ExampleTour browserDemo={demoMode} projectFiles={[...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }]}
+      {exampleTourOpen && <ExampleTour key={browserAssetScope} browserDemo={demoMode} projectFiles={[...completeExampleProjectFiles, { path: 'references.json', content: completeExampleReferences }]}
         manuscript={manuscriptSource} renderPublication={async () => {
         const projection = projectCurrentManuscriptSource(manuscriptSource, draft, structuredMode, 'final')
         if (!projection.ok) throw new Error('Resolve overlapping suggestions before previewing the preprint.')

@@ -1,6 +1,7 @@
 import type { SVGProps } from 'react'
 
 type IconName =
+  | 'desktop' | 'external'
   | 'document' | 'message' | 'book' | 'history' | 'settings' | 'search' | 'chevronDown'
   | 'play' | 'check' | 'x' | 'more' | 'plus' | 'download' | 'code' | 'quote'
   | 'link' | 'image' | 'table' | 'undo' | 'redo' | 'eye' | 'clock' | 'branch'
@@ -8,6 +9,8 @@ type IconName =
   | 'folder' | 'lock' | 'users' | 'focus' | 'info' | 'review' | 'signOut' | 'update'
 
 const paths: Record<IconName, React.ReactNode> = {
+  desktop: <><rect x="2.5" y="3.5" width="19" height="13" rx="2" /><path d="M12 16.5v4M7.5 20.5h9" /></>,
+  external: <><path d="M14 4h6v6M20 4l-10 10M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5" /></>,
   update: <><path d="M20 5v5h-5M4 19v-5h5"/><path d="M4.6 9a8 8 0 0 1 13.2-3L20 9M4 15l2.2 3a8 8 0 0 0 13.2-3"/></>,
   signOut: <><path d="M10 4H5v16h5M9 12h12m-5-5 5 5-5 5"/></>,
   document: <><path d="M6 2.75h8l4 4v14.5H6z"/><path d="M14 2.75v4h4M9 11h6M9 15h6"/></>,
