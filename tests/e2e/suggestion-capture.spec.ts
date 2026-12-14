@@ -37,7 +37,9 @@ async function waitForChangeCount(page: import('@playwright/test').Page, count: 
 }
 
 test('resuming a saved suggestion with rapid multiline typing keeps every letter and the caret in the introduction', async ({ page }) => {
-  await page.goto('/demo')
+  // Exercise every keystroke on the full paper without the onboarding overlay.
+  test.slow()
+  await page.goto('/demo?tour=0')
   await setTrackChanges(page)
   const paragraph = page.locator('.structured-editor-content > p').filter({ hasText: 'Scientific articles are intended to remain accessible' })
   await selectRenderedTextWithMouse(page, paragraph, 'interpret differences between studies.')
