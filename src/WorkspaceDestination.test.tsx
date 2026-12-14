@@ -10,13 +10,78 @@ const client = vi.hoisted(() => ({
 vi.mock('./collaboration/sessionContext', () => ({
   useCollaborationSession: () => ({
     client, serviceUrl: 'https://test.invalid', profile: { userId: 'ada' },
-    workspaces: [{ id: 'equipe-a', name: 'Équipe A', role: 'owner' }, { id: 'manuscript', name: '123', role: 'owner' }],
+    workspaces: [
+      { id: 'equipe-a', name: 'Équipe A', role: 'owner' },
+      { id: 'manuscript', name: '123', role: 'owner' },
+      { id: 'shared', name: 'Shared lab', role: 'editor' },
+    ],
   }),
 }))
 
 afterEach(() => { vi.resetAllMocks() })
 
 describe('private workspace creation', () => {
+  async function existingWorkspace(mode: 'new' | 'sync', workspaceId = 'equipe-a') {
+    ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    let destination: ReturnType<typeof useWorkspaceDestination>
+    function Form() {
+      destination = useWorkspaceDestination(true, 'Second manuscript', mode)
+      return destination.fields(false)
+    }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(<Form />))
+    const select = container.querySelector('select')!
+    await act(async () => { select.value = workspaceId; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    return { container, root, current: () => destination }
+  }
+
+  it.each(['new', 'sync'] as const)('does not ask the sole owner to share with themselves in %s mode', async mode => {
+    client.listMembers.mockResolvedValue([{ userId: 'ada', role: 'owner' }])
+    client.createProject.mockImplementation(async (workspaceId, request) => ({ ...request, workspaceId }))
+    const { container, root, current } = await existingWorkspace(mode)
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Only you')
+    expect(container.querySelector('.workspace-audience.shared, .workspace-consent')).toBeNull()
+    expect(current().ready).toBe(true)
+    await current().createProject('second')
+    expect(client.listMembers).toHaveBeenCalledTimes(2)
+    expect(client.createProject).toHaveBeenCalledWith('equipe-a', { id: 'second', name: 'Second manuscript' })
+    expect(client.createWorkspace).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('stops creation and asks for consent when another member joins a private workspace', async () => {
+    const owner = { userId: 'ada', role: 'owner' }
+    client.listMembers.mockResolvedValueOnce([owner]).mockResolvedValue([owner, { userId: 'sam', role: 'viewer' }])
+    const { container, root, current } = await existingWorkspace('new')
+    expect(current().ready).toBe(true)
+    await act(async () => { await expect(current().createProject()).rejects.toThrow('workspace members changed') })
+    expect(current().ready).toBe(false)
+    expect(client.createProject).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('You, sam')
+    expect(container.querySelector<HTMLInputElement>('.workspace-consent input')?.checked).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  it('does not infer private access from a single member who is not the signed-in owner', async () => {
+    client.listMembers.mockResolvedValue([{ userId: 'sam', role: 'owner' }])
+    const { container, root, current } = await existingWorkspace('new')
+    expect(current().ready).toBe(false)
+    expect(container.textContent).toContain('Could not verify access')
+    expect(container.querySelector('.workspace-consent')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it('still requires confirmation for an editor who cannot list members', async () => {
+    const { container, root, current } = await existingWorkspace('new', 'shared')
+    expect(client.listMembers).not.toHaveBeenCalled()
+    expect(current().ready).toBe(false)
+    expect(container.textContent).toContain('Share this project with Shared lab')
+    await act(async () => container.querySelector<HTMLInputElement>('.workspace-consent input')!.click())
+    expect(current().ready).toBe(true)
+    await act(async () => root.unmount())
+  })
+
   it('syncs privately without typing IDs, even with an existing workspace of the same name', async () => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     let destination: ReturnType<typeof useWorkspaceDestination>

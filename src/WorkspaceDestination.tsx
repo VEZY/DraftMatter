@@ -9,6 +9,10 @@ function membershipKey(members: WorkspaceMembership[]) {
   return JSON.stringify(members.map(({ userId, role }) => [userId, role]).sort())
 }
 
+function includesOwner(members: WorkspaceMembership[], userId?: string) {
+  return Boolean(userId && members?.some(member => member.userId === userId && member.role === 'owner'))
+}
+
 /** A new workspace is always a POST. Only successful responses from this attempt can be resumed. */
 export function useWorkspaceDestination(open: boolean, draftName: string, mode: 'new' | 'sync' = 'new') {
   const sync = mode === 'sync'
@@ -30,7 +34,10 @@ export function useWorkspaceDestination(open: boolean, draftName: string, mode: 
   const suggestedId = sync ? `workspace-${suffix}` : `${portableDraftId(privateName)}-${suffix.slice(0, 8)}`
   const privateId = customId.trim() || suggestedId
   const collision = workspaces.some(({ id }) => id === privateId) && created.current?.id !== privateId
-  const ready = selectedId ? Boolean(workspace && accepted && (members || workspace.role === 'editor'))
+  // Owners can check the whole audience. Editors cannot, so always ask them to confirm.
+  const onlyYou = workspace?.role === 'owner' && members?.length === 1
+  const shared = workspace?.role === 'editor' || (workspace?.role === 'owner' && (members?.length ?? 0) > 1)
+  const ready = selectedId ? onlyYou || (shared && accepted)
     : Boolean(privateName.trim() && !collision && /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/.test(privateId))
 
   useEffect(() => {
@@ -51,7 +58,7 @@ export function useWorkspaceDestination(open: boolean, draftName: string, mode: 
     let cancelled = false
     void client.listMembers(workspace.id).then((list) => {
       if (cancelled) return
-      if (!list?.some(member => member.userId === profile?.userId)) setUnavailable(true)
+      if (!includesOwner(list, profile?.userId)) setUnavailable(true)
       else setMembers(list)
     }).catch(() => { if (!cancelled) setUnavailable(true) })
     return () => { cancelled = true }
@@ -63,7 +70,7 @@ export function useWorkspaceDestination(open: boolean, draftName: string, mode: 
     if (!selectedId) {
       if (created.current?.id === privateId && created.current.name === privateName.trim()) {
         const current = await client.listMembers(privateId)
-        if (current.length !== 1 || current[0].userId !== profile.userId || current[0].role !== 'owner') {
+        if (current.length !== 1 || !includesOwner(current, profile.userId)) {
           throw new Error(sync ? 'This workspace is no longer private. Close and reopen Sync online to start privately.' : 'This workspace is no longer private. Choose a new workspace ID.')
         }
       } else {
@@ -75,7 +82,11 @@ export function useWorkspaceDestination(open: boolean, draftName: string, mode: 
     } else if (members) {
       const current = await client.listMembers(selectedId)
       if (membershipKey(current) !== membershipKey(members)) {
-        setMembers(current)
+        if (includesOwner(current, profile.userId)) setMembers(current)
+        else {
+          setMembers(undefined)
+          setUnavailable(true)
+        }
         setAccepted(false)
         throw new Error('The workspace members changed. Review access again before sharing.')
       }
@@ -97,7 +108,7 @@ export function useWorkspaceDestination(open: boolean, draftName: string, mode: 
     fields: (busy: boolean) => <div className="workspace-destination">
       {(!sync || writable.length > 0 || selectedId) && <label className={sync ? 'sync-access' : undefined}>
         <span>{sync ? 'Access' : 'Workspace'}</span>
-        <select value={selectedId} disabled={busy} onChange={(event) => { setSelectedId(event.target.value); setAccepted(false) }}>
+        <select value={selectedId} disabled={busy} onChange={(event) => { setSelectedId(event.target.value); setMembers(undefined); setAccepted(false) }}>
           <option value="">{sync ? 'Only you' : 'New private workspace'}</option>
           {selectedId && !workspace && <option value={selectedId} disabled>Workspace unavailable</option>}
           {sync ? <optgroup label="Existing workspaces">
@@ -124,17 +135,25 @@ export function useWorkspaceDestination(open: boolean, draftName: string, mode: 
           {collision && <small role="alert">This ID is already in use. <button type="button" disabled={busy} onClick={() => { setCustomId(''); setSuffix(crypto.randomUUID()) }}>Use a new ID</button></small>}
         </details>
       </>}
-      {selectedId && <>
+      {onlyYou && (
+        <div className="workspace-audience" role="status">
+          <strong>Only you</strong>
+          <small>Anyone who joins this workspace later will also see this draft.</small>
+        </div>
+      )}
+      {shared && <>
         <div className="workspace-audience shared" role="status">
-          <strong>{members ? `${members.length} workspace ${members.length === 1 ? 'member' : 'members'}` : 'Shared workspace'}</strong>
+          <strong>{members ? `${members.length} workspace members` : 'Shared workspace'}</strong>
           {members && <small>{members.map(member => member.userId === profile?.userId ? 'You' : member.userId).join(', ')}</small>}
-          {!workspace ? <small>This workspace is unavailable. Choose another workspace.</small>
-            : workspace.role === 'editor' ? <small>Only the owner can see the member list.</small>
-            : !members && <small>{unavailable ? 'Could not verify access. Select the workspace again or choose a private workspace.' : 'Checking members…'}</small>}
+          {workspace?.role === 'editor' && <small>Only the owner can see the member list.</small>}
           <small>Current and future members will see this draft, its comments, suggestions and selected files.</small>
         </div>
-        <label className="workspace-consent"><input type="checkbox" disabled={busy || (!members && workspace?.role !== 'editor')} checked={accepted} onChange={event => setAccepted(event.target.checked)} /><span>Share this project with {workspace?.name}</span></label>
+        <label className="workspace-consent"><input type="checkbox" disabled={busy} checked={accepted} onChange={event => setAccepted(event.target.checked)} /><span>Share this project with {workspace?.name}</span></label>
       </>}
+      {selectedId && !onlyYou && !shared && (
+        <div role="status"><small>{!workspace ? 'This workspace is unavailable. Choose another workspace.'
+          : unavailable ? 'Could not verify access. Select the workspace again or choose a private workspace.' : 'Checking members…'}</small></div>
+      )}
     </div>,
   }
 }
