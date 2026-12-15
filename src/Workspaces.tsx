@@ -1,3 +1,4 @@
+import { PaperActions } from './PaperActions'
 import { useEffect, useRef, useState } from 'react'
 import { AccountMenu } from './AccountSettings'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
@@ -226,6 +227,7 @@ function WorkspaceDetails({ workspace, papers, failed, onOpenDraft }: {
                 <Icon name="document" size={17} />
                 <span>{item.name}<small>{roles[item.role]} on this paper</small></span>
               </button>
+              <PaperActions paper={item}/>
               <button aria-label={'Open ' + item.name} onClick={() => open(item)}>Open <Icon name="arrowRight" size={14}/></button>
             </li>)}</ul>
           </>}

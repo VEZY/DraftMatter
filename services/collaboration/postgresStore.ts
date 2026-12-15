@@ -163,7 +163,7 @@ export class PostgresCollaborationStore implements CollaborationPersistence {
   private async lockProject(client: PoolClient, scope: CollaborationProjectScope) {
     this.key(scope)
     const project = await client.query(
-      'SELECT 1 FROM draftmatter_projects WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL',
+      'SELECT 1 FROM draftmatter_projects WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE',
       [scope.workspaceId, scope.projectId],
     )
     if (!project.rowCount) throw new CollaborationStoreError('not-found', 'The collaboration project was not found.')

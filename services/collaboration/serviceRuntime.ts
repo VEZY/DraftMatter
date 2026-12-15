@@ -1,3 +1,5 @@
+import { restorePaper } from './restorePaper'
+import { PaperLifecycle } from './paperLifecycle'
 import { ZenodoService, zenodoConfig } from './zenodo'
 import { ZenodoUploads } from './zenodoUploads'
 import { accountExport } from './accountExport'
@@ -43,9 +45,10 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
   })
   const webhooks = new SignedEntitlementWebhookProcessor({ pool, secret: config.webhookSecret })
   const fileAuthorization: ProjectAuthorizationService = { authorizeProject: (token, workspaceId, projectId, capability) => workspaces.authorizeProjectFileTransfer(token, workspaceId, projectId, capability) }
+  const storage = new S3ProjectFileStorage(config.objectStorage.bucket, config.objectStorage.client)
   const files = new PostgresProjectFileService({
     pool,
-    storage: new S3ProjectFileStorage(config.objectStorage.bucket, config.objectStorage.client),
+    storage,
     authorization: fileAuthorization,
     objectPrefix: config.objectStorage.prefix,
     totalQuotaBytes: config.projectFilesTotalQuotaBytes,
@@ -71,7 +74,11 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
   }
   const zenodo = zenodoConfig(process.env, config.allowedOrigins)
   const zenodoUploads = new ZenodoUploads(objects, config.objectStorage.prefix)
+  const papers = new PaperLifecycle(pool,workspaces,
+    (workspaceId,projectId) => server?.hocuspocus.closeConnections(workspaceId + ':' + projectId),
+    (workspaceId,projectId) => storage.purge(config.objectStorage.prefix.replace(/^\/+|\/+$/g,'') + '/workspaces/' + workspaceId + '/projects/' + projectId + '/'))
   const api = createCollaborationHttpApi({
+    papers, restorePaper: restorePaper(workspaces,files,persistence),
     zenodo: zenodo && new ZenodoService(pool, zenodo, zenodoUploads),
     workspaces,
     entitlements,
@@ -121,6 +128,7 @@ export function createCollaborationService(config: CollaborationServiceConfig) {
   let uploadTimer: NodeJS.Timeout | undefined
   let uploadCleanup: Promise<void> | undefined
   const sweepUploads = () => {
+    void papers.retry().catch(() => process.stderr.write('Paper cleanup retry failed.\n'))
     if (uploadCleanup) return
     uploadCleanup = zenodoUploads.cleanup(pool).catch(() => {
       process.stderr.write('Temporary Zenodo archive cleanup failed. The worker will retry.\n')

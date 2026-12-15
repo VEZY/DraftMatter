@@ -1,3 +1,4 @@
+import { PaperActions } from './PaperActions'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AccountMenu } from './AccountSettings'
 import { discardInterruptedEdit, interruptedEditsFor } from './collaboration/interruptedEdits'
@@ -66,7 +67,7 @@ function DraftRow({
   onOpen: () => void
 }) {
   return (
-    <button className="home-draft-row" onClick={onOpen}>
+    <div className="paper-list-row"><button className="home-draft-row" onClick={onOpen}>
       <span className="home-draft-icon"><Icon name="document" size={18} /></span>
       <span className="home-draft-copy">
         <strong>{draft.name}</strong>
@@ -75,7 +76,7 @@ function DraftRow({
       </span>
       <span className={`home-role home-role-${draft.role}`}>{roleLabel(draft.role)}</span>
       <Icon name="arrowRight" size={16} />
-    </button>
+    </button><PaperActions paper={draft}/></div>
   )
 }
 
@@ -440,6 +441,7 @@ function Catalogue({
           <div><span className="home-kicker">Your research workspace</span><h1>Drafts</h1><p>Every manuscript you can access, across all of your workspaces.</p><p className="home-signed-in-note" aria-label="Signed-in account">Signed in as <strong>{session.profile?.email ?? accountName}</strong>.</p></div>
           <div className="home-app-heading-actions">
             {!desktopHost.available && <a href="/demo" target="_blank" rel="noopener"><Icon name="spark" size={16} />Try the demo</a>}
+            <PaperActions />
             <button className="home-primary" onClick={onNewDraft}><Icon name="plus" size={16} />New draft</button>
             <DesktopDownloadLink />
           </div>

@@ -1,3 +1,4 @@
+import { type PaperLifecycle, publishedPaper } from './paperLifecycle'
 import type { ZenodoService } from './zenodo'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -10,6 +11,11 @@ import { WorkspaceAccessError, type ProjectAuthorizationService } from '../../sr
 import { PROJECT_FILE_CHUNK_BYTES } from '../../src/collaboration/projectFiles'
 import { ProjectFileError, type PostgresProjectFileService } from './projectFiles'
 import { IDENTITY_ADMISSION_PATH, type IdentityAdmission } from './identityAdmission'
+
+const paperTransfer = (method: string | undefined, pathname: string) =>
+    (pathname === '/api/paper-import' && (method === 'POST' || method === 'GET')) ||
+    (method === 'GET' && /^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/archive$/.test(pathname)) ||
+    (method === 'POST' && /^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/lifecycle$/.test(pathname))
 
 type WorkspaceApi = Pick<PostgresWorkspaceService,
   'getCurrentIdentity' | 'createWorkspace' | 'listWorkspaces' | 'createProject' | 'getProject' | 'listProjects'
@@ -39,7 +45,9 @@ export interface CollaborationHttpApiOptions {
   identitySecurity?: { requiredAlphaRole: string | null; emailVerificationRequired: boolean }
   maxBodyBytes?: number
   files?: Pick<PostgresProjectFileService, 'list' | 'begin' | 'getUpload' | 'putPart' | 'complete' | 'cancel' | 'readPart' | 'deleteVersion'> & Partial<Pick<PostgresProjectFileService, 'readPreview'>>
-  accountArchive?: (token: string) => Promise<ReadableStream<Uint8Array>>
+  restorePaper?: ReturnType<typeof import('./restorePaper').restorePaper>
+  papers?: PaperLifecycle
+  accountArchive?: (token: string, scope?: {workspaceId:string;projectId:string}) => Promise<ReadableStream<Uint8Array>>
   accountErasureEnabled?: boolean
   fileAuthorization?: ProjectAuthorizationService
   maintenanceMetrics?: () => MaintenanceMetrics
@@ -368,6 +376,20 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
       }
       const token = bearer(request)
 
+      if (options.restorePaper && request.method === 'POST' && url.pathname === '/api/paper-import')
+        return json(201, await options.restorePaper(token,await body(request,maximum)),headers)
+      if (options.papers && request.method === 'GET' && url.pathname === '/api/paper-archives')
+        return json(200, await options.papers.archives(token), headers)
+      if (options.papers && request.method === 'GET' && url.pathname === '/api/paper-import') {
+        await options.workspaces.getCurrentIdentity(token,'write')
+        const paper = await publishedPaper(url.searchParams.get('doi') ?? '')
+        headers.set('content-type','application/zip')
+        headers.set('cache-control','no-store')
+        headers.set('x-paper-doi',paper.doi)
+        headers.set('x-paper-digest',paper.digest)
+        headers.append('access-control-expose-headers','x-paper-doi, x-paper-digest')
+        return new Response(paper.bytes,{headers})
+      }
       if (parts.slice(0,3).join('/') === 'api/account/zenodo' && options.workspaces.accountIdentity) {
         const service = options.zenodo
         const publishing = url.pathname === '/api/account/zenodo/publish' && request.method === 'POST'
@@ -459,6 +481,19 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
         return json(200, await options.workspaces.cancelWorkspaceDeletion(token, workspaceId), headers)
       }
       if (parts[3] === 'projects') {
+        if (parts.length === 6 && options.papers) {
+          if (parts[5] === 'revision' && request.method === 'GET')
+            return json(200, await options.papers.revision(token,workspaceId,parts[4]),headers)
+          if (parts[5] === 'lifecycle' && request.method === 'POST') {
+            await options.papers.change(token, workspaceId, parts[4], await body(request,maximum))
+            return json(200,{ok:true},headers)
+          }
+          if (parts[5] === 'archive' && request.method === 'GET' && options.accountArchive) {
+            headers.set('content-type','application/x-ndjson')
+            headers.set('cache-control','no-store')
+            return new Response(await options.accountArchive(token,{workspaceId,projectId:parts[4]}),{headers})
+          }
+        }
         if (request.method === 'GET' && parts.length === 4) return json(200, { projects: await options.workspaces.listProjects(token, workspaceId) }, headers)
         if (request.method === 'POST' && parts.length === 4) return json(201, await options.workspaces.createProject(token, workspaceId, await body(request, maximum)), headers)
         if (request.method === 'GET' && parts.length === 5) return json(200, await options.workspaces.getProject(token, workspaceId, parts[4]), headers)
@@ -632,6 +667,7 @@ export function createCollaborationHttpApi(options: CollaborationHttpApiOptions)
   const authorizeBinaryRequest = async (request: Request) => {
     const origin = request.headers.get('origin')?.replace(/\/$/, '')
     if (origin && !allowedOrigins.has(origin)) throw new CollaborationHttpError(403, 'origin-forbidden', 'This browser origin is not allowed.')
+    if (paperTransfer(request.method,new URL(request.url).pathname)) return options.workspaces.getCurrentIdentity(bearer(request))
     if (request.method === 'GET' && pathParts(new URL(request.url).pathname).join('/') === 'api/account/archive'
       && options.accountArchive && options.workspaces.accountIdentity) return options.workspaces.accountIdentity(bearer(request))
     if (request.method === 'POST' && new URL(request.url).pathname === '/api/account/zenodo/publish') {
@@ -818,7 +854,7 @@ export async function handleNodeHttpRequest(
     }
     const route = binaryRoute(request.method ?? 'GET', pathParts(new URL(webRequest.url).pathname))
     const publishing = request.method === 'POST' && pathname === '/api/account/zenodo/publish'
-    const archive = request.method === 'GET' && pathParts(pathname).join('/') === 'api/account/archive'
+    const archive = paperTransfer(request.method,pathname) || (request.method === 'GET' && pathParts(pathname).join('/') === 'api/account/archive')
     if (route || publishing || archive) {
       const timeoutMs = options.filePartTimeoutMs ?? 120_000
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new CollaborationHttpError(500, 'invalid-timeout', 'The transfer deadline is not configured correctly.')

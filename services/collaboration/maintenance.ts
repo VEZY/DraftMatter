@@ -118,7 +118,8 @@ export class CollaborationMaintenanceCoordinator {
        FROM draftmatter_collaboration_projects cp
        JOIN draftmatter_workspace_policies p ON p.workspace_id = cp.workspace_id
        JOIN draftmatter_workspaces w ON w.id = cp.workspace_id
-       WHERE w.deleted_at IS NULL
+       JOIN draftmatter_projects paper ON paper.workspace_id=cp.workspace_id AND paper.id=cp.project_id
+       WHERE w.deleted_at IS NULL AND paper.deleted_at IS NULL
        ORDER BY cp.workspace_id, cp.project_id`,
     )
     return result.rows

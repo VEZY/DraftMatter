@@ -774,3 +774,53 @@ test('browses workspaces and checks effective paper access from Home and the acc
   await page.getByRole('button', { name: 'Open Forest canopy recovery' }).click()
   await expect(page).toHaveURL(/workspace\/canopy\/project\/forest$/)
 })
+
+test('downloads a working archive without opening the editor and requires the exact title to erase the online copy', async ({page})=>{
+  const Y = await import('yjs')
+  const { CollaborativeDocument } = await import('../../src/sharedEditor/collaboration')
+  const doc = CollaborativeDocument.fromPortableSource('# Private study\n\nField notes.\n')
+  const archive = [
+    {type:'project',revision:'v1',heads:[]},
+    {type:'update',sequence:'1',base64:Buffer.from(Y.encodeStateAsUpdate(doc.doc)).toString('base64')},
+    {type:'complete'},
+  ].map(row=>JSON.stringify(row)).join('\n')
+  doc.destroy()
+  await mockPrivateCatalogue(page,()=> 'alice')
+  const calls:unknown[]=[]
+  await page.route(serviceUrl+'/api/workspaces/alice/projects/private-paper/**',route=>{
+    if (route.request().method()==='OPTIONS') return route.fulfill({status:204,headers:cors})
+    if (route.request().url().endsWith('/archive')) return route.fulfill({headers:cors,body:archive})
+    if (route.request().url().endsWith('/revision')) return route.fulfill({headers:cors,json:{revision:'v1'}})
+    calls.push(route.request().postDataJSON())
+    return route.fulfill({headers:cors,json:{ok:true}})
+  })
+  const manage = page.getByLabel('My drafts').getByRole('button',{name:'Manage paper'})
+  await manage.click()
+  const modal = page.getByRole('dialog')
+  const downloading = page.waitForEvent('download')
+  await modal.getByText('Download private ZIP').click()
+  const zip = await downloading
+  expect(zip.suggestedFilename()).toBe('private-paper-backup.zip')
+  const bytes = await (await import('node:fs/promises')).readFile(await zip.path())
+  expect(bytes.includes(Buffer.from('Field notes.'))).toBe(true)
+  expect(bytes.includes(Buffer.from('history.ndjson'))).toBe(true)
+  await modal.getByText('Delete online copy…').click()
+  await modal.getByRole('checkbox').check()
+  const confirm = modal.getByRole('button',{name:'Delete permanently',exact:true})
+  const field = modal.getByRole('textbox')
+  await field.fill(title.toLowerCase())
+  await expect(confirm).toBeDisabled()
+  await field.fill(title)
+  await expect(confirm).toBeEnabled()
+  await page.keyboard.press('Escape')
+  expect(calls).toHaveLength(0)
+  await manage.click()
+  await modal.getByText('Delete permanently…').click()
+  await expect(field).toBeEmpty()
+  await field.fill(title)
+  await expect(confirm).toBeDisabled()
+  await modal.getByRole('checkbox').check()
+  await confirm.click()
+  await expect(modal).toContainText('Online paper deleted')
+  expect(calls).toEqual([{action:'delete',title,revision:'v1'}])
+})

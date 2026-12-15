@@ -473,7 +473,7 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
     })
   }
 
-  async getCurrentIdentity(token: string, category: 'read' | 'files' = 'read'): Promise<CollaborationSessionProfile> {
+  async getCurrentIdentity(token: string, category: 'read' | 'files' | 'write' = 'read'): Promise<CollaborationSessionProfile> {
     const identity = await this.authenticate(token, category)
     return {
       userId: identity.userId,
@@ -686,6 +686,9 @@ export class PostgresWorkspaceService implements ProjectAuthorizationService {
           'INSERT INTO draftmatter_projects(workspace_id, id, name, created_at) VALUES ($1, $2, $3, $4)',
           [workspaceId, id, name, createdAt],
         )
+        // Check after INSERT so concurrent retirement of the old ID is visible.
+        if ((await client.query('SELECT 1 FROM draftmatter_paper_archives WHERE workspace_id=$1 AND project_id=$2', [workspaceId,id])).rowCount)
+          throw new WorkspaceAccessError('invalid-request', 'This paper ID is retired. Choose a new identifier.')
         await this.audit(client, workspaceId, identity.userId, 'project.created', id)
         return { id, workspaceId, name, createdAt, role: membership.role }
       })

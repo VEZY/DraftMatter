@@ -1,0 +1,113 @@
+.paper-list-row {
+  display: flex;
+  align-items: center;
+  background: white;
+  padding-right: 10px;
+}
+.paper-list-row + .paper-list-row {
+  border-top: 1px solid var(--home-line);
+}
+.paper-list-row .home-draft-row {
+  min-width: 0;
+  flex: 1;
+}
+button.paper-more {
+  color: #415b4c;
+  background: transparent;
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  box-shadow: none;
+  border-radius: 8px;
+  letter-spacing: 1px;
+}
+button.paper-more:hover {
+  background: #ebf3ee;
+}
+dialog.paper-actions {
+  width: min(440px, 94vw);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 24px;
+  color: #26382d;
+  border: 1px solid #d6ded9;
+  border-radius: 16px;
+  box-shadow: 0 12px 64px #16281726;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: 14px/1.5 system-ui;
+}
+.paper-actions::backdrop {
+  background: #14231c55;
+}
+.paper-actions h2 {
+  font:
+    600 25px Georgia,
+    serif;
+  margin: 0 0 12px;
+}
+.paper-actions fieldset {
+  display: grid;
+  border: 0;
+  padding: 0;
+  margin: 14px 0;
+  gap: 12px;
+  min-width: 0;
+}
+.paper-actions small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: #56655c;
+  margin-top: 3px;
+}
+.paper-actions button,
+.paper-actions input:not([type='checkbox']) {
+  border: 1px solid #ced8d0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  box-shadow: none;
+  text-align: left;
+  height: auto;
+  white-space: normal;
+  display: block;
+}
+.paper-actions button {
+  font-weight: 600;
+}
+.paper-actions button:enabled:hover {
+  background: #eff5f1;
+}
+.paper-actions input:not([type='checkbox']) {
+  width: 100%;
+  margin-top: 6px;
+}
+.paper-actions .danger,
+.paper-actions [role='alert'] {
+  color: #9e342c;
+}
+.paper-actions .primary,
+.paper-actions .remove {
+  background: #365d48;
+  color: white;
+  text-align: center;
+  border-color: transparent;
+}
+.paper-actions .remove {
+  background: #a83629;
+}
+.paper-actions :is(.primary, .remove):enabled:hover {
+  background: #21392c;
+}
+.paper-actions .remove:enabled:hover {
+  background: #89241b;
+}
+.paper-actions button:disabled {
+  opacity: 0.5;
+}
+.paper-actions summary {
+  cursor: pointer;
+}
