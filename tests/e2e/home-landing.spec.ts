@@ -29,7 +29,8 @@ test.describe('signed-out Home landing experience', () => {
     await expect(demo).toBeInViewport()
     await expect(navigation.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
     await expect(navigation.getByRole('link', { name: 'Download desktop app' })).toBeHidden()
-    await expect(page.locator('.website-example-calculation code')).toBeInViewport()
+    await expect(page.getByText('A collaborative editor for scientific papers')).toBeInViewport()
+    await expect(page.locator('.home-hero-summary')).toBeInViewport({ ratio: 1 })
     await expect(page.getByRole('button', { name: 'Take the guided tour' })).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
     const mobileScreenshot = test.info().outputPath('website-mobile-entry.png')
@@ -38,6 +39,24 @@ test.describe('signed-out Home landing experience', () => {
   })
 
   for (const width of [390, 1280]) {
+    test(`traces the example result and restores the reading position at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto('/')
+      const paper = page.getByRole('region', { name: 'Scrollable rendered example paper' })
+      const detail = paper.locator('.website-result-detail')
+      await expect(detail).toHaveCount(0)
+      await paper.evaluate(element => { element.scrollTop = 90 })
+      await page.getByRole('button', { name: 'Inspect a result', expanded: false }).click()
+      await expect(paper.locator('.home-demo-abstract p mark')).toHaveText('31.4%')
+      await expect(paper.locator('.home-demo-abstract p mark')).toBeInViewport()
+      await expect(detail).toContainText('data/outcomes.csv')
+      await expect(detail.locator('code')).toHaveText('11 ÷ 35 × 100 ≈ 31.4%')
+      await expect(detail).toBeInViewport({ ratio: 1 })
+      await page.getByRole('button', { name: 'Close calculation', expanded: true }).click()
+      await expect(detail).toHaveCount(0)
+      await expect(paper).toHaveJSProperty('scrollTop', 90)
+    })
+
     test(`checks the website including preview contrast at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 })
       await page.goto('/')
@@ -192,9 +211,9 @@ test.describe('signed-out Home landing experience', () => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
 
-    await expect(page.getByText('A calm workspace for rigorous research', { exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your paper should be as reproducible as your research.')
-    await expect(page.getByText('Research writing, with the missing pieces built in.', { exact: true })).toBeVisible()
+    await expect(page.getByText('A collaborative editor for scientific papers', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Write papers with reproducible results.')
+    await expect(page.getByText(/Co-authors and reviewers can check the calculations as they read/)).toBeVisible()
     await expect(page.getByRole('heading', { level: 2, name: 'AI integration, on your terms' })).toBeVisible()
     await expect(page.getByRole('link', { name: /Sign in or create an account/ }).first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'Take the guided tour' })).toBeVisible()

@@ -7392,27 +7392,6 @@
   font-size: .875rem;
   color: var(--website-accent);
 }
-.website-example-calculation {
-  margin: 1.15rem 0 0;
-  padding-left: 1rem;
-  border-left: 2px solid #99b29e;
-  max-width: 47ch;
-  font-size: .9375rem;
-  line-height: 1.55;
-  color: var(--preview-secondary);
-}
-.website-example-calculation code {
-  display: block;
-  margin-top: .35rem;
-  font: 500 1rem/1.5 ui-monospace, monospace;
-  color: var(--home-ink);
-}
-.website-example-calculation strong {
-  color: var(--website-accent);
-  background: #e3ecdf;
-  border-radius: 4px;
-  padding: .12em .3em;
-}
 .website .home-workspace-demo [data-preview-feature] { opacity: 1; }
 .website .home-demo-outline > span,
 .website .home-demo-outline li:not(.is-current),
@@ -7456,7 +7435,6 @@
   .website .home-hero-layout { gap: 1.25rem; }
   .website .website-hero { padding: 1.5rem 0 2.5rem; }
   .website .website-hero h1 { font-size: clamp(2rem, 9.5vw, 2.875rem); }
-  .website .website-hero :is(.home-hero-support, .home-hero-proof) { display: none; }
   .website .website-hero .home-hero-actions { gap: .75rem; margin-top: 1.125rem; }
   .website .website-hero .home-hero-actions > :is(a, button) { flex: 0 0 auto; justify-content: center; }
   .website .home-hero-product-preview.home-demo-paper { padding: 1.5rem 1.125rem 3rem; }

@@ -100,7 +100,7 @@ describe('DraftMatter desktop home', () => {
     expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Register')).toBe(false)
     expect(container.querySelector('input[placeholder="Search papers on this computer"]')).not.toBeNull()
     expect(container.querySelector('.home-showcase')).toBeNull()
-    expect(container.textContent).not.toContain('Your paper should be as reproducible as your research.')
+    expect(container.querySelector('.website-hero')).toBeNull()
     expect([...container.querySelectorAll('footer .legal-links a')].map((link) => link.textContent)).toEqual(['Legal notice', 'Privacy policy', 'Terms of use'])
     expect(container.textContent).toContain('Pre-production: data loss is possible. Keep independent backups of your work outside DraftMatter.')
   })

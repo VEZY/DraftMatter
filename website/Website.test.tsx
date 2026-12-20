@@ -47,9 +47,10 @@ describe('DraftMatter website', () => {
   it('preserves the paper-led product story and interactive guided preview', async () => {
     await act(async () => root.render(<Website />))
 
-    expect(container.querySelector('h1')?.textContent).toBe('Your paper should be as reproducible as your research.')
-    expect(container.textContent).toContain('Research writing, with the missing pieces built in.')
-    expect(container.querySelector('.website-example-calculation code')?.textContent).toBe('11 ÷ 35 × 100 ≈ 31.4%')
+    expect(container.querySelector('h1')?.textContent).toBe('Write papers with reproducible results.')
+    expect(container.querySelector('.home-kicker')?.textContent).toBe('A collaborative editor for scientific papers')
+    expect(container.querySelector('.home-hero-summary')?.textContent).toContain('link numbers, tables and figures to the data and code')
+    expect(container.querySelector('.website-result-detail')).toBeNull()
     expect(container.querySelector('.home-hero-manuscript-scroll')).not.toBeNull()
     expect(container.querySelectorAll('.home-showcase-tabs [role="tab"]')).toHaveLength(6)
     expect(container.textContent).toContain('The paper remains yours.')
@@ -179,7 +180,7 @@ describe('DraftMatter website', () => {
       window.history.replaceState({}, '', '/DraftMatter/#top')
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     })
-    expect(container.querySelector('h1')?.textContent).toContain('Your paper should be')
+    expect(container.querySelector('h1#website-title')).not.toBeNull()
   })
 
   it('shows the pre-production backup responsibilities in the public website terms', async () => {
@@ -228,6 +229,6 @@ describe('DraftMatter website', () => {
     window.history.replaceState({}, '', '/DraftMatter/#legal/untrusted')
     await act(async () => root.render(<Website />))
     expect(container.querySelector('.legal-page')).toBeNull()
-    expect(container.querySelector('h1')?.textContent).toContain('Your paper should be')
+    expect(container.querySelector('h1#website-title')).not.toBeNull()
   })
 })

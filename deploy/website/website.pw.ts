@@ -38,7 +38,7 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await page.screenshot({ path: testInfo.outputPath(`desktop-downloads-${width}.png`), fullPage: true })
     await page.goBack()
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
+    await expect(page.locator('h1#website-title')).toBeVisible()
   })
 
   test(`serves the root-domain build and legal pages at ${width}px`, async ({ page }, testInfo) => {
@@ -49,7 +49,7 @@ for (const width of [1280, 390]) {
       if (response.url().startsWith('http://127.0.0.1:4186/') && response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`)
     })
     await page.goto('/')
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
+    await expect(page.locator('h1#website-title')).toBeVisible()
     const example = page.getByRole('link', { name: 'Try now', exact: true })
     await expect(example).toHaveCount(1)
     await expect(example).toHaveAttribute('href', 'https://app.draftmatter.eu/demo')
@@ -82,7 +82,7 @@ for (const width of [1280, 390]) {
       await expect(page.locator('article')).not.toContainText(/Docker|PostgreSQL|\bS3\b|Keycloak|\bVPS\b/i)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       await page.getByRole('button', { name: 'Back', exact: true }).click()
-      await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
+      await expect(page.locator('h1#website-title')).toBeVisible()
     }
     expect(errors).toEqual([])
     await page.screenshot({ path: testInfo.outputPath(`website-${width}.png`), fullPage: true })

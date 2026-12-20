@@ -1,12 +1,20 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Icon } from './Icon'
 import { parsePublicationMetadata } from './publicationMetadata'
 import exampleManuscript from '../examples/draftmatter-software-paper/paper.qmd?raw'
 import outcomeFigure from '../examples/draftmatter-software-paper/figures/reproduction.svg'
+import outcomes from '../examples/draftmatter-software-paper/data/outcomes.csv?raw'
 import references from '../examples/draftmatter-software-paper/references.json'
 
 const auditReference = references.find(reference => reference.id === 'hardwicke2018')!
 const exampleTitle = parsePublicationMetadata(exampleManuscript).title
+const counts = outcomes.trim().split(/\r?\n/).slice(1).map(row => {
+  const [outcome, count] = row.split(',')
+  return { outcome, count: Number(count) }
+})
+const unaided = counts.find(row => row.outcome === 'unaided')!.count
+const total = counts.reduce((sum, row) => sum + row.count, 0)
+const unaidedRate = `${(100 * unaided / total).toFixed(1)}%`
 
 export type HomeShowcaseFeatureId = 'writing' | 'results' | 'ai' | 'citations' | 'review' | 'checks'
 type HomeDemoSource = 'figure' | 'table'
@@ -208,7 +216,7 @@ function DemoComment({ highlighted = false }: { highlighted?: boolean }) {
   )
 }
 
-function DemoArticleOpening({ showCaret = true }: { showCaret?: boolean }) {
+function DemoArticleOpening({ showCaret = true, inspectResult = false }: { showCaret?: boolean; inspectResult?: boolean }) {
   return (
     <>
       <header className="is-preview-active" data-preview-feature="writing">
@@ -231,8 +239,20 @@ function DemoArticleOpening({ showCaret = true }: { showCaret?: boolean }) {
           <small>01</small><h4>Abstract</h4>
         </div>
         <p>
-          Reproducing a published result can be difficult even for its authors. In an editable DraftMatter manuscript, we trace two percentages to an audit of 35 articles. Analysts reproduced all target results in 31.4% of the articles independently and in 62.9% when author assistance counted.
+          We illustrate how DraftMatter links a result to its calculation using counts published by Hardwicke et al. (2018).
+          In their audit of {total} articles, the team reproduced all target results
+          in {inspectResult ? <mark>{unaidedRate}</mark> : unaidedRate} of cases without help from the authors.
         </p>
+        {inspectResult && (
+          <div className="website-result-detail">
+            <strong><Icon name="table" size={15} />data/outcomes.csv</strong>
+            <dl>
+              <div><dt>Reproduced without help</dt><dd>{unaided}</dd></div>
+              <div><dt>All articles assessed</dt><dd>{total}</dd></div>
+            </dl>
+            <code>{unaided} ÷ {total} × 100 ≈ <mark>{unaidedRate}</mark></code>
+          </div>
+        )}
         <p className="home-demo-keywords"><strong>Keywords</strong> computational reproducibility · open data · peer review</p>
       </section>
       <section className="home-demo-introduction is-preview-active" data-preview-feature="writing">
@@ -457,10 +477,10 @@ function DemoResultsPaper({
   )
 }
 
-function DemoFullPaper() {
+function DemoFullPaper({ inspectResult }: { inspectResult: boolean }) {
   return (
     <div className="home-demo-full-paper">
-      <DemoArticleOpening showCaret={false} />
+      <DemoArticleOpening showCaret={false} inspectResult={inspectResult} />
       <DemoMethodsSection />
       <DemoResultsPaper interactive={false} />
       <DemoDiscussionSection />
@@ -472,6 +492,21 @@ function DemoFullPaper() {
 export function HomeHeroPreview() {
   const paper = useRef<HTMLElement | null>(null)
   const [showScrollCue, setShowScrollCue] = useState(true)
+  const [inspectResult, setInspectResult] = useState(false)
+  const readingPosition = useRef(0)
+
+  useLayoutEffect(() => {
+    const preview = paper.current
+    if (!preview) return
+    if (!inspectResult) {
+      preview.scrollTop = readingPosition.current
+      return
+    }
+    const abstract = preview.querySelector('.home-demo-abstract')
+    if (!abstract) return
+    preview.scrollTop += abstract.getBoundingClientRect().top - preview.getBoundingClientRect().top
+    preview.closest('.home-hero-preview')?.scrollIntoView({ block: 'nearest' })
+  }, [inspectResult])
 
   useEffect(() => {
     const preview = paper.current
@@ -497,6 +532,16 @@ export function HomeHeroPreview() {
 
   return (
     <div className="home-hero-preview" role="group" aria-label="Rendered complete example paper">
+      <div className="website-paper-toolbar">
+        <span><Icon name="document" size={16} />Example paper</span>
+        <button type="button" aria-expanded={inspectResult} onClick={() => {
+          if (!inspectResult) readingPosition.current = paper.current?.scrollTop ?? 0
+          setInspectResult(!inspectResult)
+        }}>
+          <Icon name={inspectResult ? 'close' : 'code'} size={16} />
+          {inspectResult ? 'Close calculation' : 'Inspect a result'}
+        </button>
+      </div>
       <article
         ref={paper}
         className="home-hero-product-preview home-demo-paper home-hero-manuscript-scroll"
@@ -506,7 +551,7 @@ export function HomeHeroPreview() {
         tabIndex={0}
       >
         <div className="home-demo-paper-view" data-document-view="complete-paper">
-          <DemoFullPaper />
+          <DemoFullPaper inspectResult={inspectResult} />
         </div>
       </article>
       {showScrollCue && (

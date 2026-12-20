@@ -182,7 +182,7 @@ describe('DraftMatter application entry', () => {
     expect(container.querySelector('footer a[href="/legal/confidentialite"]')).not.toBeNull()
     expect(container.querySelector('footer a[href="/legal/conditions-utilisation"]')).not.toBeNull()
     expect(container.querySelector('.home-showcase')).toBeNull()
-    expect(container.textContent).not.toContain('Your paper should be as reproducible as your research.')
+    expect(container.querySelector('.website-hero')).toBeNull()
     await act(async () => container.querySelector<HTMLAnchorElement>('footer a[href="/legal/conditions-utilisation"]')!.click())
     expect(window.location.pathname).toBe('/legal/conditions-utilisation')
     expect(container.querySelector('h1')?.textContent).toBe('Terms of use')
@@ -488,7 +488,7 @@ describe('DraftMatter application entry', () => {
     expect(container.textContent).toContain('Canopy recovery paper')
     expect(container.textContent).toContain('New draft')
     expect(container.querySelector('.home-showcase')).toBeNull()
-    expect(container.textContent).not.toContain('Your paper should be as reproducible as your research.')
+    expect(container.querySelector('.website-hero')).toBeNull()
 
     expect(container.querySelector('footer a[href="/legal/confidentialite"]')).not.toBeNull()
 

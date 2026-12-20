@@ -52,13 +52,12 @@ export function Website() {
       <section className="home-hero website-hero" aria-labelledby="website-title">
         <div className="home-hero-layout">
           <div className="home-hero-copy">
-            <span className="home-kicker">A calm workspace for rigorous research</span>
-            <h1 id="website-title">Your paper should be as <span>reproducible</span> as your research.</h1>
-            <p className="home-hero-support">Research writing, with the missing pieces built in.</p>
-            <figure className="website-example-calculation">
-              <figcaption>In the example paper, analysts reproduced the results of 11 of 35 articles without help from the authors.</figcaption>
-              <code>11 ÷ 35 × 100 ≈ <strong>{(11 / 35 * 100).toFixed(1)}%</strong></code>
-            </figure>
+            <span className="home-kicker">A collaborative editor for scientific papers</span>
+            <h1 id="website-title">Write papers with <span>reproducible results.</span></h1>
+            <p className="home-hero-summary">
+              In DraftMatter, you can link numbers, tables and figures to the data and code that produced them.
+              Co-authors and reviewers can check the calculations as they read.
+            </p>
             <div className="home-hero-actions">
               <a className="home-primary website-alpha-primary" href={exampleUrl}><Icon name="spark" size={16} />Try now</a>
               <button className="home-preview-action" onClick={() => scrollTo('home-showcase')}>
@@ -66,13 +65,7 @@ export function Website() {
                 <Icon name="arrowRight" size={17} />
               </button>
             </div>
-            <p className="website-example-note">Try the example without an account. Your edits disappear when you reload or close this tab.</p>
-            <ul className="home-hero-proof" aria-label="DraftMatter principles">
-              <li><Icon name="check" size={13} />Portable manuscript</li>
-              <li><Icon name="check" size={13} />Local computation</li>
-              <li><Icon name="check" size={13} />Reviews inside Markdown</li>
-              <li><Icon name="check" size={13} />AI integration, on your terms</li>
-            </ul>
+            <p className="website-example-note">Try the example without an account. Edits disappear when you reload or close this tab.</p>
           </div>
           <HomeHeroPreview />
         </div>

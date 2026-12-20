@@ -9,7 +9,7 @@ test('opens bookmarked downloads under the Pages prefix when GitHub is unavailab
   await expect(page.getByRole('link', { name: 'GitHub Releases' })).toHaveAttribute('href', 'https://github.com/VEZY/DraftMatter/releases')
   await page.getByRole('link', { name: 'DraftMatter website home' }).click()
   await expect(page).toHaveURL(/\/DraftMatter\/#top$/)
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
+  await expect(page.locator('h1#website-title')).toBeVisible()
 })
 
 test('keeps legal links on the website base path and supports bookmarks', async ({ page }) => {
@@ -29,7 +29,7 @@ test('keeps legal links on the website base path and supports bookmarks', async 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Privacy policy')
   await expect(page.getByRole('heading', { level: 1 })).toBeInViewport()
   await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Your paper should be')
+  await expect(page.locator('h1#website-title')).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 })).toBeInViewport()
 })
 
