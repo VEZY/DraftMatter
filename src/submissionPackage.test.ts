@@ -54,6 +54,11 @@ const options = {
 }
 
 describe('journal submission package', () => {
+  it('uses the explicit Pandoc image description in submission metadata', () => {
+    const manuscript = source.replace('![Canopy response](figures/canopy.svg)', '![**Caption** [A]](figures/canopy.svg){#fig-data width=100% alt="Canopy profile"}')
+    expect(analyzeSubmission(manuscript, [citation], options).figures[0]).toMatchObject({ alt: 'Canopy profile', source: 'figures/canopy.svg' })
+  })
+
   it('collects escaped figure alt text and spaced image paths for submission packaging', () => {
     const manuscript = source.replace('![Canopy response](figures/canopy.svg)', '![Canopy \\[A\\]](<figures/canopy (A).svg> "A \\"quoted\\" title")')
     expect(submissionProjectAssetPaths(manuscript)).toEqual(['figures/canopy (A).svg'])

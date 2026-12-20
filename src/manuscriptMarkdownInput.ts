@@ -91,8 +91,10 @@ export function markdownImageOnEnter(state: EditorState, id: (kind: string) => s
 
   const figure = parseStructuredManuscript(text).document.firstChild
   if (figure?.type !== nodes.figure || !figure.firstChild) return
-  const replacement = nodes.figure.createChecked({ id: id('figure') },
-    nodes.image.createChecked({ ...figure.firstChild.attrs, id: id('image') }))
+  const imageId = id('image')
+  const children = [nodes.image.createChecked({ ...figure.firstChild.attrs, id: imageId })]
+  if (figure.childCount > 1) children.push(nodes.caption.createChecked({ id: `${imageId}-caption` }, figure.child(1).content))
+  const replacement = nodes.figure.createChecked({ id: id('figure') }, children)
   const paragraph = nodes.paragraph.createChecked({ id: id('paragraph') })
   const start = $from.before()
   const transaction = state.tr.replaceWith(start, $from.after(), Fragment.fromArray([replacement, paragraph]))

@@ -3,7 +3,11 @@ import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { desktopHost } from './desktopHost'
+import { sharedImage, type SharedProjectImage } from './sharedEditor/projectResources'
+import { firstPdfPage } from './pdfPreview'
 import { useProjectImageUrls } from './useProjectImageUrls'
+
+vi.mock('./pdfPreview', () => ({ firstPdfPage: vi.fn(async () => new Blob(['preview'], { type: 'image/png' })) }))
 
 const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])
 type Preview = Awaited<ReturnType<typeof desktopHost.readProjectFilePreview>>
@@ -18,8 +22,8 @@ describe('confined manuscript image URLs', () => {
   let revoke: ReturnType<typeof vi.fn<(url: string) => void>>
   let blobs: Blob[]
 
-  function Fixture({ root, paths, revision }: { root?: string; paths: string[]; revision?: unknown }) {
-    result = useProjectImageUrls(root, paths, revision)
+  function Fixture({ root, paths, revision, pdfFiles }: { root?: string; paths: string[]; revision?: unknown; pdfFiles?: Map<string, SharedProjectImage> }) {
+    result = useProjectImageUrls(root, paths, revision, pdfFiles)
     return <output>{JSON.stringify(result)}</output>
   }
   async function render(root: string | undefined, paths: string[], revision?: unknown, strict = false) {
@@ -28,6 +32,7 @@ describe('confined manuscript image URLs', () => {
       : <Fixture root={root} paths={paths} revision={revision} />))
   }
   beforeEach(() => {
+    vi.mocked(firstPdfPage).mockClear()
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     available = desktopHost.available; desktopHost.available = true
     blobs = []
@@ -40,6 +45,44 @@ describe('confined manuscript image URLs', () => {
   afterEach(async () => {
     await act(async () => app.unmount()); host.remove()
     desktopHost.available = available; vi.restoreAllMocks(); vi.unstubAllGlobals()
+  })
+
+  it('previews local and shared PDF paths without loading remote URLs or leaking old snapshots', async () => {
+    const path = 'figures/plot.pdf'
+    const first = new TextEncoder().encode('%PDF-1.7\nfirst')
+    const second = new TextEncoder().encode('%PDF-1.7\nsecond')
+    vi.mocked(desktopHost.readProjectFilePreview).mockResolvedValue(preview(path, first))
+    await render('/project', ['./' + path, path, '../outside.pdf', 'https://other.invalid/file.pdf'])
+    expect(desktopHost.readProjectFilePreview).toHaveBeenCalledTimes(1)
+    expect(firstPdfPage).toHaveBeenCalledTimes(1)
+    const [localBytes, localSignal] = vi.mocked(firstPdfPage).mock.calls[0]
+    expect([...localBytes]).toEqual([...first])
+    expect(localSignal.aborted).toBe(false)
+    const local = result.urls[path]
+    expect(local).toMatch(/^blob:/)
+    expect(blobs[0].type).toBe('image/png')
+
+    desktopHost.available = false
+    const files = new Map([[path, sharedImage(path, second)]])
+    await act(async () => app.render(<Fixture paths={[path]} pdfFiles={files} />))
+    expect(revoke).toHaveBeenCalledWith(local)
+    expect(localSignal.aborted).toBe(true)
+    expect(firstPdfPage).toHaveBeenCalledTimes(2)
+    expect([...vi.mocked(firstPdfPage).mock.calls[1][0]]).toEqual([...second])
+    expect(desktopHost.readProjectFilePreview).toHaveBeenCalledTimes(1)
+    const online = result.urls[path]
+    expect(online).toMatch(/^blob:/)
+    expect(online).not.toBe(local)
+    await render(undefined, [path])
+    expect(revoke).toHaveBeenCalledWith(online)
+    expect(result.urls).toEqual({})
+  })
+
+  it('rejects a mislabeled PDF before starting the renderer', async () => {
+    await render('/project', ['figure.pdf'])
+    expect(firstPdfPage).not.toHaveBeenCalled()
+    expect(result.problems['figure.pdf']).toContain('do not match')
+    expect(create).not.toHaveBeenCalled()
   })
 
   it('loads confined bytes once while prose edits keep the same image paths, and releases removed URLs', async () => {

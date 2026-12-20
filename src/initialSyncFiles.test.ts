@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as Y from 'yjs'
 import { desktopHost } from './desktopHost'
 import { initialSyncFiles, persistSyncSelection, selectedSyncResources } from './initialSyncFiles'
 import { MAX_SELECTIVE_SYNC_FILE_BYTES } from './selectiveSync'
+import { base64ToBytes, MAX_SHARED_IMAGE_BYTES, publishProjectResources, readProjectResources } from './sharedEditor/projectResources'
 
 const scope = { serviceUrl: 'https://test.invalid', workspaceId: 'private', projectId: 'draft' }
 const source = `---
@@ -15,6 +17,29 @@ bibliography: [refs.json, other.json]
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('first synchronization', () => {
+  it('shares only selected PDF figures and keeps the original PDF bytes available to browser collaborators', async () => {
+    const pdf = new TextEncoder().encode('%PDF-1.7\nvector figure\n%%EOF')
+    const paths = ['figures/vector.PDF', 'figures/other.pdf', 'figures/large.pdf', 'figures/.private.pdf']
+    const manuscript = paths.map((path, i) => `![Plot](${path}){#fig-plot-${i} width=100%}`).join('\n\n')
+    const inventory = { files: paths.map(path => ({ path, bytes: path.endsWith('large.pdf') ? MAX_SHARED_IMAGE_BYTES + 1 : pdf.length, modifiedMs: 1 })), truncated: false }
+    expect(initialSyncFiles(inventory, manuscript, 'paper.md').find(row => row.path === paths[0])?.suggested).toBe(true)
+    vi.spyOn(desktopHost, 'readProjectSyncState').mockResolvedValue({
+      revision: 'stored', state: { schemaVersion: 1, scope, trackedPaths: paths, excludedPaths: [paths[1]], baselines: {}, paused: false },
+    })
+    vi.spyOn(desktopHost, 'listProjectFiles').mockResolvedValue(inventory)
+    vi.spyOn(desktopHost, 'readProjectAssets').mockResolvedValue([{ path: paths[0], bytes: [...pdf], mediaType: 'application/pdf' }])
+    const resources = await selectedSyncResources('/local', scope, manuscript, 'paper.md')
+    expect(desktopHost.readProjectAssets).toHaveBeenCalledWith('/local', [paths[0]])
+    const owner = new Y.Doc(), browser = new Y.Doc()
+    try {
+      publishProjectResources(owner, resources)
+      Y.applyUpdate(browser, Y.encodeStateAsUpdate(owner))
+      const { images } = readProjectResources(browser)
+      expect(images).toMatchObject([{ path: paths[0], mimeType: 'application/pdf' }])
+      expect(base64ToBytes(images[0].base64)).toEqual(pdf)
+    } finally { owner.destroy(); browser.destroy() }
+  })
+
   it('uses the live manuscript size and only suggests available, in-bounds dependencies', () => {
     const files = ['paper.qmd', 'figures/one.png', 'figures/two.png', 'refs.json', 'unused.bib', '.aws/credentials']
       .map(path => ({ path, bytes: path === 'figures/two.png' ? MAX_SELECTIVE_SYNC_FILE_BYTES + 1 : 42, modifiedMs: 1 }))

@@ -40,7 +40,7 @@ import { captureCrossBoundaryEdit, selectedWholeInsertion } from './crossBoundar
 import { manuscriptView, reanchorPortableReviews } from './reviewReanchor'
 import { createReviewChange } from './reviewOperations'
 import { captureNestedReviewSuggestion, captureReviewSuggestion, reviewTransformationDiff, type ReviewSuggestionIntent } from './reviewSuggestionCapture'
-import { inlineReviewTargetRange, parseInlineReviewWording, parseStructuredManuscript, serializeBlock, serializeInlineContent, serializeStructuredManuscript, withoutReviewWording, type StructuredManuscript, type StructuredManuscriptMetadata } from './structuredManuscript'
+import { figureCaptionNode, inlineReviewTargetRange, parseInlineReviewWording, parseStructuredManuscript, serializeBlock, serializeInlineContent, serializeStructuredManuscript, withoutReviewWording, type StructuredManuscript, type StructuredManuscriptMetadata } from './structuredManuscript'
 import type { ExecutionFreshnessStatus } from './executionFreshness'
 import { extractExecutableCells, type ExecutionLanguage } from './executionCells'
 import type { CitationItem, DocumentDiagnostic, MarkupView } from './types'
@@ -309,6 +309,8 @@ export interface ImportedFigure {
   label?: string
 }
 
+type FigurePreview = string | { url?: string; problem?: string; openPdf?: () => void }
+
 export interface StructuredManuscriptEditorProps {
   source: string
   onChange: (source: string) => void
@@ -332,7 +334,7 @@ export interface StructuredManuscriptEditorProps {
   resultDesktopHref?: string
   onCopyReference?: (label: string) => void
   renderOutputSource?: (cellId: string) => ReactNode
-  resolveAssetUrl?: (path: string) => string
+  resolveAssetUrl?: (path: string) => FigurePreview
   /** Change only when retained asset URLs change, including asynchronous loads. */
   assetResolutionRevision?: unknown
   onImportFigures?: (files: File[]) => Promise<ImportedFigure[]>
@@ -439,6 +441,16 @@ function hasTransferredFiles(transfer: DataTransfer | null) {
     || [...(transfer.items ?? [])].some((item) => item.kind === 'file')))
 }
 
+function newFigureNode(source: string, alt: string, caption: string | undefined, label: string) {
+  const children = [manuscriptSchema.nodes.image.createChecked({
+    id: randomId('image'), src: source, alt: caption && alt ? alt : null, title: null,
+    label, sourceAttributes: `#${label}`,
+  })]
+  if (caption) children.push(figureCaptionNode(randomId('caption'), caption))
+  else if (alt) children.push(manuscriptSchema.nodes.caption.createChecked({ id: randomId('caption') }, manuscriptSchema.text(alt)))
+  return manuscriptSchema.nodes.figure.createChecked({ id: randomId('figure') }, children)
+}
+
 function importedFigureNode(figure: ImportedFigure, labels: Set<string>) {
   if (normalizeProjectRelativePath(figure.source) !== figure.source || !isSafePortableLinkDestination(figure.source)) {
     throw new Error('The imported figure needs a file inside the project.')
@@ -451,12 +463,7 @@ function importedFigureNode(figure: ImportedFigure, labels: Set<string>) {
     ? requestedLabel
     : friendlyObjectLabel('figure', requestedLabel || figure.caption?.trim() || figure.alt.trim() || figure.source, labels)
   labels.add(label)
-  const children = [manuscriptSchema.nodes.image.createChecked({
-    id: randomId('image'), src: figure.source, alt: figure.alt, title: null,
-    label, sourceAttributes: `#${label}`,
-  })]
-  if (figure.caption) children.push(manuscriptSchema.nodes.caption.createChecked({ id: randomId('caption') }, manuscriptSchema.text(figure.caption)))
-  return manuscriptSchema.nodes.figure.createChecked({ id: randomId('figure') }, children)
+  return newFigureNode(figure.source, figure.alt, figure.caption, label)
 }
 
 function selectedReviewText(view: EditorView, source?: string, metadata?: StructuredManuscriptMetadata): StructuredReviewSelection | null {
@@ -3779,7 +3786,7 @@ function imageNodeView(
   initialNode: ProseMirrorNode,
   view: EditorView,
   getPos: () => number | undefined,
-  resolveAssetUrl: (path: string) => string,
+  resolveAssetUrl: (path: string) => FigurePreview,
   isEditable: () => boolean,
   objectReferenceNavigation: ObjectReferenceNavigation,
   onCopyReference?: (label: string) => void,
@@ -3799,6 +3806,10 @@ function imageNodeView(
   const edit = document.createElement('button')
   edit.type = 'button'
   edit.className = 'structured-figure-edit'
+  const openPdf = document.createElement('button')
+  openPdf.type = 'button'
+  openPdf.textContent = 'Open PDF'
+  openPdf.title = 'Open the original PDF in a project tab'
   header.append(reference.trigger, edit)
 
   const image = document.createElement('img')
@@ -3931,16 +3942,22 @@ function imageNodeView(
     save.hidden = !isEditable()
     const url = URL.canParse(sourcePath, image.baseURI) ? new URL(sourcePath, image.baseURI) : undefined
     const external = Boolean(url && /^https?:$/.test(url.protocol) && url.origin !== image.ownerDocument.location.origin)
-    const altText = String(node.attrs.alt ?? '')
-    externalImageNotice.hidden = !external
+    const altText = String(node.attrs.alt ?? context?.caption?.textContent ?? '')
+    const preview = external ? undefined : resolveAssetUrl(sourcePath)
+    const pdf = typeof preview === 'object' ? preview : undefined
+    const resolvedSource = typeof preview === 'string' ? preview : pdf?.url
+    if (pdf?.openPdf && !openPdf.parentNode) header.prepend(openPdf)
+    if (!pdf?.openPdf) openPdf.remove()
+    openPdf.onclick = pdf?.openPdf ?? null
+    externalImageNotice.hidden = Boolean(resolvedSource)
     if (external) {
       externalImageNotice.textContent = `${altText ? `${altText} · ` : ''}External image. Add a copy to the project with Insert → Figure or drop the image file into the manuscript.`
-      image.removeAttribute('src')
-    } else {
-      const resolvedSource = resolveAssetUrl(sourcePath)
-      if (image.getAttribute('src') !== resolvedSource) image.src = resolvedSource
-    }
-    image.hidden = external
+    } else if (!resolvedSource) {
+      externalImageNotice.textContent = pdf ? pdf.problem ?? 'Loading the first PDF page…' : 'Image unavailable.'
+    } else externalImageNotice.textContent = ''
+    if (!resolvedSource) image.removeAttribute('src')
+    else if (image.getAttribute('src') !== resolvedSource) image.src = resolvedSource
+    image.hidden = !resolvedSource
     image.alt = altText
     if (imageTitle) image.title = imageTitle
     else image.removeAttribute('title')
@@ -3950,7 +3967,7 @@ function imageNodeView(
       source.value = sourcePath
       alt.value = String(node.attrs.alt ?? '')
       title.value = imageTitle
-      captionInput.value = context?.caption?.textContent ?? ''
+      captionInput.value = context?.caption ? serializeInlineContent(context.caption) : ''
       labelInput.value = figureLabel
       numbering.select.value = isExplicitlyUnnumbered(node.attrs.sourceAttributes) ? 'unnumbered' : 'numbered'
     }
@@ -3966,7 +3983,8 @@ function imageNodeView(
     source.value = String(node.attrs.src)
     alt.value = String(node.attrs.alt ?? '')
     title.value = node.attrs.title ? String(node.attrs.title) : ''
-    captionInput.value = figureContext()?.caption?.textContent ?? ''
+    const caption = figureContext()?.caption
+    captionInput.value = caption ? serializeInlineContent(caption) : ''
     labelInput.value = node.attrs.label ? String(node.attrs.label) : ''
     numbering.select.value = isExplicitlyUnnumbered(node.attrs.sourceAttributes) ? 'unnumbered' : 'numbered'
     updateSave()
@@ -3990,7 +4008,7 @@ function imageNodeView(
     const nextImage = node.type.createChecked({
       ...node.attrs,
       src: sourcePath,
-      alt: alt.value.trim(),
+      alt: alt.value.trim() || (node.attrs.alt === '' ? '' : null),
       title: title.value.trim() || null,
       label: nextLabel || null,
       sourceAttributes: updatePortableAttributeClass(
@@ -4003,12 +4021,9 @@ function imageNodeView(
     const nextCaption = captionInput.value.trim()
     const captionNodes = !nextCaption
       ? []
-      : context?.caption && nextCaption === context.caption.textContent.trim()
+      : context?.caption && nextCaption === serializeInlineContent(context.caption).trim()
         ? [context.caption]
-        : [manuscriptSchema.nodes.caption.createChecked(
-            context?.caption?.attrs ?? { id: randomId('caption') },
-            manuscriptSchema.text(nextCaption),
-          )]
+        : [figureCaptionNode(context?.caption?.attrs.id ?? randomId('caption'), nextCaption)]
     let transaction = context
       ? view.state.tr.replaceWith(
           context.position,
@@ -5436,16 +5451,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       const labels = semanticLabelsInUse(view.state.doc)
       if (requestedLabel && (!isFriendlyObjectLabelForKind('figure', requestedLabel) || !isCrossReferenceTarget(requestedLabel) || semanticLabelIsInUse(labels, requestedLabel))) return false
       const normalizedLabel = requestedLabel || friendlyObjectLabel('figure', caption?.trim() || alt.trim() || path, labels)
-      const children = [manuscriptSchema.nodes.image.createChecked({
-        id: randomId('image'),
-        src: path,
-        alt,
-        title: null,
-        label: normalizedLabel,
-        sourceAttributes: normalizedLabel ? `#${normalizedLabel}` : null,
-      })]
-      if (caption) children.push(manuscriptSchema.nodes.caption.createChecked({ id: randomId('caption') }, manuscriptSchema.text(caption)))
-      insertBlock(view, manuscriptSchema.nodes.figure.createChecked({ id: randomId('figure') }, children))
+      insertBlock(view, newFigureNode(path, alt, caption, normalizedLabel))
       view.focus()
       return true
     },
@@ -6331,7 +6337,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
             node,
             editorView,
             getPos,
-            (path) => resolveAssetUrlRef.current?.(path) ?? path,
+            (path) => {
+              const asset = resolveAssetUrlRef.current?.(path) ?? path
+              return typeof asset === 'string' ? asset : asset.url ?? 'data:,'
+            },
             () => !readOnlyRef.current,
             navigation,
             mountOutputSource,

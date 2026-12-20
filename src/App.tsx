@@ -18,7 +18,7 @@ import { base64ToBytes, sharedImage, publishProjectResources, readProjectResourc
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, pickerAuthorLabel, searchCitations } from './bibliography'
+import { fallbackYearSuffixes, formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, pickerAuthorLabel, searchCitations } from './bibliography'
 import { desktopHost, projectAssetHash, normaliseHostFailure, resolveMainDocument, type AgentIntegrationStatus, type CodeFormatterStatus, type DocumentRecoverySnapshot, type JuliaEnvironment, type ProjectExecutionPreferences, type ProjectSnapshot, type RecoveryVersionOptions, type SavedDocumentVersionMetadata, type ZoteroAttachment } from './desktopHost'
 import type { AssistantConnectionsStatus } from './desktopHost'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
@@ -66,6 +66,7 @@ import { assignCollisionSafeCitekeys, CITATION_INTAKE_MAX_BYTES, previewCitation
 import { CrossrefSearchSession, crossrefCandidateToCitationRecord, crossrefDuplicateCitekeys, type CrossrefCandidate } from './crossref'
 import { DEFAULT_ACQUISITION_BIBLIOGRAPHY, canonicalizeAcquisitionRecord, citationRecordToAcquisitionCsl, ensureBibliographyReference, persistedAcquisitionRecord } from './citationAcquisition'
 import { canonicalizeSyncPreview, serializeSyncReferences } from './projectSyncReferences'
+import { projectSyncLiveTextVersion } from './projectSyncRemote'
 import { createDesktopKernelExecutionTransport } from './kernelExecutionTransport'
 import { extractExecutableCells, isPanelManagedCell, isSetupCell, type ExecutableCell, type ExecutionLanguage } from './executionCells'
 import { ExecutionFreshnessTracker, parseExecutionManifest, serializeExecutionManifest, type CleanRunCertification, type ExecutionCellFreshness, type ExecutionManifest } from './executionFreshness'
@@ -110,6 +111,7 @@ import { SelectiveSyncPanel } from './SelectiveSyncPanel'
 import type { CollaborationCheckpoint, CollaborationClientStatus, CollaborativeEditorBinding } from './sharedEditor'
 import { motionAwareScrollBehavior } from './accessibility'
 import { normalizeProjectRelativePath, projectFilePath } from './projectPaths'
+import { projectFigureType } from './projectFigureTypes'
 import { authorInitials, readUserSettings, renameLocalAuthor, saveUserSettings } from './userSettings'
 import { buildPublicationByline, parsePublicationMetadata, publishedPdfUrl, storePreprintDoi, updatePublicationAuthorDetails, type PublicationAuthor, type PublicationByline } from './publicationMetadata'
 import { forgetAuthor, normalizeAuthorProfile, readAuthorBank, rememberAuthors, saveAuthorBank, type RememberedAuthor } from './authorBank'
@@ -1385,16 +1387,19 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const bibliographyEntries = useMemo(() => (
     <div className="bibliography-entries">{renderedBibliography.map((entry) => <p key={entry.id} data-citekey={entry.id}>{entry.value}</p>)}</div>
   ), [renderedBibliography])
-  const documentCitationKeys = structuredMode
+  const documentCitationKeys = useMemo(() => structuredMode
     ? [...new Set(manuscriptCitationClusters.flatMap((cluster) => cluster.items.map((item) => item.citekey)))]
-    : draft.citationKeys
+    : draft.citationKeys, [structuredMode, manuscriptCitationClusters, draft.citationKeys])
+  const yearSuffixes = useMemo(() => cslState !== 'ready' && citationStyle === 'draftmatter-author-date'
+    ? fallbackYearSuffixes(citations, documentCitationKeys, citationLocale)
+    : undefined, [cslState, citationStyle, citations, documentCitationKeys, citationLocale])
   const fallbackCitationLabel = (items: CitationItem[]) => items.every((item) => citations.some((record) => record.citekey === item.citekey))
-    ? formatCitationCluster(citations, items)
+    ? formatCitationCluster(citations, items, yearSuffixes)
     : `(${items.map((item) => item.citekey).join('; ')})`
   const structuredCitationLabels = useMemo(() => Object.fromEntries(manuscriptCitationClusters.map((cluster) => [
     cluster.signature,
     renderedCitations[cluster.id] || fallbackCitationLabel(cluster.items),
-  ])), [citations, manuscriptCitationClusters, renderedCitations])
+  ])), [citations, manuscriptCitationClusters, renderedCitations, yearSuffixes])
   useEffect(() => {
     if (findOpen) structuredEditorRef.current?.setSearch(findQuery, findSettings)
   }, [findOpen, findQuery, findSettings, manuscriptSource, renderedBibliography])
@@ -1403,11 +1408,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }, [findOpen])
 
   const detailCitationItems = structuredMode && structuredCitationSelection ? structuredCitationSelection.items : draftCitationItems
-  const citationLabel = renderedCitations.introduction ?? formatCitationCluster(citations, draftCitationItems)
+  const citationLabel = renderedCitations.introduction ?? formatCitationCluster(citations, draftCitationItems, yearSuffixes)
   const detailCitationLabel = structuredMode && structuredCitationSelection
     ? structuredCitationLabels[serializeCitationCluster(detailCitationItems)] ?? fallbackCitationLabel(detailCitationItems)
     : citationLabel
-  const resultsCitationLabel = renderedCitations.results ?? formatCitationCluster(citations, [{ citekey: 'coutellier2022' }])
+  const resultsCitationLabel = renderedCitations.results ?? formatCitationCluster(citations, [{ citekey: 'coutellier2022' }], yearSuffixes)
   const publicationCitationLabels = structuredMode
     ? structuredCitationLabels
     : {
@@ -2420,17 +2425,25 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const primaryCell = executableCells.find((cell) => cell.id === PRIMARY_EXECUTION_CELL) ?? executableCells[0]
   const retainedOutputParse = useMemo(() => parseRetainedOutputs(executionSource), [executionSource])
   const retainedOutputs = retainedOutputParse.outputs
+  const projectPdfs = useMemo(() => {
+    const files = new Map<string, SharedProjectImage>()
+    for (const image of [...browserProjectImages, ...sharedResources.images]) {
+      if (image.mimeType === 'application/pdf') files.set(image.path, image)
+    }
+    return files.size ? files : undefined
+  }, [browserProjectImages, sharedResources.images])
   const localFigurePaths = useMemo(() => {
     const paths = new Set<string>()
     structuredDocument.descendants((node) => {
       if (node.type.name === 'image' && typeof node.attrs.src === 'string') paths.add(node.attrs.src)
     })
     for (const output of retainedOutputs) for (const path of output.artifactPaths) paths.add(path)
-    return [...paths].filter((path) => !sharedResources.images.some((image) => image.path === path)
-      && !browserProjectImages.some((image) => image.path === path))
+    return [...paths].filter((path) => projectFigureType(path) === 'application/pdf'
+      || (!sharedResources.images.some((image) => image.path === path)
+      && !browserProjectImages.some((image) => image.path === path)))
   }, [structuredDocument, retainedOutputs, sharedResources.images, browserProjectImages])
   const localImageRevision = useMemo(() => ({ executionResults, localImageRefreshRevision }), [executionResults, localImageRefreshRevision])
-  const localFigureImages = useProjectImageUrls(desktopSession?.root, localFigurePaths, localImageRevision)
+  const localFigureImages = useProjectImageUrls(desktopSession?.root, localFigurePaths, localImageRevision, projectPdfs)
   const assetResolutionRevision = useMemo(() => ({ browserProjectImages, sharedImages: sharedResources.images, localImages: localFigureImages.urls, builtInProject }), [browserProjectImages, sharedResources.images, localFigureImages.urls, builtInProject])
   const retainedPublishedValueParse = useMemo(() => parseRetainedPublishedValues(manuscriptBody), [manuscriptBody])
   const retainedPublishedValues = useMemo(() => Object.values(retainedPublishedValueParse.values), [retainedPublishedValueParse])
@@ -6245,13 +6258,6 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     if (root) void openDesktopProject(root, false)
   }, [])
 
-  const syncPreparedSource = () => {
-    const binding = figureCollaborationBindingRef.current
-    if (!binding) throw new Error('Reconnect the shared manuscript before synchronizing it.')
-    const records = readProjectResources(binding.document).citations
-    const prefix = '../'.repeat(Math.max(0, (desktopSessionRef.current?.path.split('/').length ?? 1) - 1))
-    return prepareCollaborationCheckpointSource(manuscriptSourceRef.current, records, prefix + DEFAULT_ACQUISITION_BIBLIOGRAPHY)
-  }
   const syncPreviewFiles = async () => {
     const binding = figureCollaborationBindingRef.current
     if (!binding) return []
@@ -6276,7 +6282,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       if (!isCurrent()) return
       if (result && await projectAssetHash(new TextEncoder().encode(document.content)) !== result.hash) return
       if (!isCurrent() || desktopSessionRef.current?.hash !== session.hash) return
-      const matchesLive = document.content === syncPreparedSource()
+      const matchesLive = document.content === manuscriptSourceRef.current
       replaceDesktopSession({ ...session, hash: document.hash, savedRevision: matchesLive ? draftRevisionRef.current : session.savedRevision })
       desktopSaveBlockedRef.current = false
       setSaveProblem('')
@@ -6314,23 +6320,20 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const session = desktopSessionRef.current
       const binding = figureCollaborationBindingRef.current
       if (!session || !binding?.publishPortableSource) return undefined
+      // Sync the live manuscript verbatim. Only an explicit portable checkpoint
+      // substitutes the shared CSL snapshot for the author's bibliography.
       return {
         path: session.path,
-        read: async () => new TextEncoder().encode(syncPreparedSource()),
+        read: async () => new TextEncoder().encode(manuscriptSourceRef.current),
         write: async (bytes: Uint8Array, expectedVersionId: string) => {
           const observed = manuscriptSourceRef.current
-          const preparedBefore = syncPreparedSource()
-          const before = new TextEncoder().encode(preparedBefore)
-          const token = `live-text:${(await projectAssetHash(before)).slice(7)}`
-          if (expectedVersionId !== token || observed !== manuscriptSourceRef.current || session.root !== desktopSessionRef.current?.root || session.path !== desktopSessionRef.current?.path || binding !== figureCollaborationBindingRef.current || !manuscriptEditAllowedRef.current || preparedBefore !== syncPreparedSource()) throw new Error('The online manuscript changed. Refresh the conflict before choosing a version.')
+          const token = await projectSyncLiveTextVersion(new TextEncoder().encode(observed))
+          if (expectedVersionId !== token || observed !== manuscriptSourceRef.current || session.root !== desktopSessionRef.current?.root || session.path !== desktopSessionRef.current?.path || binding !== figureCollaborationBindingRef.current || !manuscriptEditAllowedRef.current) throw new Error('The online manuscript changed. Refresh the conflict before choosing a version.')
           const requested = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-          const records = readProjectResources(binding.document).citations
-          const prefix = '../'.repeat(Math.max(0, session.path.split('/').length - 1))
-          const prepared = prepareCollaborationCheckpointSource(requested, records, prefix + DEFAULT_ACQUISITION_BIBLIOGRAPHY)
-          const published = binding.publishPortableSource!(prepared) ?? prepared
+          const published = binding.publishPortableSource!(requested) ?? requested
           applyCollaborativeSource(published)
-          const actual = new TextEncoder().encode(syncPreparedSource())
-          return { versionId: `live-text:${(await projectAssetHash(actual)).slice(7)}`, bytes: actual }
+          const actual = new TextEncoder().encode(manuscriptSourceRef.current)
+          return { versionId: await projectSyncLiveTextVersion(actual), bytes: actual }
         },
       }
     },
@@ -6355,7 +6358,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           for (const key of map.keys()) if (key.startsWith('citation:') && !keep.has(key)) map.delete(key)
           publishProjectResources(binding.document, { images: [], citations: parsed.records })
         }, 'draftmatter-synchronized-references')
-      } else if (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(path)) {
+      } else if (projectFigureType(path)) {
         if (bytes.byteLength > MAX_SHARED_IMAGE_BYTES) {
           if (observed) throw new Error('The file version is preserved online, but this figure exceeds the 2 MB preview limit. Reduce it before updating the manuscript preview.')
           return
@@ -7347,15 +7350,26 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               activeReviewAnchorId={rightPanelOpen && !focusMode ? activeReviewAnchorId : undefined}
               collaboration={collaborativeEditorBinding}
               readOnly={!canEditManuscript}
-              resolveAssetUrl={(path) => sharedResources.images.some((image) => image.path === path)
-                ? (() => { const image = sharedResources.images.find((item) => item.path === path)!; return `data:${image.mimeType};base64,${image.base64}` })()
-                : browserProjectImages.some((image) => image.path === path)
-                ? (() => { const image = browserProjectImages.find((item) => item.path === path)!; return `data:${image.mimeType};base64,${image.base64}` })()
-                : desktopSession
-                ? localFigureImages.urls[normalizeProjectRelativePath(path) ?? ''] ?? 'data:,'
-                : builtInProject
+              resolveAssetUrl={(path) => {
+                const normalized = normalizeProjectRelativePath(path)
+                if (projectFigureType(path) === 'application/pdf') {
+                  if (!normalized || (!desktopSession && !projectPdfs?.has(normalized))) {
+                    return { problem: 'This PDF is unavailable in this copy. Check the figure path and the files shared with the manuscript.' }
+                  }
+                  const location = sharedResources.images.some((image) => image.path === normalized) ? 'online' : 'local'
+                  return {
+                    url: localFigureImages.urls[normalized],
+                    problem: localFigureImages.problems[normalized],
+                    openPdf: () => fileWorkspaceRef.current?.openFile(normalized, { location }),
+                  }
+                }
+                const image = sharedResources.images.find((item) => item.path === path) ?? browserProjectImages.find((item) => item.path === path)
+                if (image) return `data:${image.mimeType};base64,${image.base64}`
+                if (desktopSession) return localFigureImages.urls[normalized ?? ''] ?? 'data:,'
+                return builtInProject
                   ? completeExampleAssetUrls[path] ?? path
-                  : path === 'figures/generated/fig-canopy.svg' ? '/fixtures/canopy-response.svg' : path}
+                  : path === 'figures/generated/fig-canopy.svg' ? '/fixtures/canopy-response.svg' : path
+              }}
             />
             {valueSelection && inspectedValue && (
               <div className="popover structured-citation-detail computed-value-detail" role="dialog" aria-label={`Computed value ${valueSelection.name}`} ref={valuePanelRef}>

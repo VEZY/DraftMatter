@@ -163,7 +163,7 @@ test.describe('DM-P1-03 generic portable manuscript', () => {
     await expect(manuscript.getByRole('link', { name: 'Figure 1' })).toHaveAttribute('href', '#fig-trajectory')
     await expect(manuscript.locator('#fig-trajectory')).toBeVisible()
     await expect.poll(async () => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1')))
-      .toContain('![Revised canopy response](/fixtures/canopy-response.svg "Observed canopy trajectory"){#fig-trajectory .wide data-owner="field-team"}')
+      .toContain('![Canopy response over time.](/fixtures/canopy-response.svg "Observed canopy trajectory"){#fig-trajectory .wide data-owner="field-team" alt="Revised canopy response"}')
     await expect.poll(async () => manuscript.getByRole('img', { name: 'Revised canopy response' }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
     await expect(manuscript.locator('#fig-trajectory')).toHaveScreenshot('semantic-figure.png')
 

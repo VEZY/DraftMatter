@@ -2,6 +2,7 @@ import { ProjectFileClient, projectFilePartHash, type ProjectFileSource } from '
 import { MAX_BUFFERED_PROJECT_FILE_BYTES } from './collaboration/projectFileDownload'
 import { hasHiddenPathSegment, isVisibleSyncPath, type ProjectFile, type ProjectFileCatalogue, type ProjectFileHead } from './collaboration/projectFiles'
 import { MAX_SELECTIVE_SYNC_FILE_BYTES, type SelectiveSyncBaseline, type SelectiveSyncRemoteFile } from './selectiveSync'
+import { projectFigureType } from './projectFigureTypes'
 
 export interface ProjectSyncPreview { path: string; bytes: Uint8Array }
 export interface ProjectSyncLiveManuscript {
@@ -73,7 +74,7 @@ function parsedHead(versionId: string | null) {
 }
 function mimeType(path: string) {
   const extension = path.split('.').at(-1)?.toLowerCase()
-  return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', webp: 'image/webp', gif: 'image/gif', json: 'application/json', bib: 'text/x-bibtex', qmd: 'text/markdown', md: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain' } as Record<string, string>)[extension ?? ''] ?? 'application/octet-stream'
+  return projectFigureType(path) ?? ({ json: 'application/json', bib: 'text/x-bibtex', qmd: 'text/markdown', md: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain' } as Record<string, string>)[extension ?? ''] ?? 'application/octet-stream'
 }
 
 /** The live manuscript remains in Yjs. Ordinary files use immutable, guarded server heads. */

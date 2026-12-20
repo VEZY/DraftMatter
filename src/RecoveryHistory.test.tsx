@@ -56,6 +56,8 @@ describe('read-only recovery history browsing', () => {
     expect(preview.querySelector('strong')?.textContent).toBe('manuscript')
     expect(preview.querySelectorAll('img, script, iframe, [contenteditable]')).toHaveLength(0)
     expect(preview.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Archived figure')
+    expect(preview.querySelector('figcaption')?.textContent).toBe('Archived figure')
+    expect(preview.textContent?.match(/Archived figure/g)).toHaveLength(1)
     expect(preview.querySelector('details pre')?.textContent).toContain('print("do not run")')
     expect(props.onRestore).not.toHaveBeenCalled()
     expect(props.onSaveVersion).not.toHaveBeenCalled()

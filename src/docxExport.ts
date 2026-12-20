@@ -222,7 +222,7 @@ function documentBody(source: string, diagnostics: DocxExportDiagnostic[], optio
       const source = figure.source
       const embedded = /^data:image\//i.test(source)
       const reference = embedded ? 'embedded image not included in native DOCX' : source
-      const captionText = caption?.captionMarkdown || figure.alt
+      const captionText = caption?.captionMarkdown ?? figure.captionMarkdown
       const drawing = imageParagraph(source, figure.alt, options)
       if (drawing) parts.push(drawing)
       parts.push(paragraphWithFootnotes(`${number ? `Figure ${number}. ` : ''}${stripInlineMarkdown(captionText, options)}${drawing ? '' : ` — ${reference}`}`, resolvedFootnotes.numbers, 'Caption', undefined, options, attributes?.match(/(?:^|\s)#([a-zA-Z][\w.:-]*)/)?.[1]))

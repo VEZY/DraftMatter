@@ -806,7 +806,7 @@ describe('full structured manuscript editor', () => {
 
     expect(event.defaultPrevented).toBe(true)
     expect(importer).toHaveBeenCalledWith(files)
-    expect(changed.at(-1)).toContain('Before \n\n![Growth](figures/growth.png){#fig-growth-response}\n: Growth response.\n\nafter.')
+    expect(changed.at(-1)).toContain('Before \n\n![Growth response.](figures/growth.png){#fig-growth-response alt="Growth"}\n\nafter.')
     expect(changed.at(-1)).not.toContain('data:image')
     expect(container.querySelector('img')?.getAttribute('src')).toBe('figures/growth.png')
     expect(container.querySelector('.structured-figure-caption')?.textContent).toBe('Figure 1. Growth response.')
@@ -1969,7 +1969,7 @@ scatter(1:10)
     })
 
     expect(changed.at(-1)).toContain(`@${object.suggestedLabel}`)
-    expect(changed.at(-1)).toContain(`![Growth response](growth.svg){#${object.suggestedLabel}}`)
+    expect(changed.at(-1)).toContain(`![Growth through time.](growth.svg){#${object.suggestedLabel} alt="Growth response"}`)
   })
 
   it('retargets a rendered cross-reference through the grouped object picker without exposing labels', async () => {
@@ -2293,6 +2293,30 @@ Compare @fig-first with @fig-second.
     expect(container.querySelector('.structured-equation-inline')?.textContent).not.toContain('\\frac')
   })
 
+  it('displays and edits rich Pandoc captions independently of the image description', async () => {
+    const changed: string[] = []
+    const manuscript = '![**Titre** et légende](figures/test.png){#fig-test width=100%}\n'
+    await act(async () => root.render(
+      <StructuredManuscriptEditor source={manuscript} onChange={(next) => changed.push(next)} />,
+    ))
+    const caption = () => container.querySelector('.structured-figure-caption-content')!
+    expect(caption().querySelector('strong')?.textContent).toBe('Titre')
+    expect(caption().textContent).toBe('Titre et légende')
+    expect(container.querySelector('img')?.alt).toBe('Titre et légende')
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit Figure 1"]')!.click())
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Figure caption"]')!
+    const alt = container.querySelector<HTMLInputElement>('[aria-label="Alt text (image description)"]')!
+    expect(input.value).toBe('**Titre** et légende')
+    expect(alt.value).toBe('')
+    input.value = '**Titre** et *suite*'
+    alt.value = 'Description distincte'
+    await act(async () => container.querySelector<HTMLButtonElement>('.structured-figure-actions .primary-button')!.click())
+    expect(changed.at(-1)).toBe('![**Titre** et *suite*](figures/test.png){#fig-test width=100% alt="Description distincte"}\n')
+    expect(container.querySelectorAll('.structured-figure-caption')).toHaveLength(1)
+    expect(container.querySelector('img')?.alt).toBe('Description distincte')
+    expect(caption().querySelector('em')?.textContent).toBe('suite')
+  })
+
   it('edits semantic figure metadata and keeps matching cross-references valid', async () => {
     const changed: string[] = []
     const asset = vi.fn((path: string) => `asset://${path}`)
@@ -2332,8 +2356,8 @@ Compare @fig-first with @fig-second.
     }
     await act(async () => figure.querySelector<HTMLButtonElement>('.structured-figure-actions .primary-button')?.click())
 
-    expect(changed.at(-1)).toContain('![Revised growth response](figures/growth-revised.svg "Measured canopy response"){#fig-response .wide data-owner="field-team"}')
-    expect(changed.at(-1)).toContain(': Revised figure legend.')
+    expect(changed.at(-1)).toContain('![Revised figure legend.](figures/growth-revised.svg "Measured canopy response"){#fig-response .wide data-owner="field-team" alt="Revised growth response"}')
+    expect(changed.at(-1)).not.toContain(': Revised figure legend.')
     expect(changed.at(-1)).toContain('@fig-response')
     expect(changed.at(-1)).not.toContain('@fig-growth')
     expect(figure.id).toBe('fig-response')
@@ -2429,7 +2453,7 @@ Compare @fig-first with @fig-second.
 
   it.each([
     ['table', (editor: StructuredManuscriptEditorHandle) => editor.insertTable(2, 2, 'Treatment summary.', 'tbl-summary'), ': Treatment summary. {#tbl-summary}'],
-    ['figure', (editor: StructuredManuscriptEditorHandle) => editor.insertFigure('figures/growth.svg', 'Growth', 'Growth response.', 'fig-growth'), '![Growth](figures/growth.svg){#fig-growth}'],
+    ['figure', (editor: StructuredManuscriptEditorHandle) => editor.insertFigure('figures/growth.svg', 'Growth', 'Growth response.', 'fig-growth'), '![Growth response.](figures/growth.svg){#fig-growth alt="Growth"}'],
     ['Julia code cell', (editor: StructuredManuscriptEditorHandle) => editor.insertCodeCell('julia'), '```julia {#cell-julia-'],
     ['display equation', (editor: StructuredManuscriptEditorHandle) => editor.insertEquation('E = mc^2', true, 'eq-mass'), '$$\nE = mc^2\n$$ {#eq-mass}'],
     ['section heading', (editor: StructuredManuscriptEditorHandle) => editor.insertHeading('New section', 2, 'sec-new'), '## New section {#sec-new}'],
@@ -2463,8 +2487,8 @@ Compare @fig-first with @fig-second.
     const portable = changed.at(-1)!
     expect(portable).toContain('## Growth response {#sec-growth-response}')
     expect(portable).toContain('## Growth response {#sec-growth-response-2}')
-    expect(portable).toContain('{#fig-growth-response}')
-    expect(portable).toContain('{#fig-growth-response-2}')
+    expect(portable).toContain('{#fig-growth-response alt="Growth response"}')
+    expect(portable).toContain('{#fig-growth-response-2 alt="Growth response"}')
     expect(portable).toContain(': {#tbl-table}')
     expect(portable).toContain('$$ {#eq-e-mc-2}')
     expect(portable).toMatch(/```julia \{#cell-julia-[^}]+ \.execute output="figure" reference="fig-result"\}/)

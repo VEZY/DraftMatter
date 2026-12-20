@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type PDFDocumentLoadingTask, type RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
-import { PdfPreviewDataFactory } from './pdfPreviewResources'
-
-GlobalWorkerOptions.workerSrc = workerUrl
-const MAX_CANVAS_PIXELS = 16_000_000
-const MAX_CANVAS_EDGE = 8192
-const MAX_PDF_BYTES = 32 * 1024 * 1024
-const errorMessage = (error: unknown) => error instanceof Error && error.name === 'PasswordException'
-  ? 'This PDF is password protected. Open it in your PDF reader to view it.'
-  : 'This PDF could not be displayed. It may be damaged or use an unsupported format.'
+import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { loadPdfPreview, MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, MAX_PDF_BYTES, pdfErrorMessage } from './pdfPreview'
+import { hasPdfHeader } from './projectFigureTypes'
 
 export default function PdfFilePreview({ path, bytes, truncated }: { path: string; bytes: Uint8Array; truncated: boolean }) {
   const host = useRef<HTMLDivElement>(null)
@@ -26,31 +18,17 @@ export default function PdfFilePreview({ path, bytes, truncated }: { path: strin
     if (truncated || bytes.byteLength > MAX_PDF_BYTES) {
       setProblem('This PDF exceeds the 32 MB preview limit. Open the complete file in your PDF reader.'); setLoading(false); return
     }
-    if (!new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).includes('%PDF-')) {
+    if (!hasPdfHeader(bytes)) {
       setProblem('The file contents do not match the PDF file type.'); setLoading(false); return
     }
     let cancelled = false
     let task: PDFDocumentLoadingTask | undefined
     try {
-      task = getDocument({
-        // PDF.js transfers ownership of this buffer to the worker. Preserve the tab's bytes for downloads.
-        data: Uint8Array.from(bytes),
-        BinaryDataFactory: PdfPreviewDataFactory,
-        useWorkerFetch: false,
-        useSystemFonts: false,
-        enableXfa: false,
-        disableWorkerRendering: true,
-        maxImageSize: MAX_CANVAS_PIXELS,
-        canvasMaxAreaInBytes: MAX_CANVAS_PIXELS * 4,
-        disableAutoFetch: true,
-        disableStream: true,
-        disableRange: true,
-        verbosity: 0,
-      })
+      task = loadPdfPreview(bytes)
       void task.promise.then((document) => { if (!cancelled) { setPdf(document); setLoading(false) } }, (error: unknown) => {
-        if (!cancelled) { setProblem(errorMessage(error)); setLoading(false) }
+        if (!cancelled) { setProblem(pdfErrorMessage(error)); setLoading(false) }
       })
-    } catch (error) { setProblem(errorMessage(error)); setLoading(false) }
+    } catch (error) { setProblem(pdfErrorMessage(error)); setLoading(false) }
     return () => { cancelled = true; void task?.destroy().catch(() => {}) }
   }, [bytes, truncated, path])
 
@@ -92,7 +70,7 @@ export default function PdfFilePreview({ path, bytes, truncated }: { path: strin
       task = pdfPage.render({ canvas, viewport, transform: density === 1 ? undefined : [density, 0, 0, density, 0, 0] })
       try { await task.promise } finally { pdfPage.cleanup() }
       if (!cancelled) { canvas.dataset.rendered = 'true'; setRendering(false) }
-    }).catch((error: unknown) => { if (!cancelled) { setProblem(errorMessage(error)); setRendering(false) } })
+    }).catch((error: unknown) => { if (!cancelled) { setProblem(pdfErrorMessage(error)); setRendering(false) } })
     return () => { cancelled = true; task?.cancel(); canvas.remove(); canvas.width = 0; canvas.height = 0 }
   }, [pdf, page, zoom, width])
 

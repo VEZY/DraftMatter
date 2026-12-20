@@ -225,7 +225,7 @@ function renderBody(source: string, options: NativeHtmlExportOptions, footnotes:
       const url = safeAssetUrl(asset ? publicationBytesDataUrl(asset.bytes) : source)
       const id = label ? ` id="${escapeHtml(label)}"` : ''
       const title = figure.title ? ` title="${escapeHtml(figure.title)}"` : ''
-      const captionText = caption?.captionMarkdown
+      const captionText = caption?.captionMarkdown ?? figure.captionMarkdown
       const captionMarkup = number || captionText
         ? `<figcaption>${number ? `<strong>Figure ${number}.</strong>` : ''}${captionText ? `${number ? ' ' : ''}${renderInline(captionText, options, footnotes)}` : ''}</figcaption>`
         : ''

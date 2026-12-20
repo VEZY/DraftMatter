@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Blob } from 'node:buffer'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +8,11 @@ import { Awareness } from 'y-protocols/awareness'
 import App from './App'
 import { desktopHost, projectAssetHash, type ProjectSnapshot, type ProjectSyncStateSnapshot } from './desktopHost'
 import { sourceHash } from './document'
+import { initialSyncFiles, persistSyncSelection, selectedSyncResources } from './initialSyncFiles'
+import { PROJECT_FILE_CHUNK_BYTES, PROJECT_FILE_QUOTA_BYTES } from './collaboration/projectFiles'
+import { initializeCollaborationSource } from './sharedEditor/hocuspocusClient'
+import { CollaborativeDocument } from './sharedEditor/collaboration'
+import { projectCollaborationPortableSource } from './sharedEditor/collaborationCheckpoint'
 import { CollaborationServiceClient } from './collaboration/serviceClient'
 import type { CollaborationDialogProps, CollaborationFileService } from './CollaborationDialog'
 import type { CollaborativeEditorBinding } from './sharedEditor'
@@ -47,43 +53,50 @@ vi.mock('./CollaborationDialog', () => ({ CollaborationDialog: (props: Collabora
   props.onFileServiceChange?.(fileService)
   props.onConnected?.()
 }}>Connect test collaboration</button> : null } }))
-vi.mock('./projectSyncRemote', () => ({ ProjectSyncRemoteAdapter: class {
-  constructor(private options: ProjectSyncRemoteOptions) { syncOptions = options }
-  canWrite() { return this.options.canUpload() }
-  async list() {
-    const files = await Promise.all([...remote].map(async ([path, file]) => ({ path, versionId: file.versionId, hash: await projectAssetHash(file.bytes), size: file.bytes.length })))
-    if (this.options.liveManuscript) {
-      const bytes = await this.options.liveManuscript.read()
-      const hash = await projectAssetHash(bytes)
-      files.push({ path: this.options.liveManuscript.path, versionId: `live-text:${hash.slice(7)}`, hash, size: bytes.length })
-    }
-    return files
+// Keep the real live-text revisions and preview checks. Only the file server is in memory.
+async function fileVersion(path: string, { versionId, bytes }: { versionId: string; bytes: Uint8Array }) {
+  return {
+    id: versionId, path, size: bytes.length, mediaType: 'application/octet-stream',
+    createdAt: '2026-11-13T10:00:00Z', createdBy: 'alice', chunkSize: PROJECT_FILE_CHUNK_BYTES,
+    parts: [{ partNumber: 1, size: bytes.length, sha256: (await projectAssetHash(bytes)).slice(7) }],
   }
-  async read(path: string, versionId: string) {
-    if (path === this.options.liveManuscript?.path) {
-      const bytes = await this.options.liveManuscript.read()
-      if (`live-text:${(await projectAssetHash(bytes)).slice(7)}` !== versionId) throw new Error('The online manuscript changed.')
-      return bytes
-    }
+}
+const fileApi: ProjectSyncRemoteOptions['api'] = {
+  currentUserId: 'alice',
+  async catalogue() {
+    const files = await Promise.all([...remote].map(([path, file]) => fileVersion(path, file)))
+    return { files, uploads: [], heads: files.map(({ path, id }) => ({ path, versionId: id, deleted: false })),
+      quota: { limitBytes: PROJECT_FILE_QUOTA_BYTES, usedBytes: 0, reservedBytes: 0 } }
+  },
+  async readPart({ path, id }) {
     const file = remote.get(path)
-    if (!file || file.versionId !== versionId) throw new Error('The online version changed.')
+    if (!file || file.versionId !== id) throw new Error('The online version changed.')
     return Uint8Array.from(file.bytes)
-  }
-  async write(path: string, bytes: Uint8Array, expectedVersionId: string | null) {
-    if (!this.options.canUpload()) throw new Error('The collaboration session ended.')
-    if (path === this.options.liveManuscript?.path) return this.options.liveManuscript.write(bytes, expectedVersionId!)
+  },
+  async transfer(source, path, { expectedVersionId = null } = {}) {
+    const bytes = new Uint8Array(await source.slice(0, source.size).arrayBuffer())
     if ((remote.get(path)?.versionId ?? null) !== expectedVersionId) throw new Error('The online version changed.')
-    remoteWrites.push({ path, bytes: Uint8Array.from(bytes), expectedVersionId })
-    const versionId = `file-${++version}`
-    remote.set(path, { bytes: Uint8Array.from(bytes), versionId })
-    return { versionId, bytes }
-  }
-} }))
+    remoteWrites.push({ path, bytes, expectedVersionId })
+    const file = { bytes, versionId: `file-${++version}` }
+    remote.set(path, file)
+    return fileVersion(path, file)
+  },
+  cancel: vi.fn(),
+}
+vi.mock(import('./projectSyncRemote'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, ProjectSyncRemoteAdapter: class extends actual.ProjectSyncRemoteAdapter {
+    constructor(options: ProjectSyncRemoteOptions) {
+      super({ ...options, api: fileApi })
+      syncOptions = options
+    }
+  } }
+})
 
 async function until(predicate: () => boolean, timeout = 4000) {
   const limit = Date.now() + timeout
   while (!predicate()) {
-    if (Date.now() >= limit) throw new Error('The expected selective synchronization UI did not appear.')
+    if (Date.now() >= limit) throw new Error('Sync panel: ' + document.querySelector('[aria-label="Selective synchronization"]')?.textContent)
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 10)) })
   }
 }
@@ -94,6 +107,10 @@ describe('selective synchronization in the actual app', () => {
   let availability: boolean
   beforeEach(async () => {
     ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // jsdom's TextEncoder returns Node arrays. Match their realm for the real
+    // transport's byte checks and provide Blob.arrayBuffer for file uploads.
+    vi.stubGlobal('Uint8Array', encoder.encode().constructor)
+    vi.stubGlobal('Blob', Blob)
     localStorage.clear()
     availability = desktopHost.available; desktopHost.available = true
     local = new Map([['paper.qmd', encoder.encode(originalSource)], ['data/input.csv', encoder.encode('common data')]])
@@ -146,17 +163,105 @@ describe('selective synchronization in the actual app', () => {
     })
     container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   })
-  afterEach(async () => { await act(async () => root.unmount()); awareness.destroy(); binding.document.destroy(); desktopHost.available = availability; vi.restoreAllMocks(); container.remove() })
+  afterEach(async () => { await act(async () => root.unmount()); awareness.destroy(); binding.document.destroy(); desktopHost.available = availability; vi.unstubAllGlobals(); vi.restoreAllMocks(); container.remove() })
   const button = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === label || button.textContent?.trim() === label)!
-  async function connectAndOpenFiles() {
-    await act(async () => root.render(<App desktopProjectLaunch={project} />))
-    await until(() => container.querySelector('.project-switcher-name small')?.textContent === 'paper.qmd')
+  async function connectAndOpenFiles(launch = project) {
+    await act(async () => root.render(<App desktopProjectLaunch={launch} />))
+    await until(() => container.querySelector('.project-switcher-name small')?.textContent === launch.config.mainDocument)
     await act(async () => button('Open online collaboration').click())
     await act(async () => button('Connect test collaboration').click())
     await act(async () => button('Files', container.querySelector('[aria-label="Workspace navigation"]')!).click())
     await until(() => Boolean(container.querySelector('[aria-label="Selective synchronization"]')))
     await act(async () => container.querySelector<HTMLElement>('.project-file-explorer-transfers > summary')!.click())
   }
+
+  it('starts and reopens a BibTeX collaboration without rewriting the YAML or masking concurrent edits', async () => {
+    const source = '---\nbibliography: references.bib\n---\n\nA finding [@sample].\n'
+    const bib = '@article{sample, title={A finding}, author={Smith, Sam}, year={2026}}\n'
+    local = new Map([['paper.md', encoder.encode(source)], ['references.bib', encoder.encode(bib)]])
+    remote.clear()
+    stored.state = { ...stored.state, trackedPaths: [], baselines: {} }
+    const launch: ProjectSnapshot = {
+      ...project, config: { ...project.config, mainDocument: 'paper.md' },
+      documents: [{ path: 'paper.md', kind: 'manuscript', bytes: source.length, hash: sourceHash(source), modifiedMs: 1 }],
+      bibliographies: [{ path: 'references.bib', kind: 'bibliography', bytes: bib.length, hash: sourceHash(bib), modifiedMs: 1 }],
+    }
+    vi.spyOn(desktopHost, 'readBibliography').mockImplementation(async (_root, path) => {
+      if (path !== 'references.bib') throw new Error('No other bibliography')
+      return { path, content: bib, hash: sourceHash(bib), modifiedMs: 1 }
+    })
+    const selected = initialSyncFiles(await desktopHost.listProjectFiles(launch.root), source, 'paper.md')
+      .filter(file => file.suggested).map(file => file.path)
+    expect(selected).toEqual(['paper.md', 'references.bib'])
+    await persistSyncSelection(launch.root, scope, selected, [])
+    const openRoom = async (saved?: Uint8Array) => {
+      awareness.destroy()
+      binding.document.destroy()
+      const room = new CollaborativeDocument()
+      if (saved) room.applyUpdate(saved, 'reconnect')
+      const created = await initializeCollaborationSource(room, {
+        source, canBootstrap: true, requireEmpty: !saved,
+        resourceProvider: () => selectedSyncResources(launch.root, scope, source, 'paper.md'),
+      })
+      expect(created).toBe(!saved)
+      expect(readProjectResources(room.doc).citations.map(record => record.citekey)).toEqual(['sample'])
+      liveSource = projectCollaborationPortableSource(room)
+      awareness = room.awareness
+      binding = { ...binding, document: room.doc, awareness, publishPortableSource: (next) => {
+        room.reconcilePortableSource(next)
+        liveSource = projectCollaborationPortableSource(room)
+        return liveSource
+      } }
+      return room
+    }
+    const room = await openRoom()
+    const row = () => container.querySelector('input[aria-label="Follow paper.md"]')?.closest('li')
+    await connectAndOpenFiles(launch)
+    const ready = () => Boolean(row()) && button('Sync now')?.disabled === false
+    await until(ready)
+    expect(row()?.textContent).toContain('Up to date')
+    const hash = await projectAssetHash(encoder.encode(source))
+    expect(stored.state.baselines['paper.md']).toEqual({ localHash: hash, remoteVersionId: `live-text:${hash.slice(7)}` })
+    expect(desktopHost.applyProjectSyncFile).not.toHaveBeenCalled()
+    expect(decoder.decode(remote.get('references.bib')?.bytes)).toBe(bib)
+    expect(stored.state.trackedPaths).toEqual(['paper.md', 'references.bib'])
+    expect(local.has('references.json')).toBe(false)
+    expect(liveSource).toBe(source)
+
+    await act(async () => root.unmount())
+    await openRoom(room.encodeUpdate())
+    root = createRoot(container)
+    await connectAndOpenFiles(launch)
+    await until(ready)
+    expect(row()?.textContent).toContain('Up to date')
+    const updated = source + '\nNew local text.\n'
+    local.set('paper.md', encoder.encode(updated))
+    await act(async () => button('Sync now').click())
+    const updatedHash = await projectAssetHash(encoder.encode(updated))
+    await until(ready)
+    expect(stored.state.baselines['paper.md'].localHash).toBe(updatedHash)
+    expect(liveSource).toBe(updated)
+
+    const shared = updated + '\nNew online text.\n'
+    await act(async () => { dialogProps.onRemoteSource(binding.publishPortableSource!(shared)!) })
+    await act(async () => button('Sync now').click())
+    await until(ready)
+    const sharedHash = await projectAssetHash(encoder.encode(shared))
+    expect(decoder.decode(local.get('paper.md'))).toBe(shared)
+    expect(stored.state.baselines['paper.md'].localHash).toBe(sharedHash)
+
+    const localEdit = shared.replace('references.bib', 'local.bib')
+    const onlineEdit = shared.replace('references.bib', 'online.bib')
+    local.set('paper.md', encoder.encode(localEdit))
+    await act(async () => { dialogProps.onRemoteSource(binding.publishPortableSource!(onlineEdit)!) })
+    await act(async () => button('Sync now').click())
+    await until(ready)
+    expect(row()?.classList.contains('conflict')).toBe(true)
+    expect(liveSource).toBe(onlineEdit)
+    expect(decoder.decode(local.get('paper.md'))).toBe(localEdit)
+    expect(decoder.decode(local.get('references.bib'))).toBe(bib)
+    expect(stored.state.baselines['paper.md'].localHash).toBe(sharedHash)
+  })
 
   it('automatically pulls the shared manuscript into its unchanged local default without creating a second text authority', async () => {
     liveSource = onlineSource

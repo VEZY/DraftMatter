@@ -283,10 +283,12 @@ describe('live Hocuspocus collaboration', () => {
     const ownerCollaboration = new CollaborativeDocument(ownerDocument)
     const reviewerCollaboration = new CollaborativeDocument(reviewerDocument)
     const figure = sharedImage('figures/shared.svg', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><text>Shared result</text></svg>'))
+    const vector = sharedImage('figures/vector.pdf', new TextEncoder().encode('%PDF-1.7\n% Shared vector figure\n%%EOF'))
     const reference = { citekey: 'shared2026', type: 'article-journal', title: 'Shared reference', authors: ['Ada Author'], source: 'csl-json' as const }
-    publishProjectResources(ownerDocument, { images: [figure], citations: [reference] })
-    await waitFor(() => readProjectResources(reviewerDocument).images.length === 1 && readProjectResources(reviewerDocument).citations.length === 1, 'Project resources did not reach the browser reviewer.')
-    expect(readProjectResources(reviewerDocument)).toEqual({ images: [figure], citations: [reference] })
+    const resources = { images: [figure, vector], citations: [reference] }
+    publishProjectResources(ownerDocument, resources)
+    await waitFor(() => readProjectResources(reviewerDocument).images.length === 2 && readProjectResources(reviewerDocument).citations.length === 1, 'Project resources did not reach the browser reviewer.')
+    expect(readProjectResources(reviewerDocument)).toEqual(resources)
 
     const quote = 'Canopy response'
     const start = source.indexOf(quote)
@@ -321,7 +323,7 @@ describe('live Hocuspocus collaboration', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     reviewerDocument.getMap(PROJECT_RESOURCES_ROOT).delete('image:figures/shared.svg')
     await waitFor(() => !server.hocuspocus.documents.get(name)?.getConnections().some((connection) => connection.context.userId === 'reviewer'), 'A commenter resource mutation was not refused.')
-    expect(readProjectResources(ownerDocument)).toEqual({ images: [figure], citations: [reference] })
+    expect(readProjectResources(ownerDocument)).toEqual(resources)
     errors.mockRestore()
 
     owner.connection.destroy()

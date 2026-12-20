@@ -42,6 +42,13 @@ retained model output
 `
 
 describe('native HTML export', () => {
+  it('renders Pandoc captions once and keeps image descriptions separate', () => {
+    const html = renderNativeHtmlExport('![**Titre** et légende](figures/test.png){#fig-test width=100% alt="Texte alternatif"}\n\n![*Second* titre](figures/two.png)\n')
+    expect(html).toContain('<figure id="fig-test"><img src="figures/test.png" alt="Texte alternatif"><figcaption><strong>Figure 1.</strong> <strong>Titre</strong> et légende</figcaption></figure>')
+    expect(html).toContain('alt="Second titre"><figcaption><strong>Figure 2.</strong> <em>Second</em> titre</figcaption>')
+    expect(html.match(/<figcaption>/g)).toHaveLength(2)
+  })
+
   it('omits empty retained text displays while retaining the computed inline value', () => {
     const html = renderNativeHtmlExport(cleanArticle.replace('retained model output', ''))
     expect(html).not.toContain('<pre class="execution-output">')

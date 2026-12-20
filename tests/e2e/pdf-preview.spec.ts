@@ -1,4 +1,37 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+
+test('shows page one inside the paper and opens the complete original PDF in a project tab', async ({ page }) => {
+  await page.goto('/tests/e2e/fixtures/pdf-preview.html')
+  const original = await page.evaluate(() => (window as unknown as { seedPdfFigure: () => Promise<string> }).seedPdfFigure())
+  await page.goto('/draft')
+  const figure = page.locator('#fig-vector')
+  const preview = figure.locator('img')
+  await expect(preview).toHaveAttribute('src', /^blob:/)
+  await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  const [red, green, blue, alpha] = await preview.evaluate((image: HTMLImageElement) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 612; canvas.height = 792
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0, 612, 792)
+    return [...context.getImageData(55, 120, 1, 1).data]
+  })
+  expect(alpha).toBe(255)
+  expect(blue).toBeGreaterThan(green)
+  expect(green).toBeGreaterThan(red)
+  await figure.getByRole('button', { name: 'Open PDF' }).click()
+  await expect(page.getByRole('img', { name: 'PDF page 1 of 2' })).toHaveAttribute('data-rendered', 'true')
+  await page.getByRole('button', { name: 'Next PDF page' }).click()
+  await expect(page.getByRole('img', { name: 'PDF page 2 of 2' })).toHaveAttribute('data-rendered', 'true')
+  await page.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }) })
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download file' }).click()
+  const file = await download
+  expect((await readFile(await file.path())).toString('base64')).toBe(original)
+  const source = await page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1'))
+  expect(source).toContain('(figures/vector.pdf){#fig-vector width=100%}')
+  expect(source).not.toContain('blob:')
+})
 
 test('renders a real PDF locally with pages and zoom while keeping active content inert', async ({ page }, testInfo) => {
   const errors: string[] = [], external: string[] = []

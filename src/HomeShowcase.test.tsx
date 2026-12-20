@@ -35,7 +35,9 @@ describe('signed-out Home product showcase', () => {
     expect(paper.textContent).toContain('CIRAD, UMR AMAP, Montpellier F-34398, France')
     expect(paper.textContent).toContain('AMAP, Univ Montpellier, CIRAD, CNRS, INRAE, IRD, Montpellier, France')
     expect(paper.querySelector('.home-demo-abstract')?.textContent).toContain('Abstract')
-    expect(paper.querySelector('.home-demo-abstract p')?.textContent).toMatch(/^Reproducing a published result/)
+    const abstract = paper.querySelector('.home-demo-abstract p')?.textContent
+    expect(abstract).toMatch(/^We illustrate how DraftMatter links a result to its calculation/)
+    expect(abstract).toContain('31.4% of cases without help from the authors')
     expect(paper.querySelector('.home-demo-introduction')?.textContent).toContain('Introduction')
     expect(paper.querySelector('.home-demo-introduction p')?.textContent).toMatch(/^A scientific article can remain accessible/)
     expect(paper.textContent).toContain('We ask how much the reported rate changes when author assistance counts toward success.')

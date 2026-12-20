@@ -4,6 +4,7 @@ import { referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import { desktopHost, type ProjectFileInventory, type ProjectSyncScope } from './desktopHost'
 import { defaultTrackedSyncPaths, MAX_SELECTIVE_SYNC_FILE_BYTES } from './selectiveSync'
 import { publicationAssetPaths } from './publicationAssets'
+import { projectFigureType } from './projectFigureTypes'
 import { MAX_SHARED_IMAGE_BYTES, sharedImage, type ProjectResources } from './sharedEditor/projectResources'
 
 export function syncReferences(source: string, manuscriptPath: string) {
@@ -46,7 +47,7 @@ export async function selectedSyncResources(root: string, scope: ProjectSyncScop
   const references = [...figurePaths, ...bibliographyPaths].filter(selected)
   const inventory = references.length ? await desktopHost.listProjectFiles(root) : undefined
   const sizes = new Map(inventory?.files.map(file => [file.path, file.bytes]))
-  const paths = figurePaths.filter(path => selected(path) && (sizes.get(path) ?? 0) <= MAX_SHARED_IMAGE_BYTES && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(path))
+  const paths = figurePaths.filter(path => selected(path) && (sizes.get(path) ?? 0) <= MAX_SHARED_IMAGE_BYTES && projectFigureType(path))
   const assets = paths.length ? await desktopHost.readProjectAssets(root, paths) : []
   const bibliography = await loadProjectBibliographies(bibliographyPaths.filter(path => selected(path) && (sizes.get(path) ?? 0) <= 10 * 1024 * 1024), async path => (await desktopHost.readBibliography(root, path)).content)
   return {

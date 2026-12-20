@@ -28,7 +28,9 @@ function validatedImages(value: unknown): SharedProjectImage[] {
     const bytes = base64ToBytes(candidate.base64)
     if (!bytes.length || bytes.length > MAX_SHARED_IMAGE_BYTES || paths.has(candidate.path)) throw new Error('Saved browser figures contain an invalid or duplicate image.')
     const image = sharedImage(candidate.path, bytes)
-    if (image.mimeType !== candidate.mimeType || publicationImageType(bytes).mimeType !== candidate.mimeType) throw new Error('A saved browser figure has an inconsistent image type.')
+    // sharedImage already checks both the PDF extension and header. PDF bytes
+    // are kept for the reader, never embedded as an image in a publication.
+    if (image.mimeType !== candidate.mimeType || (image.mimeType !== 'application/pdf' && publicationImageType(bytes).mimeType !== candidate.mimeType)) throw new Error('A saved browser figure has an inconsistent image type.')
     paths.add(image.path)
     images.push(image)
   }

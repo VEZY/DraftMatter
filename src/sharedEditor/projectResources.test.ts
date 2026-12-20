@@ -33,9 +33,13 @@ describe('portable project resources for browser collaborators', () => {
   })
 
   it('rejects unsafe paths, unsupported media and malformed bibliography records', () => {
+    expect(() => sharedImage('fake.pdf', new TextEncoder().encode('<html>'))).toThrow(/supported image/)
     expect(() => sharedImage('../outside.svg', new Uint8Array([1]))).toThrow(/inside the project/)
     expect(() => sharedImage('script.html', new Uint8Array([1]))).toThrow(/supported image/)
     const doc = new Y.Doc()
+    const pdf = sharedImage('plot.pdf', new TextEncoder().encode('%PDF-1.7'))
+    expect(() => publishProjectResources(doc, { images: [{ ...pdf, path: 'plot.png' }], citations: [] })).toThrow(/unsupported/)
+    expect(() => publishProjectResources(doc, { images: [{ ...pdf, mimeType: 'image/png' }], citations: [] })).toThrow(/unsupported/)
     doc.getMap(PROJECT_RESOURCES_ROOT).set('citation:other', { kind: 'citation', record: reference })
     expect(projectResourcesDiagnostic(doc)).toBe('invalid-project-resource')
     doc.destroy()

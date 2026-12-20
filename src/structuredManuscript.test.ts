@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { EditorState } from 'prosemirror-state'
 import { describe, expect, it } from 'vitest'
 import { proposalParagraphPrefix } from './inlineMarkdownTokens'
@@ -287,6 +288,44 @@ Short conclusion placeholder.
       .toBe('#fig-canopy .wide data-credit="Field team"')
   })
 
+  it('edits a Pandoc caption without turning the old caption into alt text', () => {
+    const source = '![**Titre** et légende](figures/test.png){#fig-test width=100%}\n'
+    const parsed = parseStructuredManuscript(source)
+    const caption = parsed.document.firstChild!.child(1)
+    expect(caption.textContent).toBe('Titre et légende')
+    expect(caption.firstChild?.marks[0].type).toBe(manuscriptSchema.marks.strong)
+    expect(serializeStructuredManuscript(parsed.document, parsed.metadata)).toBe(source)
+    const saved = serializeStructuredManuscript(replaceFirstText(parsed.document, 'légende', 'description'), parsed.metadata)
+    expect(saved).toBe(source.replace('légende', 'description'))
+    expect(parseStructuredManuscript(saved).document.firstChild?.child(1).textContent).toBe('Titre et description')
+  })
+
+  it('converts an edited legacy colon caption to one Markdown image with distinct alt text', () => {
+    const parsed = parseStructuredManuscript('![Texte alternatif](figures/test.png){#fig-test width=100%}\n: **Titre** et légende\n')
+    const saved = serializeStructuredManuscript(replaceFirstText(parsed.document, 'légende', 'description'), parsed.metadata)
+    expect(saved).toBe('![**Titre** et description](figures/test.png){#fig-test width=100% alt="Texte alternatif"}\n')
+    const reopened = parseStructuredManuscript(saved)
+    expect(reopened.document.firstChild!.firstChild?.attrs.alt).toBe('Texte alternatif')
+    expect(serializeStructuredManuscript(replaceFirstText(reopened.document, 'description', 'légende'), reopened.metadata))
+      .toBe(saved.replace('description', 'légende'))
+  })
+
+  it.skipIf(!/^pandoc [3-9]\./.test(spawnSync('pandoc', ['--version'], { encoding: 'utf8' }).stdout ?? ''))('remains a single Pandoc Figure after editing the caption', () => {
+    const parsed = parseStructuredManuscript('![**Titre** et légende](figures/test.png){#fig-test width=100% alt="Description"}\n')
+    const saved = serializeStructuredManuscript(replaceFirstText(parsed.document, 'légende', 'suite'), parsed.metadata)
+    const pandoc = spawnSync('pandoc', ['-f', 'markdown', '-t', 'json'], { input: saved, encoding: 'utf8' })
+    expect(pandoc.status, pandoc.stderr).toBe(0)
+    const { blocks } = JSON.parse(pandoc.stdout)
+    expect(blocks.map((block: { t: string }) => block.t)).toEqual(['Figure'])
+    const [attributes, caption, body] = blocks[0].c
+    expect(attributes[0]).toBe('fig-test')
+    expect(caption[1][0].c[0]).toEqual({ t: 'Strong', c: [{ t: 'Str', c: 'Titre' }] })
+    expect(caption[1][0].c.at(-1)).toEqual({ t: 'Str', c: 'suite' })
+    const [imageAttributes, alt] = body[0].c[0].c
+    expect(imageAttributes[2]).toContainEqual(['width', '100%'])
+    expect(alt).toEqual([{ t: 'Str', c: 'Description' }])
+  })
+
   it('round-trips image alt text, filenames and titles with Markdown punctuation', () => {
     const parsed = parseStructuredManuscript('![Old](figures/old.png){#fig-original .wide}\n: Original caption.\n')
     const image = parsed.document.firstChild!.firstChild!
@@ -300,7 +339,7 @@ Short conclusion placeholder.
     const portable = serializeStructuredManuscript(changed, parsed.metadata)
     const reopened = parseStructuredManuscript(portable)
     expect(portable).toContain('(<figures/Canopy (A) [raw] \\<version 2\\>.png>')
-    expect(portable).toContain('Growth \\[A\\] \\\\ set \\*literal\\* \\<canopy\\> \\&copy;')
+    expect(portable).toContain('alt="Growth [A] \\\\ set *literal* <canopy> \\&copy;"')
     expect(reopened.document.firstChild?.type).toBe(manuscriptSchema.nodes.figure)
     expect(reopened.document.firstChild?.firstChild?.attrs).toMatchObject({
       src: attributes.src, alt: attributes.alt, title: attributes.title,

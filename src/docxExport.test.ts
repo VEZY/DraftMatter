@@ -40,6 +40,16 @@ retained model output
 `
 
 describe('native DOCX export', () => {
+  it('uses the rich Pandoc caption and the distinct image description in Word', () => {
+    const result = renderDocxExport('![**Titre** et légende](figures/test.png){#fig-test width=100% alt="Texte alternatif"}\n', {
+      assets: [{ path: 'figures/test.png', bytes: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) }], requireAssets: true,
+    })
+    const readable = new TextDecoder().decode(result.bytes)
+    expect(readable).toContain('descr="Texte alternatif"')
+    expect(readable).toContain('<w:b/></w:rPr><w:t xml:space="preserve">Titre</w:t>')
+    expect(readable.match(/et légende/g)).toHaveLength(1)
+  })
+
   it('embeds a PNG fallback for WebP and keeps its true canvas aspect ratio', () => {
     const webp = new Uint8Array(30)
     webp.set(new TextEncoder().encode('RIFF'), 0)

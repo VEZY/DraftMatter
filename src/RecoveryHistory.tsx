@@ -79,8 +79,19 @@ function previewNode(node: ProseMirrorNode, key: string, depth = 0): ReactNode {
     case 'table_row': return <tr key={key}>{children()}</tr>
     case 'table_cell': return <td key={key}>{children()}</td>
     case 'table_header': return <th key={key} scope="col">{children()}</th>
-    case 'figure': return <figure key={key}>{children()}</figure>
-    case 'image': return <div key={key} className="recovery-preview-image" role="img" aria-label={String(node.attrs.alt || 'Saved manuscript figure')}><Icon name="image" size={22} /><span>{String(node.attrs.alt || 'Saved manuscript figure')}</span><small>Image placeholder</small></div>
+    case 'figure': {
+      const alt = node.firstChild?.attrs.alt
+      const caption = node.maybeChild(1)
+      const label = alt || caption?.textContent || 'Saved manuscript figure'
+      return <figure key={key}>
+        <div className="recovery-preview-image" role="img" aria-label={label}>
+          <Icon name="image" size={22} />
+          {label !== caption?.textContent && <span>{label}</span>}
+          <small>Image placeholder</small>
+        </div>
+        {caption && previewNode(caption, `${key}-caption`, depth)}
+      </figure>
+    }
     case 'caption': return <figcaption key={key}>{children()}</figcaption>
     case 'equation_inline': return <code key={key} className="recovery-preview-equation">{String(node.attrs.tex)}</code>
     case 'equation_block': return <figure key={key} className="recovery-preview-equation"><pre>{String(node.attrs.tex)}</pre>{node.attrs.captionMarkdown && <figcaption>{String(node.attrs.captionMarkdown)}</figcaption>}</figure>

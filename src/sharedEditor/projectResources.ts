@@ -2,11 +2,12 @@ import type * as Y from 'yjs'
 import type { CitationRecord } from '../types'
 import { hasHiddenPathSegment } from '../collaboration/projectFiles'
 import { normalizeProjectRelativePath } from '../projectPaths'
+import { hasPdfHeader, projectFigureType } from '../projectFigureTypes'
 
 export const PROJECT_RESOURCES_ROOT = 'draftmatter:resources'
 export const MAX_PROJECT_RESOURCE_BYTES = 8 * 1024 * 1024
 export const MAX_SHARED_IMAGE_BYTES = 2 * 1024 * 1024
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'])
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'application/pdf'])
 const CITATION_SOURCES = new Set(['bibtex', 'csl-json', 'ris', 'endnote', 'zotero', 'crossref', 'sample'])
 
 export interface SharedProjectImage { kind: 'image'; path: string; mimeType: string; base64: string }
@@ -25,7 +26,7 @@ export function base64ToBytes(base64: string) {
 }
 
 export function sharedImage(path: string, bytes: Uint8Array): SharedProjectImage {
-  const mimeType = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' } as Record<string, string>)[path.split('.').at(-1)?.toLowerCase() ?? '']
+  const mimeType = projectFigureType(path) ?? ''
   const image: SharedProjectImage = { kind: 'image', path, mimeType, base64: bytesToBase64(bytes) }
   if (!validResource(`image:${path}`, image)) throw new Error(`The figure “${path}” cannot be shared. Use a supported image no larger than 2 MB inside the project.`)
   return image
@@ -48,6 +49,11 @@ function validResource(key: string, value: unknown): value is SharedProjectResou
     if (typeof item.path !== 'string' || key !== `image:${item.path}` || normalizeProjectRelativePath(item.path) !== item.path
       || !IMAGE_TYPES.has(item.mimeType) || typeof item.base64 !== 'string' || !item.base64.length
       || item.base64.length > Math.ceil(MAX_SHARED_IMAGE_BYTES / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.base64)) return false
+    if (item.mimeType === 'application/pdf' || /\.pdf$/i.test(item.path)) {
+      // Check only the first 1 KiB on the collaboration server, without parsing a PDF there.
+      if (item.mimeType !== 'application/pdf' || !/\.pdf$/i.test(item.path)
+        || !hasPdfHeader(base64ToBytes(item.base64.slice(0, 1368)))) return false
+    }
     return Object.keys(item).every((name) => ['kind', 'path', 'mimeType', 'base64'].includes(name))
   }
   if (item.kind !== 'citation' || !item.record || !boundedJson(item.record)) return false

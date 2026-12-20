@@ -64,12 +64,14 @@ test.describe('ordinary writing and portable figure files', () => {
     await expect.poll(() => page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1') ?? '')).toMatch(/figures\/field-response-[a-f\d]{8}\.svg/)
     const portable = await page.evaluate(() => localStorage.getItem('draftmatter.structured-source.v1') ?? '')
     const path = portable.match(/figures\/field-response-[a-f\d]{8}\.svg/)![0]
-    expect(portable).toContain(`![Measured field response](${path})`)
+    expect(portable).toContain(`![Observed response through time.](${path})`)
+    expect(portable).toContain('alt="Measured field response"')
     expect(portable).not.toContain('data:image')
     expect(portable).not.toContain(figure.toString('base64'))
 
     await page.reload()
     await expect(renderedFigure).toBeVisible()
+    await expect(manuscript.locator('.structured-figure-caption')).toHaveText('Figure 1. Observed response through time.')
     const restoredImagePaths = await page.evaluate(async () => {
       const scope = localStorage.getItem('draftmatter.browser-asset-scope.v1')
       if (!scope) return []

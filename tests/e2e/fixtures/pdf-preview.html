@@ -21,7 +21,7 @@
     import { ProjectDocumentWorkspace } from '/src/ProjectDocumentWorkspace.tsx'
     import { desktopHost } from '/src/desktopHost.ts'
 
-    function makePdf() {
+    function makePdf(paddingSize = 2 * 1024 * 1024) {
       const pages = ['DraftMatter PDF preview', 'A second page for navigation']
       const objects = [
         '<< /Type /Catalog /Pages 2 0 R /OpenAction 8 0 R >>',
@@ -39,7 +39,7 @@
         objects[index === 0 ? 3 : 5] = `<< /Length ${content.length} >>\nstream\n${content}endstream`
       }
       // A legitimate, unused stream makes the PDF larger than the text-preview limit.
-      const padding = '0'.repeat(2 * 1024 * 1024)
+      const padding = '0'.repeat(paddingSize)
       objects.push(`<< /Length ${padding.length} >>\nstream\n${padding}\nendstream`)
       let document = '%PDF-1.7\n'
       const offsets = [0]
@@ -51,6 +51,18 @@
       return new TextEncoder().encode(document)
     }
     const pdf = makePdf()
+    window.seedPdfFigure = async () => {
+      const { BROWSER_ASSET_SCOPE_KEY, saveBrowserProjectImages } = await import('/src/browserProjectAssets.ts')
+      const { sharedImage } = await import('/src/sharedEditor/projectResources.ts')
+      const path = 'figures/vector.pdf'
+      const original = sharedImage(path, makePdf(0))
+      const scope = crypto.randomUUID()
+      await saveBrowserProjectImages(scope, [original])
+      localStorage.setItem(BROWSER_ASSET_SCOPE_KEY, scope)
+      localStorage.setItem('draftmatter.structured-source.v1', `# A vector figure\n\n![Vector plot](${path}){#fig-vector width=100%}\n`)
+      localStorage.setItem('draftmatter.structured-mode.v1', 'true')
+      return original.base64
+    }
     window.__pdfScriptExecuted = false
     window.pdfPreviewReads = []
     desktopHost.available = true

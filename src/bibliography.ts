@@ -518,34 +518,59 @@ function familyName(author: string) {
   return author.trim().split(/\s+/).at(-1) ?? author
 }
 
-export function pickerAuthorLabel(record: CitationRecord) {
+function authorFamilyNames(record: CitationRecord) {
   const creators = record.cslData?.author
-  const names = record.authorLabels ?? record.authors.map((name, i) => {
+  return record.authorLabels ?? record.authors.map((name, i) => {
     const creator = Array.isArray(creators) ? creators[i] : undefined
     if (typeof creator?.literal === 'string') return creator.literal
     if (typeof creator?.family === 'string') return [creator['non-dropping-particle'], creator.family].filter(Boolean).join(' ')
     return name.includes(',') ? name.split(',')[0].trim() : familyName(name)
   })
+}
+
+export function pickerAuthorLabel(record: CitationRecord) {
+  const names = authorFamilyNames(record)
   return names.length > 2 ? names[0] + ' et al.' : names.join(' & ')
 }
 
-export function formatCitationCluster(records: CitationRecord[], citationItems: CitationItem[] | string[]) {
+/** Disambiguate only the cited works while the author–date processor is unavailable. */
+export function fallbackYearSuffixes(records: CitationRecord[], citedKeys: string[], locale: string) {
+  const cited = new Set(citedKeys)
+  const groups = new Map<string, CitationRecord[]>()
+  for (const record of records) {
+    if (!cited.delete(record.citekey) || !record.year || !record.authors.length) continue
+    const key = JSON.stringify([pickerAuthorLabel(record), record.year])
+    const group = groups.get(key)
+    if (group) group.push(record)
+    else groups.set(key, [record])
+  }
+  const suffixes = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    // The style sorts the bibliography by full author list, year and title.
+    const collator = new Intl.Collator(locale)
+    group.sort((a, b) => collator.compare(authorFamilyNames(a).join(', '), authorFamilyNames(b).join(', '))
+      || collator.compare(a.title, b.title) || collator.compare(a.citekey, b.citekey))
+    group.forEach(({ citekey }, index) => {
+      let suffix = ''
+      for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+        suffix = String.fromCharCode(97 + (n - 1) % 26) + suffix
+      }
+      suffixes.set(citekey, suffix)
+    })
+  }
+  return suffixes
+}
+
+export function formatCitationCluster(records: CitationRecord[], citationItems: CitationItem[] | string[], yearSuffixes?: ReadonlyMap<string, string>) {
   const items = typeof citationItems[0] === 'string'
     ? normalizeCitationItems(undefined, citationItems as string[])
     : normalizeCitationItems(citationItems)
   const labels = items.flatMap((item) => {
     const record = records.find((candidate) => candidate.citekey === item.citekey)
     if (!record) return []
-    const author = item.suppressAuthor
-      ? ''
-      : record.authors.length > 2
-      ? `${familyName(record.authors[0])} et al.`
-      : record.authors.length === 2
-        ? `${familyName(record.authors[0])} & ${familyName(record.authors[1])}`
-        : record.authors.length === 1
-          ? familyName(record.authors[0])
-          : record.citekey
-    const year = record.year ?? (item.suppressAuthor ? record.citekey : '')
+    const author = item.suppressAuthor ? '' : pickerAuthorLabel(record) || record.citekey
+    const year = record.year ? record.year + (yearSuffixes?.get(record.citekey) ?? '') : item.suppressAuthor ? record.citekey : ''
     if (items[0]?.narrative) {
       const details = [year, item.locator, item.suffix].filter(Boolean).join(', ')
       return [[item.prefix, author, details && `(${details})`].filter(Boolean).join(' ')]

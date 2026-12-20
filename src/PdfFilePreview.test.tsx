@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { load, options } = vi.hoisted(() => ({ load: vi.fn(), options: { workerSrc: '' } }))
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ getDocument: load, GlobalWorkerOptions: options }))
 import PdfFilePreview from './PdfFilePreview'
+import { firstPdfPage } from './pdfPreview'
 
 describe('PDF file preview', () => {
   let container: HTMLDivElement, root: ReturnType<typeof createRoot>
@@ -21,6 +22,20 @@ describe('PDF file preview', () => {
   })
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks() })
   const button = (label: string) => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+
+  it('renders only the first page for the manuscript and releases the bounded canvas and worker', async () => {
+    let size = 0
+    const blob = new Blob(['preview'], { type: 'image/png' })
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, callback) {
+      size = Math.max(this.width, this.height)
+      callback(blob)
+    })
+    expect(await firstPdfPage(bytes, new AbortController().signal)).toBe(blob)
+    expect(getPage).toHaveBeenCalledExactlyOnceWith(1)
+    expect(size).toBe(1600)
+    expect(load.mock.calls[0][0].data).not.toBe(bytes)
+    expect(destroy).toHaveBeenCalledTimes(1)
+  })
 
   it('renders and navigates PDF pages with copied bytes, bundled resources and no active layers', async () => {
     await act(async () => root.render(<PdfFilePreview path="references/article.pdf" bytes={bytes} truncated={false} />))

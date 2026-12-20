@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectBibliographyFormat, formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, parseBibTeX, parseCslJson, parseEndNote, parseRis, searchCitations } from './bibliography'
+import { detectBibliographyFormat, fallbackYearSuffixes, formatCitationCluster, loadProjectBibliographies, mergeCitationRecords, parseBibliographyFile, parseBibTeX, parseCslJson, parseEndNote, parseRis, searchCitations } from './bibliography'
 import { sampleCitations } from './sampleCitations'
 import endnoteFixture from './fixtures/bibliography/multi-record.enw?raw'
 import risFixture from './fixtures/bibliography/multi-record.ris?raw'
@@ -171,6 +171,18 @@ describe('local bibliography', () => {
       { citekey: 'vezy2024', prefix: 'see', locator: 'p. 18' },
       { citekey: 'martin2023', suppressAuthor: true, suffix: 'supporting data' },
     ])).toBe('(see Vezy et al., 2024, p. 18; 2023, supporting data)')
+  })
+
+  it('disambiguates abbreviated names by the full author list without modifying the records', () => {
+    const { records } = parseBibTeX(`
+      @article{field, author={Ada Pallas and Ben Chen and Eve Reed}, year={2013}, title={Field methods}}
+      @article{lab, author={Ada Pallas and Eve Abel and Eve Reed}, year={2013}, title={Laboratory methods}}
+    `)
+    const suffixes = fallbackYearSuffixes(records, ['field', 'lab', 'field'], 'en-US')
+    expect(formatCitationCluster(records, [{ citekey: 'lab', narrative: true }], suffixes)).toBe('Pallas et al. (2013a)')
+    expect(formatCitationCluster(records, [{ citekey: 'field', suppressAuthor: true }], suffixes)).toBe('(2013b)')
+    expect(fallbackYearSuffixes(records, ['field', 'field'], 'en-US').size).toBe(0)
+    expect(records.map(record => record.year)).toEqual(['2013', '2013'])
   })
 
   it('loads every discovered project bibliography without making one bad file fatal', async () => {

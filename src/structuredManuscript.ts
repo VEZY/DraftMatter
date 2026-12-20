@@ -142,6 +142,14 @@ function paragraph(id: string, value: string, publishedValues: Record<string, Re
   return manuscriptSchema.nodes.paragraph.createChecked({ id, section: null }, inlineNodes(value, id, publishedValues, publishedValueLanguages))
 }
 
+export function figureCaptionNode(
+  id: string, markdown: string,
+  publishedValues: Record<string, RetainedPublishedValue> = {},
+  publishedValueLanguages: Record<string, ExecutionLanguage | undefined> = {},
+) {
+  return manuscriptSchema.nodes.caption.createChecked({ id }, inlineNodes(markdown, id, publishedValues, publishedValueLanguages))
+}
+
 /** A proposal is inline Markdown and its surrounding spaces belong to the manuscript. */
 export function parseInlineReviewWording(source: string, id: string) {
   const nodes: ProseMirrorNode[] = []
@@ -447,22 +455,22 @@ function parseBlocks(
     if (image) {
       const imageId = id('image', lines[index].raw)
       const sourceAttributes = image.attributes
+      // Older DraftMatter figures placed the caption on a separate colon line
+      // and used the brackets for alt text. Read both forms, emit only Pandoc.
+      const legacyCaption = lines[index + 1]?.content.match(/^:\s+(.+)/)?.[1]
+      const caption = legacyCaption ?? image.captionMarkdown
       const label = sourceAttributes?.match(/(?:^|\s)#([a-zA-Z][\w.:-]*)/)?.[1] ?? null
       const content = [manuscriptSchema.nodes.image.createChecked({
         id: imageId,
         src: image.source,
-        alt: image.alt,
+        alt: image.explicitAlt ?? (legacyCaption ? image.alt : null),
         title: image.title,
         label,
         sourceAttributes,
       })]
-      if (lines[index + 1]?.content.match(/^:\s+(.+)/)) {
-        const caption = lines[index + 1].content.replace(/^:\s+/, '')
-        content.push(manuscriptSchema.nodes.caption.createChecked({ id: `${imageId}-caption` }, inlineNodes(caption, `${imageId}-caption`, publishedValues, publishedValueLanguages)))
-        index += 1
-      }
+      if (caption) content.push(figureCaptionNode(`${imageId}-caption`, caption, publishedValues, publishedValueLanguages))
       blocks.push(manuscriptSchema.nodes.figure.createChecked({ id: id('figure', lines[index].raw) }, content))
-      index += 1
+      index += legacyCaption ? 2 : 1
       continue
     }
 
@@ -665,14 +673,11 @@ export function serializeBlock(node: ProseMirrorNode, ending: string, index = 0)
     if (!image) return ''
     const source = String(image.attrs.src).replace(/[\r\n]/g, ' ')
     const destination = /[\s()<>\\]/.test(source) ? `<${source.replace(/([\\<>])/g, '\\$1')}>` : source
-    const alt = escapeText(String(image.attrs.alt).replace(/[\r\n]/g, ' ')).replace(/[<>&]/g, '\\$&')
+    const captionMarkdown = caption ? serializeInlineContent(caption, ' ') : ''
     const title = image.attrs.title ? ` "${String(image.attrs.title).replace(/[\r\n]/g, ' ').replace(/([\\"&])/g, '\\$1')}"` : ''
-    const attributes = image.attrs.sourceAttributes
-      ? `{${image.attrs.sourceAttributes}}`
-      : image.attrs.label
-        ? `{#${image.attrs.label}}`
-        : ''
-    return `![${alt}](${destination}${title})${attributes}${caption ? `${ending}: ${serializeInlineContent(caption, ending)}` : ''}`
+    const alt = image.attrs.alt == null ? '' : `alt="${String(image.attrs.alt).replace(/[\r\n]/g, ' ').replace(/([\\"&{}])/g, '\\$1')}"`
+    const attributes = [image.attrs.sourceAttributes ?? (image.attrs.label ? `#${image.attrs.label}` : ''), alt].filter(Boolean).join(' ')
+    return `![${captionMarkdown}](${destination}${title})${attributes ? `{${attributes}}` : ''}`
   }
   if (node.type === manuscriptSchema.nodes.footnote_definition) return `[^${node.attrs.label}]: ${node.attrs.contentMarkdown}`
   if (node.type === manuscriptSchema.nodes.table) return serializeTable(node, ending)

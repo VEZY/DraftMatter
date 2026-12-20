@@ -135,7 +135,9 @@ const nodes: Record<string, NodeSpec> = {
     attrs: {
       ...identified,
       src: { default: '' },
-      alt: { default: '' },
+      // Missing descriptions inherit the caption. The shared editor omits
+      // null attributes, so its schema must restore the same default.
+      alt: { default: null },
       title: { default: null },
       label: { default: null },
       sourceAttributes: { default: null },
@@ -147,7 +149,7 @@ const nodes: Record<string, NodeSpec> = {
       const image = element as HTMLImageElement
       return {
         src: image.getAttribute('src'),
-        alt: image.getAttribute('alt') ?? '',
+        alt: image.getAttribute('alt'),
         title: image.getAttribute('title'),
         label: image.dataset.label || image.id || null,
         sourceAttributes: image.dataset.sourceAttributes ?? null,
