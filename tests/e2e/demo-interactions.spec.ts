@@ -20,14 +20,18 @@ for (const width of [390, 1280]) {
       }
       await audit()
       if (width < 500) {
-        const files = page.getByRole('button', { name: 'Files', exact: true })
-        await files.tap()
+        await expect(manuscript).toHaveAttribute('contenteditable', 'false')
+        await page.getByRole('button', { name: 'More', exact: true }).tap()
+        await page.getByRole('dialog', { name: 'Paper tools' }).getByRole('button', { name: 'Files', exact: true }).tap()
         const filter = page.getByLabel('Find a project file')
         await filter.tap()
         await expect(filter).toBeFocused()
         await filter.fill('outcomes')
         await expect(page.getByRole('button', { name: 'Open data/outcomes.csv', exact: true })).toBeVisible()
-        await files.tap()
+        await page.getByRole('button', { name: 'Close project files' }).tap()
+        await expect(filter).toBeHidden()
+        await page.locator('.phone-reading-tools').getByRole('button', { name: 'Edit', exact: true }).tap()
+        await expect(manuscript).toHaveAttribute('contenteditable', 'true')
         await expect(page.locator('.toolbar-cite-button')).toBeVisible()
       }
       await manuscript.focus()
@@ -52,6 +56,7 @@ test.describe('Tour controls on touch screens', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
   test('keeps the Insert menu in reach as the toolbar wraps', async ({ page }) => {
     await page.goto('/demo')
+    await page.locator('.phone-reading-tools').getByRole('button', { name: 'Edit', exact: true }).tap()
     const insert = page.locator('.toolbar-insert-button')
     await insert.tap()
     const menu = page.locator('.toolbar-insert-menu')

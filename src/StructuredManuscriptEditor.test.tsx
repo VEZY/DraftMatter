@@ -638,6 +638,84 @@ describe('full structured manuscript editor', () => {
     expect(changed).not.toHaveBeenCalled()
   })
 
+  it.each(['local', 'shared'])('opens a mobile %s thread on a reading tap, keeps long presses native and lets edits place a caret', async mode => {
+    const body = '# Study\n\nThe observed count was confirmed.\n'
+    const start = body.indexOf('observed count')
+    const manuscript = createReviewThread(body, {
+      start, end: start + 'observed count'.length, threadId: 'dm-thread', anchorId: 'dm-range',
+      author: { id: 'dm-user', name: 'Author' }, message: 'Please verify.',
+    }).document.source
+    const shared = new Y.Doc(), awareness = new Awareness(shared)
+    collaborativeDocuments.push(shared); collaborativeAwareness.push(awareness)
+    const collaboration = mode === 'shared' ? { document: shared, awareness, portableSourceIsProjection: true } : undefined
+    if (collaboration) createCollaborativeProseMirrorState({ ...collaboration, schema: manuscriptSchema, initialDocument: parseStructuredManuscript(body).document })
+    const selected = vi.fn(), opened = vi.fn(), caret = vi.fn(), context = vi.fn(), changed = vi.fn()
+    const render = (reading: boolean) => root.render(<StructuredManuscriptEditor
+      mobileReview readOnly={reading} source={manuscript} onChange={changed} collaboration={collaboration}
+      onReviewSelectionChange={selected} onReviewAnchorSelect={opened}
+      onReviewCaretAnchorChange={caret} onReviewContextMenu={context} />)
+    await act(async () => render(true))
+    const content = container.querySelector<HTMLElement>('.structured-editor-content')!
+    const annotated = () => content.querySelector<HTMLElement>('p .dm-review-thread[data-review-anchor]')!
+    expect(content.getAttribute('contenteditable')).toBe('false')
+    expect(content.getAttribute('aria-readonly')).toBe('true')
+    await act(async () => annotated().click())
+    expect(opened).toHaveBeenCalledWith('dm-range', 'dm-thread')
+    opened.mockClear()
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    await act(async () => annotated().dispatchEvent(menu))
+    expect(menu.defaultPrevented).toBe(false)
+    expect(context).not.toHaveBeenCalled()
+    await selectRenderedText(content, 'observed')
+    expect(selected).toHaveBeenLastCalledWith({ quote: 'observed', occurrence: 0 })
+    await act(async () => annotated().click())
+    expect(opened).not.toHaveBeenCalled()
+    await act(async () => {
+      window.getSelection()!.removeAllRanges()
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    expect(selected).toHaveBeenLastCalledWith(null)
+    await selectRenderedText(content, 'observed')
+    expect(selected).toHaveBeenLastCalledWith({ quote: 'observed', occurrence: 0 })
+    await act(async () => render(false))
+    expect(container.querySelector('.structured-editor-content')).toBe(content)
+    expect(content.getAttribute('contenteditable')).toBe('true')
+    expect(content.getAttribute('aria-readonly')).toBe('false')
+    await act(async () => {
+      content.focus()
+      window.getSelection()!.collapse(annotated().firstChild!, 3)
+      document.dispatchEvent(new Event('selectionchange'))
+      annotated().click()
+    })
+    expect(opened).not.toHaveBeenCalled()
+    expect(caret).toHaveBeenLastCalledWith('dm-range')
+    await act(async () => {
+      window.getSelection()!.collapse(content.querySelector('p')!.lastChild!, 3)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    expect(caret).toHaveBeenLastCalledWith(undefined)
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('preserves shared undo history when switching to mobile reading and back', async () => {
+    const manuscript = '# Study\n\nInitial observation.\n'
+    const shared = new Y.Doc(), awareness = new Awareness(shared)
+    collaborativeDocuments.push(shared); collaborativeAwareness.push(awareness)
+    createCollaborativeProseMirrorState({ document: shared, awareness, schema: manuscriptSchema, initialDocument: parseStructuredManuscript(manuscript).document })
+    const editor = createRef<StructuredManuscriptEditorHandle>()
+    const collaboration = { document: shared, awareness }
+    const render = (reading: boolean) => root.render(<StructuredManuscriptEditor ref={editor} source={manuscript}
+      mobileReview readOnly={reading} onChange={vi.fn()} collaboration={collaboration} />)
+    await act(async () => render(false))
+    await act(async () => { editor.current?.setSearch('Initial'); expect(editor.current?.replaceSearch('New').replaced).toBe(1) })
+    await act(async () => render(true))
+    expect(editor.current?.undo()).toBe(false)
+    expect(shared.getXmlFragment(COLLABORATIVE_PROSEMIRROR_ROOT).toJSON()).toContain('New')
+    await act(async () => render(false))
+    await act(async () => { expect(editor.current?.undo()).toBe(true) })
+    expect(editor.current?.source()).toBe(manuscript)
+  })
+
   it('publishes replacement through collaboration and restores it through collaborative undo', async () => {
     const manuscript = '# Shared search\n\nShared evidence and more evidence.\n'
     const shared = new Y.Doc(), awareness = new Awareness(shared)

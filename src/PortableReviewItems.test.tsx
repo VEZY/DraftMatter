@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import identicalSource from './fixtures/portable/25-review-identical.qmd?raw'
 import { PortableReviewItems } from './PortableReviewItems'
+import { MobileReviewContext } from './mobileReview'
 import { parseReviewMarkup } from './reviewMarkup'
 import { appendReviewThreadMessage, createReviewThread } from './reviewOperations'
 import { projectPortableReviewSource } from './reviewProjector'
@@ -265,6 +266,78 @@ describe('portable review panel items', () => {
     expect(recovered.ranges.find((range) => range.anchorId === 'dm-anchor-recovery')?.complete).toBe(true)
     expect(recovered.threads[0].messages).toEqual(['Retain this comment.'])
     expect(recovered.threads[0].anchorContext?.prefix).toContain('After reloading')
+  })
+
+  it('opens the captured selection on a phone, then shows the posted thread with working edit and reply actions', async () => {
+    function Phone() {
+      const [source, setSource] = useState(identicalSource)
+      const [itemId, onSelect] = useState<string>()
+      const [visible, setVisible] = useState(true)
+      return <MobileReviewContext.Provider value={{ itemId, onSelect, visible, onClose: () => setVisible(false) }}>
+        <PortableReviewItems source={source} selectedTarget={{ quote: 'leaf area declined', occurrence: 0 }}
+          openCommentRequest={1} onApply={next => { latestSource = next; setSource(next) }} />
+      </MobileReviewContext.Provider>
+    }
+    await act(async () => root.render(<Phone />))
+    const sheet = container.querySelector('.mobile-review-sheet')!
+    const textarea = sheet.querySelector('textarea')!
+    expect(text(sheet.querySelector('blockquote'))).toBe('leaf area declined')
+    expect(document.activeElement).toBe(textarea)
+    expect(sheet.querySelector('.portable-review-card')).toBeNull()
+    await input(textarea, 'Are the data available?')
+    await click(button(sheet, 'Add comment'))
+    expect(text(sheet.querySelector('.portable-comment-body'))).toBe('Are the data available?')
+    expect(sheet.querySelectorAll('.portable-review-card')).toHaveLength(1)
+    await click(button(sheet, 'Edit'))
+    await input(sheet.querySelector('textarea')!, 'Please upload the data.')
+    await click(button(sheet, 'Save'))
+    await click(button(sheet, 'Reply'))
+    await input(sheet.querySelector('textarea')!, 'A CSV would be ideal.')
+    await click(sheet.querySelector('[aria-label="Send reply"]')!)
+    expect(parseReviewMarkup(latestSource).threads[0].messages).toEqual(['Please upload the data.', 'A CSV would be ideal.'])
+    await click(sheet.querySelector('[aria-label="All comments and suggestions"]')!)
+    expect(sheet.querySelectorAll('.mobile-review-list button')).toHaveLength(3)
+    await click(button(sheet, 'Please upload the data.'))
+    expect(text(sheet)).toContain('A CSV would be ideal.')
+    await click(sheet.querySelector('[aria-label="Close comments"]')!)
+    expect(container.querySelector('.mobile-review-sheet')).toBeNull()
+  })
+
+  it('keeps the review list readable for mobile viewers without offering author actions', async () => {
+    const render = (itemId?: string) => root.render(
+      <MobileReviewContext.Provider value={{ itemId, visible: true, onSelect: () => {}, onClose: () => {} }}>
+        <PortableReviewItems source={identicalSource} canComment={false} canSuggest={false} canDecide={false} onApply={() => {}} />
+      </MobileReviewContext.Provider>,
+    )
+    await act(async () => render())
+    expect(container.querySelectorAll('.mobile-review-list button')).toHaveLength(2)
+    expect(text(container)).not.toContain('Add comment')
+    await act(async () => render('dm-i02'))
+    expect(container.querySelector('#review-item-dm-i01')).toBeNull()
+    expect(container.querySelector('#review-item-dm-i02')).not.toBeNull()
+    expect(container.querySelector('.review-actions')).toBeNull()
+  })
+
+  it('does not reopen a cancelled phone composer when browsing comments or reuse a previous selection', async () => {
+    const onClose = vi.fn()
+    const render = (visible: boolean, request: number, quote: string) => root.render(
+      <MobileReviewContext.Provider value={{ visible, onSelect: () => {}, onClose }}>
+        <PortableReviewItems source="# Results" canSuggest={false} canDecide={false} selectedTarget={{ quote, occurrence: 0 }}
+          openCommentRequest={request} onApply={() => {}} />
+      </MobileReviewContext.Provider>,
+    )
+    await act(async () => render(true, 1, 'Results'))
+    await input(container.querySelector('textarea')!, 'Draft')
+    await click(button(container, 'Cancel'))
+    expect(onClose).toHaveBeenCalledOnce()
+    await act(async () => render(false, 1, 'Results'))
+    await act(async () => render(true, 1, 'Results'))
+    expect(container.querySelector('textarea')).toBeNull()
+    expect(text(container)).toContain('No comments or suggestions yet')
+    expect(text(container)).toContain('Add comment')
+    await act(async () => render(true, 2, 'Result'))
+    expect(text(container.querySelector('blockquote'))).toBe('Result')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('')
   })
 
   it('creates a comment from the current selection with only a body field', async () => {

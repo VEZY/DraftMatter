@@ -1,0 +1,141 @@
+/* Keep the review state mounted across orientation changes. The modal owns the
+   scroll area on phones, without reserving any space beside the manuscript. */
+.mobile-review-container:not([hidden]),
+.mobile-review-host { display: contents; }
+.mobile-review-container > .review-margin-close { display: none; }
+
+dialog.mobile-review-sheet {
+  position: fixed;
+  inset: auto 0 var(--phone-keyboard, 0px);
+  margin: 0 auto;
+  width: min(100%, 38rem);
+  max-width: 100%;
+  max-height: min(74dvh, calc(100dvh - var(--phone-keyboard, 0px)));
+  padding: 0;
+  border: none;
+  border-radius: 20px 20px 0 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.45 system-ui, sans-serif;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+.mobile-review-sheet[open] { display: flex; flex-direction: column; }
+.mobile-review-sheet::backdrop { background: rgb(25 38 30 / 23%); }
+.mobile-review-sheet > header {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--workspace-divider);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mobile-review-sheet > header h2 {
+  flex: 1;
+  margin: 0 0 0 9px;
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: 650;
+  outline: none;
+}
+.mobile-review-sheet > header button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--sage-dark);
+  border: 0;
+  box-shadow: none;
+  border-radius: 12px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.mobile-review-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 15px 18px max(16px, env(safe-area-inset-bottom));
+  scroll-padding: 12px;
+}
+.mobile-review-body blockquote {
+  margin: 0 0 16px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--sage);
+  background: var(--workspace-chrome);
+  font: 16px/1.45 Georgia, serif;
+  white-space: pre-line;
+  max-height: 5.2em;
+  overflow: auto;
+}
+.mobile-review-list p { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
+.mobile-review-list > strong { display: block; margin-bottom: 6px; }
+.mobile-review-list button {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 12px 0;
+  gap: 12px;
+  text-align: left;
+  white-space: normal;
+}
+.mobile-review-list button + button { border-top: 1px solid var(--workspace-divider); }
+.mobile-review-list button:active, .mobile-review-sheet > header button:active { background: var(--sage-soft); }
+.mobile-review-list svg { flex: none; color: var(--sage); }
+.mobile-review-list button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mobile-review-list small { font-size: 12px; color: var(--muted); margin-left: 7px; }
+.mobile-review-list button > span > span {
+  margin-top: 3px;
+  font: 16px/1.4 Georgia, serif;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.review-margin .mobile-review-sheet .portable-comment-bubble,
+.review-margin .mobile-review-sheet .portable-comment-composer {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  color: var(--ink);
+  transform: none;
+}
+.mobile-review-sheet .portable-review-card[data-review-balloon] { transform: none; }
+.review-margin .mobile-review-sheet :is(.portable-comment-body,.portable-comment-reply p,.comment-author strong,.proposal-copy) {
+  font-size: 16px;
+  line-height: 1.48;
+}
+.review-margin .mobile-review-sheet :is(.portable-comment-reply-meta strong,.review-actions button,.portable-review-problem) { font-size: 14px; }
+.review-margin .mobile-review-sheet :is(.comment-author small,.comment-author time,.portable-comment-reply-meta time) { font-size: 12px; }
+.review-margin .mobile-review-sheet :is(.portable-comment-content,.portable-comment-composer) textarea {
+  font-size: 16px;
+  max-height: min(28dvh, 12rem);
+}
+.review-margin .mobile-review-sheet .portable-thread-actions { justify-content: flex-start; gap: 4px; }
+.review-margin .mobile-review-sheet .portable-thread-actions button,
+.review-margin .mobile-review-sheet .portable-comment-composer > div button,
+.review-margin .mobile-review-sheet .reply-box button,
+.review-margin .mobile-review-sheet .portable-comment-reopen,
+.review-margin .mobile-review-sheet .review-actions button {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 14px;
+  padding: 6px 9px;
+}
+.review-margin .mobile-review-sheet .portable-thread-actions button,
+.review-margin .mobile-review-sheet .reply-box button { color: var(--sage-dark); }
+.review-margin .mobile-review-sheet .portable-thread-actions .portable-delete-thread,
+.review-margin .mobile-review-sheet .portable-thread-actions .resolve-button { font-size: 13px; padding-inline: 5px; }
+.review-margin .mobile-review-sheet .portable-thread-actions .portable-delete-thread { color: var(--danger); }
+.review-margin .mobile-review-sheet .portable-thread-actions :is(.portable-comment-reply-button, [type="submit"]) {
+  background: var(--sage-soft);
+  border-color: var(--workspace-divider);
+}
+.review-margin .mobile-review-sheet .portable-comment-composer > div button:last-child {
+  background: var(--sage-dark);
+  border-color: var(--sage-dark);
+  color: var(--paper);
+}

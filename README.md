@@ -183,6 +183,8 @@ The installed Linux application and Windows setup also expose `draftmatter`: wit
 
 ## Install DraftMatter
 
+On a phone, open [DraftMatter](https://app.draftmatter.eu) and tap **Install DraftMatter**. See [installation and review on a phone](./docs/installation.md#on-a-phone) for iPhone and Android instructions.
+
 Choose a desktop installer on the [download page](https://www.draftmatter.eu/#download). GitHub hosts the release files. The [installation guide](./docs/installation.md) covers checksum verification and first-launch prompts.
 
 ## Verification

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { MobileReviewContext } from './mobileReview'
 import { alignReviewBalloons, type ReviewBalloonMeasurement } from './reviewBalloonAlignment'
 
 const BALLOON_SELECTOR = '[data-review-balloon][data-review-balloon-anchor], [data-review-balloon][data-review-balloon-target-top]'
@@ -17,6 +18,7 @@ export function AlignedReviewRail({
   navigation?: { id: string }
   children: ReactNode
 }) {
+  const mobile = !!useContext(MobileReviewContext)
   const railRef = useRef<HTMLDivElement>(null)
   const spacerRef = useRef<HTMLDivElement>(null)
   const scrollOffset = useRef(0)
@@ -113,10 +115,11 @@ export function AlignedReviewRail({
   }, [editorRef])
 
   useLayoutEffect(() => {
+    if (mobile) return
     pendingNavigation.current = navigation
     scrollOffset.current = 0
     align()
-  }, [align, navigation])
+  }, [align, navigation, mobile])
 
   const schedule = useCallback(() => {
     if (frameRef.current !== undefined) return
@@ -128,6 +131,7 @@ export function AlignedReviewRail({
 
 
   useEffect(() => {
+    if (mobile) return
     const editor = editorRef.current
     const rail = railRef.current
     if (!editor || !rail) return
@@ -163,12 +167,12 @@ export function AlignedReviewRail({
       editor.removeEventListener('load', schedule, true)
       globalThis.removeEventListener('resize', schedule)
     }
-  }, [editorRef, schedule])
+  }, [editorRef, schedule, mobile])
 
   return (
-    <div className="review-scroll" ref={railRef}>
+    <div className={mobile ? 'mobile-review-host' : 'review-scroll'} ref={railRef}>
       {children}
-      <div className="review-alignment-spacer" ref={spacerRef} aria-hidden="true" />
+      {!mobile && <div className="review-alignment-spacer" ref={spacerRef} aria-hidden="true" />}
     </div>
   )
 }

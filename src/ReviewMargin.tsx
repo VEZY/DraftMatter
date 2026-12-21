@@ -1,4 +1,5 @@
 import { Component, type ReactNode, type RefObject } from 'react'
+import { MobileReviewContext, type MobileReview } from './mobileReview'
 import type { MarkupView } from './types'
 
 interface ReviewMarginProps {
@@ -6,6 +7,7 @@ interface ReviewMarginProps {
   display: MarkupView
   visible: boolean
   manuscriptActive: boolean
+  mobile?: MobileReview
   children: ReactNode
 }
 
@@ -19,7 +21,12 @@ export class ReviewMargin extends Component<ReviewMarginProps, unknown, ReadingP
   getSnapshotBeforeUpdate(previous: ReviewMarginProps): ReadingPosition | null {
     // The file workspace restores the exact scroll offset when switching tabs.
     if (!previous.manuscriptActive || !this.props.manuscriptActive) return null
-    if (previous.visible === this.props.visible && previous.display === this.props.display) return null
+    // The phone sheet floats above the page. Only the edit toolbar and
+    // manuscript display mode can change the location of the text underneath.
+    const layoutChanged = previous.mobile || this.props.mobile
+      ? previous.mobile?.reading !== this.props.mobile?.reading
+      : previous.visible !== this.props.visible
+    if (!layoutChanged && previous.display === this.props.display) return null
     const editor = this.props.editorRef.current
     if (!editor || !editor.scrollTop) return null
     const bounds = editor.getBoundingClientRect()
@@ -41,8 +48,12 @@ export class ReviewMargin extends Component<ReviewMarginProps, unknown, ReadingP
   }
 
   render() {
-    return <aside className="review-panel review-margin" aria-label="Manuscript comments" hidden={!this.props.manuscriptActive || !this.props.visible}>
-      {this.props.children}
-    </aside>
+    const { mobile, children } = this.props
+    const visible = this.props.manuscriptActive && this.props.visible
+    return <MobileReviewContext.Provider value={mobile && { ...mobile, visible }}>
+      <aside className={mobile ? 'mobile-review-container review-margin' : 'review-panel review-margin'} aria-label="Manuscript comments" hidden={!visible}>
+        {children}
+      </aside>
+    </MobileReviewContext.Provider>
   }
 }

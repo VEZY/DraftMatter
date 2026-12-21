@@ -133,6 +133,10 @@ test.describe('touch writing tools', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
   test('keeps tools visible and bounded without requiring a hover gesture', async ({ page }) => {
     await page.goto('/draft')
+    const edit = page.locator('.phone-reading-tools').getByRole('button', { name: 'Edit', exact: true })
+    await expect(edit).toBeVisible()
+    await expect(toolbar(page)).toBeHidden()
+    await edit.tap()
     await expect(toolbar(page)).toHaveCSS('opacity', '1')
     await expect(toolbar(page).getByRole('button', { name: 'Insert citation', exact: true })).toBeVisible()
     await assertWithinWindow(page)
@@ -144,7 +148,9 @@ test.describe('touch writing tools', () => {
 
   test('lets a touch user show and hide writing tools in focus mode', async ({ page }) => {
     await page.goto('/draft')
-    await page.getByRole('button', { name: 'Enter focus mode', exact: true }).tap()
+    await page.locator('.phone-reading-tools').getByRole('button', { name: 'Edit', exact: true }).tap()
+    await page.getByRole('button', { name: 'More', exact: true }).tap()
+    await page.getByRole('dialog', { name: 'Paper tools' }).getByRole('button', { name: 'Enter focus mode', exact: true }).tap()
     const exit = page.getByRole('button', { name: 'Leave focus mode', exact: true })
     const toggle = page.getByRole('button', { name: 'Show writing tools', exact: true })
     await expect(exit).toBeVisible()

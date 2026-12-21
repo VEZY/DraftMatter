@@ -1,0 +1,129 @@
+/* A single uninterrupted reading column on phone-sized touch screens. */
+.app-shell.phone-layout {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--phone-keyboard, 0px));
+  min-height: 0;
+  overflow: hidden;
+  --reader-green: #315a46;
+}
+.app-shell.phone-layout .workspace { flex: 1 1 0; min-height: 0; height: auto; }
+.app-shell.phone-layout .topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: auto;
+  min-height: 54px;
+  flex: none;
+  gap: 6px;
+  padding: calc(5px + env(safe-area-inset-top)) 12px 5px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--workspace-divider);
+}
+.app-shell.phone-layout.focus-mode .topbar { display: none; }
+.phone-layout .topbar .brand-block { min-width: 0; flex: 1; }
+.phone-layout .topbar .wordmark { display: flex; padding: 0; flex: none; width: 34px; min-height: 44px; align-items: center; }
+.phone-layout .brand-mark { display: block; width: 27px; height: 27px; }
+.phone-layout .brand-mark img { width: 100%; height: 100%; }
+.app-shell.phone-layout .app-rail,
+.phone-layout .wordmark > span:last-child,
+.phone-layout .topbar-divider,
+.phone-layout .topbar .panel-toggle,
+.app-shell.phone-layout .topbar .writing-command,
+.app-shell.phone-layout .topbar .topbar-actions > :not(.topbar-completion-actions),
+.phone-layout .topbar .topbar-completion-actions .compact-tool,
+.phone-layout .topbar .review-options-trigger,
+.phone-layout .topbar .sequential-review-actions,
+.phone-layout .project-document-tabs:has(> :only-child),
+.phone-layout .manuscript-line-gutter,
+.phone-layout .dm-review-margin-marker { display:none; }
+.app-shell.phone-layout .topbar :is(.topbar-actions, .topbar-completion-actions, .review-controls, .export-wrap) { display:contents; }
+.phone-layout .topbar .project-switcher-wrap { min-width:0; flex:1; }
+.app-shell.phone-layout .topbar .project-switcher { width:100%; min-height:44px; padding:0; gap:5px; justify-content:start; }
+.phone-layout .topbar .project-switcher-name { font:600 14px/1.3 system-ui,sans-serif; text-align:left; }
+.phone-layout .topbar .project-dot { flex-shrink:0; }
+.app-shell.phone-layout .topbar :is(.project-menu,.export-menu,.review-display-options-popover) {
+  position:fixed; inset:calc(58px + env(safe-area-inset-top)) 8px auto; width:auto; max-width:none;
+  max-height:calc(100dvh - 76px - env(safe-area-inset-top)); overflow-y:auto; overscroll-behavior:contain;
+}
+.phone-reading-tools { display:flex; flex:none; gap:5px; align-items:center; }
+.phone-layout .phone-reading-tools > button, .phone-layout .phone-tools button, .phone-layout .phone-example-notice button {
+  background:transparent; color:var(--reader-green); border:0; border-radius:10px; box-shadow:none;
+  display:flex; align-items:center; justify-content:center; gap:5px; min-width:44px; min-height:44px;
+  padding:0 6px; font:600 14px/1.2 system-ui,sans-serif;
+}
+.phone-layout .phone-reading-tools .phone-size { font:19px/1 Georgia,serif; }
+.phone-layout .phone-reading-tools .phone-edit { background:#e9f1eb; padding:0 11px; }
+.phone-layout .phone-tools {
+  display:flex; justify-content:space-evenly; gap:3px; flex:none; position:relative;
+  padding:4px max(6px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+  background:var(--paper); border-top:1px solid var(--workspace-divider);
+}
+.phone-layout .phone-tools > button {
+  flex:1; flex-direction:column; gap:3px; min-height:50px; white-space:nowrap; padding:2px 6px; font-size:12px;
+}
+.phone-layout .phone-tools > .phone-comment { flex:1.55; }
+.phone-layout .phone-tools > button span { display:flex; align-items:center; gap:3px; }
+.phone-layout .phone-tools > button b { border-radius:12px; padding:2px 6px; font:600 11px/1.2 system-ui; background:#e7efe8; }
+.phone-layout .phone-tools button:is(:active,[aria-pressed=true]) { background:#eaf2eb; }
+.phone-layout .phone-tools .ready { background:var(--reader-green); color:#fff; }
+.phone-comment-hint {
+  position:absolute; inset:auto 10px calc(100% + 6px);
+  display:flex; align-items:center; gap:6px; background:#eff5ef; color:#274e37;
+  border:1px solid #c8daca; border-radius:13px; padding:9px 5px 9px 14px; font:14px/1.45 system-ui;
+  box-shadow:var(--shadow-sm); z-index:12;
+}
+.phone-layout .phone-more {
+  position:fixed; margin:0 auto; inset:auto 0 0; width:min(100%,36rem); max-width:100%;
+  max-height:85dvh; overflow-y:auto; overscroll-behavior:contain;
+  border:0; border-radius:20px 20px 0 0; background:var(--paper); color:var(--ink);
+  padding:8px 14px calc(12px + env(safe-area-inset-bottom)); box-shadow:var(--shadow-md);
+}
+.phone-more::backdrop { background:rgb(24 43 29 / 23%); }
+.phone-layout .phone-more > div:first-child {
+  display:flex; align-items:center; justify-content:space-between; padding-left:8px;
+  border-bottom:1px solid var(--workspace-divider); margin-bottom:6px; font:16px/1.4 system-ui;
+}
+.phone-layout .phone-more > button { width:100%; gap:13px; justify-content:start; font:500 16px/1.4 system-ui; padding:0 10px; }
+.app-shell.phone-layout .left-panel {
+  left:0; width:min(330px,calc(100vw - 54px)); box-shadow:var(--shadow-md);
+}
+.phone-layout .phone-dismiss-panel {
+  position:absolute; inset:0; z-index:34; background:rgb(25 38 30 / 16%); border:none;
+}
+.phone-layout .editor-area { background:var(--paper); overscroll-behavior:contain; scroll-padding-block:50px; }
+.app-shell.phone-layout .editor-area .manuscript {
+  margin:0; border:0; border-radius:0; box-shadow:none; width:100%; min-width:0;
+  padding:22px max(20px,env(safe-area-inset-right)) 70px max(20px,env(safe-area-inset-left));
+}
+.phone-layout:not(.phone-reading) .editor-area .manuscript { padding-top:104px; }
+.app-shell.phone-layout .floating-writing-toolbar-shell > .format-toolbar.floating-writing-toolbar { padding-inline:8px; }
+.phone-layout .structured-editor-content { overflow-wrap:anywhere; }
+.phone-layout .structured-block-drag-handle {
+  left:-20px; width:19px; height:28px; transform:none;
+  background:transparent; color:var(--sage); border:0; box-shadow:none;
+}
+.phone-layout .structured-editor-content > :is(p,ul,ol,blockquote),
+.phone-layout .structured-editor-content > :is(ul,ol,blockquote) :is(p,li) { font-size:var(--reading-size,18px); line-height:1.55; }
+.phone-layout .structured-publication-affiliations li { font-size:13px; }
+.phone-layout .structured-manuscript-editor[data-read-only=true] .structured-editor-content { user-select:text; -webkit-user-select:text; }
+.phone-layout.phone-reading .dm-review-thread[data-review-anchor] {
+  background:#e8f1e9; cursor:pointer; text-decoration:underline dashed #547a61 1px; text-underline-offset:3px;
+}
+.phone-layout .structured-editor-content .structured-citation {
+  color:var(--reader-green); background:transparent; border:none; border-radius:0; box-shadow:none;
+  padding:0; display:inline; font:inherit; white-space:normal;
+}
+.phone-layout.phone-reading .structured-editor-content .structured-citation:hover { text-decoration:underline; }
+.phone-layout .phone-example-notice {
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+  font:500 12px/1.4 system-ui,sans-serif; color:#5c685f; background:#f3f6f2;
+  margin:-22px -20px 17px; padding:0 14px 0 20px;
+}
+.phone-layout .phone-example-notice button { text-decoration:underline; font-size:12px; flex:none; }
+.phone-layout.phone-reading .browser-execution-banner { display:none; }
+.phone-layout .paper-meta-row { margin-bottom:13px; }
+.phone-layout .editor-area .structured-manuscript .structured-editor-content h1 { font-size:1.95rem; line-height:1.13; }
+.phone-layout .editor-area .structured-manuscript .structured-editor-content h2 { font-size:1.55rem; line-height:1.2; }
+.phone-layout .editor-area .structured-manuscript .structured-editor-content [data-section-kind="abstract"] h2 { font-size:13px; }
+.phone-layout .toast { bottom:calc(73px + env(safe-area-inset-bottom)); pointer-events:none; }

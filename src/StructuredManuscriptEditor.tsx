@@ -327,6 +327,9 @@ export interface StructuredManuscriptEditorProps {
   onReviewSelectionChange?: (selection: StructuredReviewSelection | null) => void
   onReviewContextMenu?: (selection: StructuredReviewSelection | null, point: { x: number; y: number; hasSelection: boolean; blockId?: string }) => void
   onReviewAnchorSelect?: (anchorId: string, reviewId?: string, toggle?: boolean) => void
+  /** Taps open threads in read-only mode. While editing they only place the caret. */
+  mobileReview?: boolean
+  onReviewCaretAnchorChange?: (anchorId: string | undefined) => void
   onCommandRequest?: () => void
   onLinkRequest?: () => void
   suggestionMode?: boolean
@@ -466,6 +469,10 @@ function importedFigureNode(figure: ImportedFigure, labels: Set<string>) {
     : friendlyObjectLabel('figure', requestedLabel || figure.caption?.trim() || figure.alt.trim() || figure.source, labels)
   labels.add(label)
   return newFigureNode(figure.source, figure.alt, figure.caption, label)
+}
+
+function selectsManuscriptText(root: HTMLElement, selection = root.ownerDocument.getSelection()) {
+  return Boolean(selection && !selection.isCollapsed && root.contains(selection.anchorNode) && root.contains(selection.focusNode))
 }
 
 function selectedReviewText(view: EditorView, source?: string, metadata?: StructuredManuscriptMetadata): StructuredReviewSelection | null {
@@ -4344,6 +4351,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   onReviewSelectionChange,
   onReviewContextMenu,
   onReviewAnchorSelect,
+  mobileReview = false,
+  onReviewCaretAnchorChange,
   onCommandRequest,
   onLinkRequest,
   suggestionMode = false,
@@ -4408,6 +4417,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   const onReviewSelectionRef = useRef(onReviewSelectionChange)
   const onReviewContextMenuRef = useRef(onReviewContextMenu)
   const onReviewAnchorSelectRef = useRef(onReviewAnchorSelect)
+  const mobileReviewRef = useRef(mobileReview)
+  const onReviewCaretAnchorChangeRef = useRef(onReviewCaretAnchorChange)
   const onCommandRequestRef = useRef(onCommandRequest)
   const onLinkRequestRef = useRef(onLinkRequest)
   const suggestionModeRef = useRef(suggestionMode)
@@ -4461,6 +4472,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   onReviewSelectionRef.current = onReviewSelectionChange
   onReviewContextMenuRef.current = onReviewContextMenu
   onReviewAnchorSelectRef.current = onReviewAnchorSelect
+  mobileReviewRef.current = mobileReview
+  onReviewCaretAnchorChangeRef.current = onReviewCaretAnchorChange
   onCommandRequestRef.current = onCommandRequest
   onLinkRequestRef.current = onLinkRequest
   suggestionModeRef.current = suggestionMode
@@ -4563,6 +4576,8 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     return target ? { quote: target.quote, occurrence: 0, proposalTarget: target } : null
   }
   const emitReviewSelection = (view: EditorView) => {
+    if (mobileReviewRef.current && readOnlyRef.current && !view.state.selection.empty
+      && !selectsManuscriptText(view.dom)) return emitSelection(null)
     // Reading the native DOM selection immediately after replacing editable
     // text forces layout in the typing path. Widget selections report through
     // selectionchange; the editor already knows whether its caret is collapsed.
@@ -5858,6 +5873,9 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
     const projectedDocument = fragment
       ? sharedReviewProjection(yXmlFragmentToProseMirrorRootNode(fragment, manuscriptSchema), parsed.document, reviewDecorationRef.current!)
       : withReviewWording(parsed.document, reviewDecorationRef.current!)
+    // A long press can produce a synthetic click after the native handles appear.
+    // Dismissing an existing selection by tapping should not also open a thread.
+    let selectionGesture = false
     const view = new EditorView(host, {
       createSelectionBetween: (editor, anchor, head) => {
         const start = anchor.pos < head.pos ? anchor : head
@@ -5868,13 +5886,14 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
       state: editorState(projectedDocument, sharedPlugin, searchOptions()),
       editable: () => !readOnlyRef.current,
-      attributes: {
+      attributes: () => ({
         role: 'textbox',
         'aria-label': ariaLabel,
         'aria-multiline': 'true',
+        'aria-readonly': String(readOnlyRef.current),
         spellcheck: 'true',
         class: 'structured-editor-content',
-      },
+      }),
       decorations: (state) => {
         const pending = pendingSuggestionRef.current
         const byline = publicationBylineRef.current
@@ -5929,6 +5948,10 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         return set
       },
       handleDOMEvents: {
+        pointerdown: (editorView) => {
+          if (mobileReviewRef.current) selectionGesture = selectsManuscriptText(editorView.dom)
+          return false
+        },
         cut: (editor, event) => {
           if (!event.clipboardData || editor.state.selection.empty || readOnlyRef.current) return false
           const { from, to } = withRetainedOutput(editor.state.doc, editor.state.selection.from, editor.state.selection.to)
@@ -6030,6 +6053,20 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
         click: (editorView, event) => {
           if (navigation.place(editorView, event)) { event.preventDefault(); return true }
           if (!readOnlyRef.current && placeAfterFinalWording(editorView, event)) return true
+          if (mobileReviewRef.current && event.target instanceof Element) {
+            const point = event.target.closest('.dm-review-point')
+            if (!point && (!readOnlyRef.current || selectionGesture || selectsManuscriptText(editorView.dom)
+              || event.target.closest('button, a, input, textarea, .cm-editor, [data-dm-node="published-value"]'))) return false
+            const anchor = event.target.closest<HTMLElement>('[data-review-anchor]')?.dataset.reviewAnchor
+            if (anchor) {
+              const threads = reviewDecorationRef.current?.records.get(anchor)?.filter(record =>
+                record.kind === 'thread' && record.status !== 'deleted'
+                && (!reviewAuthorIdRef.current || record.authorId === reviewAuthorIdRef.current))
+              const thread = threads?.find(record => record.status === 'open') ?? threads?.[0]
+              onReviewAnchorSelectRef.current?.(anchor, thread?.id)
+            }
+            return false
+          }
           if (wordingSelection(editorView)) return false
           if (event.target instanceof Element && event.target.closest('.structured-link-edit')) return true
           if (suggestionModeRef.current && !readOnlyRef.current && restoreTrailingWordingCaret(editorView)) return false
@@ -6369,6 +6406,11 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       },
     })
     const openReviewContextMenu = (event: MouseEvent) => {
+      if (mobileReviewRef.current) {
+        // Let iOS and Android handle selection, magnification and copying.
+        selectionGesture = true
+        return
+      }
       const handle = event.target instanceof Element && event.target.closest<HTMLElement>('.structured-block-drag-handle')
       if (handle && handle.dataset.blockId && onReviewContextMenuRef.current) {
         event.preventDefault()
@@ -6403,12 +6445,33 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       onReviewContextMenuRef.current(target, { x: event.clientX, y: event.clientY, hasSelection: !view.state.selection.empty })
     }
     host.addEventListener('contextmenu', openReviewContextMenu, true)
-    const readProposalSelection = () => {
+    const readNativeSelection = () => {
       navigation.rememberCaret(view)
+      if (mobileReviewRef.current) {
+        const native = host.ownerDocument.getSelection()
+        if (!readOnlyRef.current) {
+          const node = native?.focusNode
+          const element = node instanceof Element ? node : node?.parentElement
+          const anchor = native?.isCollapsed && element && view.dom.contains(element)
+            ? element.closest<HTMLElement>('.dm-review-thread[data-review-anchor]')?.dataset.reviewAnchor
+            : undefined
+          onReviewCaretAnchorChangeRef.current?.(anchor)
+        }
+        if (!selectsManuscriptText(view.dom, native)) {
+          emitSelection(null)
+          return
+        }
+        selectionGesture = true
+        // ProseMirror can retain the previous range when native handles are
+        // dismissed. Reselecting the same words won't trigger a new transaction.
+        if (readOnlyRef.current && !reviewSelectionSignatureRef.current && !view.state.selection.empty) {
+          emitReviewSelection(view)
+        }
+      }
       const selection = wordingSelection(view)
       if (selection) emitSelection(selection)
     }
-    host.ownerDocument.addEventListener('selectionchange', readProposalSelection)
+    host.ownerDocument.addEventListener('selectionchange', readNativeSelection)
     view.setProps({
       dispatchTransaction(transaction) {
         if (view.isDestroyed) return
@@ -6566,7 +6629,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
       pendingSuggestionRef.current = undefined
       document.querySelectorAll('.structured-heading-dialog-backdrop, .structured-link-dialog-backdrop').forEach((dialog) => dialog.remove())
       host.removeEventListener('contextmenu', openReviewContextMenu, true)
-      host.ownerDocument.removeEventListener('selectionchange', readProposalSelection)
+      host.ownerDocument.removeEventListener('selectionchange', readNativeSelection)
       navigation.dispose()
       objectReferenceNavigationRef.current = undefined
       viewRef.current = null

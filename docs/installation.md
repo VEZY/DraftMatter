@@ -1,5 +1,24 @@
 # Install DraftMatter
 
+## On a phone
+
+Open [app.draftmatter.eu](https://app.draftmatter.eu) in your browser. Tap **Install DraftMatter** on the home page or choose **More → Install DraftMatter** in a manuscript.
+
+- **iPhone** — In Safari, tap **Share** (sometimes under **…**), then **Add to Home Screen**. Turn on **Open as Web App** if available and tap **Add**.
+- **Android** — Confirm the browser's installation prompt. If you see instructions instead, open the browser menu and choose **Install app** or **Add to Home screen**. Some browsers offer a shortcut that opens in a tab.
+
+Open the icon and sign in with the same account to find your online papers. You still need a connection for collaboration. A draft saved only in a browser tab stays in that browser.
+
+### Review a manuscript
+
+Papers open in reading mode. Tap a highlighted passage to see its discussion or tap **Review** to browse the threads and suggestions.
+
+To leave a comment, touch and hold a word, drag the selection handles, then tap **Add comment**. Check the quoted passage, write your message and tap **Add comment** again. To revise your own message, open the discussion, tap **Edit**, then **Save**.
+
+If you can edit the paper, tap **Edit** at the top. Tapping the text now places the cursor. When the cursor is in a commented passage, **Open comment** appears at the bottom. Tap **Done** to return to reading.
+
+## On a computer
+
 Open [Download DraftMatter](https://www.draftmatter.eu/#download) and choose your operating system and processor. The files are hosted on [GitHub Releases](https://github.com/VEZY/DraftMatter/releases). You can also reach the download page from **Download desktop app** on the web app home.
 
 These downloads do not carry a verified publisher signature. macOS uses a free ad hoc signature and is not notarized; Windows installers are unsigned. First-launch warnings are expected, and managed computers may block installation. The steps below approve only the chosen download; do not disable system-wide security controls.

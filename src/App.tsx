@@ -33,6 +33,7 @@ import { RunCellsControl, RUN_ALL_CELLS_DESCRIPTION } from './RunCellsControl'
 import { ManuscriptOutlineTree, type ManuscriptOutlineItem } from './ManuscriptOutlineTree'
 import './writingWorkspace.css'
 import { FloatingWritingToolbar } from './FloatingWritingToolbar'
+import { PhoneTextSize, PhoneTools, usePhoneLayout } from './MobileManuscript'
 import { ComputationSetupPanel } from './ComputationSetupPanel'
 import { LanguageEnvironmentOptions } from './LanguageEnvironmentOptions'
 import { ManuscriptFind } from './ManuscriptFind'
@@ -1011,6 +1012,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [structuredOutline, setStructuredOutline] = useState<StructuredOutlineItem[]>([])
   const [activeOutlineId, setActiveOutlineId] = useState<string>()
   const [structuredReviewSelection, setStructuredReviewSelection] = useState<StructuredReviewSelection | null>(null)
+  const phoneLayout = usePhoneLayout()
+  const isPhone = phoneLayout && structuredMode && !desktopSession && !isTauri() && !exampleTourOpen
+  const [phoneEditing, setPhoneEditing] = useState(false)
+  const [phoneCaretAnchor, setPhoneCaretAnchor] = useState<string>()
+  const [phoneReviewId, setPhoneReviewId] = useState<string>()
+  const phoneCommentTarget = useRef<StructuredReviewSelection | null>(null)
   const [reviewContextMenu, setReviewContextMenu] = useState<({ selection: StructuredReviewSelection | null; hasSelection: boolean; blockId?: string } | { citation: { id: string; item: CitationItem } }) & { x: number; y: number }>()
   const [openCommentRequest, setOpenCommentRequest] = useState(0)
   const [externalExportSource, setExternalExportSource] = useState<string>()
@@ -1171,6 +1178,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const canEditManuscript = !collaborationSessionActive || Boolean(activeCollaborationCapabilities?.edit)
   manuscriptEditAllowedRef.current = canEditManuscript
   const canCommentReview = !collaborationSessionActive || Boolean(activeCollaborationCapabilities?.comment)
+  const phoneReading = isPhone && (!phoneEditing || !canEditManuscript)
   const canSuggestReview = !collaborationSessionActive || Boolean(activeCollaborationCapabilities?.suggest)
   const canDecideReview = !collaborationSessionActive || Boolean(activeCollaborationCapabilities?.decide)
   const activeReviewAuthor = collaborativeEditorBinding?.user
@@ -1562,6 +1570,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   const closeDocumentFind = () => {
     setFindOpen(false)
+    if (isPhone) setLeftPanelOpen(false)
     structuredEditorRef.current?.setSearch('')
     structuredEditorRef.current?.focus()
   }
@@ -2545,6 +2554,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }, [runtimeInventory, selectedKernelNames])
 
   useLayoutEffect(() => { setSelectedReviewAuthor(undefined) }, [recoveryDocumentIdentity])
+
+  useLayoutEffect(() => {
+    setPhoneEditing(false)
+    setPhoneCaretAnchor(undefined)
+    setPhoneReviewId(undefined)
+  }, [recoveryDocumentIdentity, isPhone])
 
   useLayoutEffect(() => {
     const editor = editorAreaRef.current
@@ -4797,7 +4812,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   const setTrackedChangesDisplay = (display: MarkupView) => {
     setMarkupView(display)
-    if (display === 'simple') showReviewPanel()
+    if (display === 'simple' && !isPhone) showReviewPanel()
   }
 
   const toggleTrackChanges = () => {
@@ -4806,7 +4821,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setSuggestionMode(enabled)
     if (enabled) {
       setMarkupView('all')
-      showReviewPanel()
+      if (isPhone) setPhoneEditing(true)
+      else showReviewPanel()
       setToast('Track changes on · additions and deletions will be proposed for review')
     } else setToast('Track changes off · edits apply directly')
   }
@@ -4818,6 +4834,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
   const addCommentToSelection = (selection: StructuredReviewSelection, range?: Range) => {
     if (!canCommentReview) return
+    // Keep the passage when tapping the reply field collapses the iOS selection.
+    phoneCommentTarget.current = selection
+    setPhoneReviewId(undefined)
     commentRangeRef.current = range ?? null
     const editor = editorAreaRef.current
     const rect = range?.getBoundingClientRect()
@@ -4861,9 +4880,26 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const candidates = reviewQueue.filter((item) => item.anchorId === anchorId)
     const id = reviewId ?? candidates.find((candidate) => candidate.id === activeReviewId)?.id ?? candidates[0]?.id
     if (!id) return
+    if (isPhone) setPhoneReviewId(id)
     setActiveReviewId(id)
     setFocusedThreadId(id)
     setRailNavigation({ id })
+  }
+
+  const closePhoneReview = () => {
+    setRightPanelOpen(false)
+    setPhoneReviewId(undefined)
+    setFocusedThreadId(undefined)
+    setActiveReviewId(undefined)
+    setRailNavigation(undefined)
+    setCommentComposerOpen(false)
+  }
+
+  const addPhoneComment = () => {
+    if (!structuredReviewSelection) return
+    const native = window.getSelection()
+    const range = native?.rangeCount && !native.isCollapsed ? native.getRangeAt(0).cloneRange() : undefined
+    addCommentToSelection(structuredReviewSelection, range)
   }
 
   const liveDocumentSwitchBlocked = () => {
@@ -4984,7 +5020,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         builtInProject: 'inspectable-paper',
         successMessage: 'Opened the complete example · editable browser copy',
       })
-      if (opened) setExampleTourOpen(startTour)
+      if (opened) setExampleTourOpen(startTour && (!isPhone || new URLSearchParams(location.search).get('tour') === '1'))
     } catch (error) {
       setToast(`Could not open the complete example · ${readableError(error)}`)
     } finally {
@@ -6892,8 +6928,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   return (
     <>
     {manuscriptPicker}
-    <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${decisionTarget ? 'reviewing-decision' : ''} ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''}`}>
-      {demoMode && <BrowserDemoNotice onStartTour={exampleTourOpen ? undefined : () => setExampleTourOpen(true)} />}
+    <div inert={projectBusy || Boolean(pendingProject)} className={`app-shell ${decisionTarget ? 'reviewing-decision' : ''} ${focusMode ? 'focus-mode' : ''} ${demoMode ? 'browser-demo-shell' : ''} ${isPhone ? 'phone-layout' : ''} ${phoneReading ? 'phone-reading' : ''}`}>
+      {demoMode && !isPhone && <BrowserDemoNotice onStartTour={exampleTourOpen ? undefined : () => setExampleTourOpen(true)} />}
       <svg className="app-sketch-defs" aria-hidden="true">
         <defs>
           <filter id="app-pencil-wobble" x="-8%" y="-8%" width="116%" height="116%" colorInterpolationFilters="sRGB">
@@ -6944,6 +6980,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             </dialog>
             {projectMenuOpen && (
               <div className="project-menu popover">
+                {isPhone && demoMode && <>
+                  <button onClick={() => { setProjectMenuOpen(false); setExampleTourOpen(true) }}><Icon name="spark"/><span>Start guided tour</span></button>
+                  <button onClick={() => location.assign('/demo')}><Icon name="undo"/><span>Reset example</span></button>
+                </>}
                 <div className="project-menu-current">
                   <span className="project-file-icon"><Icon name="document" size={17} /></span>
                   <span><strong>{desktopSession?.path ?? filename}</strong><small title={desktopSession?.root}>{desktopSession
@@ -6995,6 +7035,17 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           <span className="shortcut">{commandUsesMetaKey ? <><Icon name="command" size={12} />P</> : 'Ctrl+P'}</span>
         </button>
 
+        {isPhone && manuscriptFileActive && <div className="phone-reading-tools">
+          <PhoneTextSize />
+          {canEditManuscript && !structuredReviewProjection && <button type="button" className="phone-edit" onClick={() => {
+            if (phoneEditing) {
+              structuredEditorRef.current?.flushReviewEdits()
+              setInsertMenuOpen(false)
+              setPhoneCaretAnchor(undefined)
+            }
+            setPhoneEditing(!phoneEditing)
+          }}><Icon name={phoneReading ? 'review' : 'check'} size={16}/>{phoneReading ? 'Edit' : 'Done'}</button>}
+        </div>}
         <div className="topbar-actions">
           {openInDesktopHref && <DesktopHandoff href={openInDesktopHref} />}
           <div className="topbar-primary-workspaces">
@@ -7181,6 +7232,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </div>
         </nav>
 
+        {isPhone && leftPanelOpen && <button type="button" className="phone-dismiss-panel" aria-label="Close navigation" onClick={() => {
+          if (findOpen) closeDocumentFind()
+          setLeftPanelOpen(false)
+        }} />}
         {leftPanelOpen && findOpen ? <aside id="project-navigation-panel" className="left-panel find-sidebar" aria-label="Manuscript search"><h2>Search</h2>
           <ManuscriptFind query={findQuery} result={findResult} focusRequest={findFocusRequest}
             settings={findSettings} onSettingsChange={(settings) => { setFindSettings(settings); setFindReplacementMessage('') }}
@@ -7283,6 +7338,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 maxDepth={outlineMaxDepth}
                 onSelect={(item) => {
                   setOutlineOptionsOpen(false)
+                  if (isPhone) setLeftPanelOpen(false)
                   setActiveOutlineId(item.id)
                   if (structuredMode) structuredEditorRef.current?.scrollToNode(item.id)
                   else scrollTo(item.id)
@@ -7339,7 +7395,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         <main className="editor-area" ref={editorAreaRef}>
 
 
-          <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen} openOnTouch={!focusMode}
+          {!phoneReading && <FloatingWritingToolbar expanded={insertMenuOpen || linkDialogOpen || exampleTourOpen} openOnTouch={!focusMode}
             panelOpen={leftPanelOpen && !focusMode}>
             <label className="style-select">
               <span className="visually-hidden">Block style</span>
@@ -7389,7 +7445,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             <span className="toolbar-divider" />
             <button aria-label="Undo" onClick={() => structuredMode ? structuredEditorRef.current?.undo() : undoDraft()} disabled={!canEditManuscript || (!structuredMode && !canUndo)}><Icon name="undo" size={16} /></button>
             <button aria-label="Redo" onClick={() => structuredMode ? structuredEditorRef.current?.redo() : redoDraft()} disabled={!canEditManuscript || (!structuredMode && !canRedo)}><Icon name="redo" size={16} /></button>
-          </FloatingWritingToolbar>
+          </FloatingWritingToolbar>}
 
           {structuredMode ? (
           <article className="manuscript structured-manuscript" aria-label="Editable manuscript">
@@ -7399,6 +7455,10 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 <span><strong>{markupView === 'original' ? 'Original preview' : structuredReviewProjection.ok ? 'Final preview' : 'Final preview needs a decision'}</strong><small>{structuredReviewProjection.ok ? 'Read-only clean projection; return to a markup view to keep editing.' : `${structuredReviewProjection.conflicts.length} overlapping review conflict${structuredReviewProjection.conflicts.length === 1 ? '' : 's'} must be resolved or selected first.`}</small></span>
               </div>
             )}
+            {isPhone && demoMode && <div className="phone-example-notice">
+              <span>Example · Edits clear on reload</span>
+              <button onClick={() => setExampleTourOpen(true)}>Guided tour</button>
+            </div>}
             <div className="paper-meta-row">
               {desktopSession ? <div className="active-manuscript">
                 <strong title={desktopSession.path}>{desktopSession.path}</strong>
@@ -7446,7 +7506,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
             )}
             {!structuredDocument.content.content.some((node) => node.type.name === 'heading' && node.attrs.level === 1) && (
               <>
-                <ManuscriptTextEditor as="h1" value={draft.title} onChange={(title) => updateManuscriptText('title', title)} ariaLabel="Manuscript title" className="paper-title" readOnly={!canEditManuscript} />
+                <ManuscriptTextEditor as="h1" value={draft.title} onChange={(title) => updateManuscriptText('title', title)} ariaLabel="Manuscript title" className="paper-title" readOnly={!canEditManuscript || phoneReading} />
                 <PublicationBylineView byline={publicationByline} />
               </>
             )}
@@ -7475,6 +7535,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 else setValueSelection({ name, anchor, cellId: resolved.cell?.id })
               }}
               onReviewSelectionChange={setStructuredReviewSelection}
+              mobileReview={isPhone}
+              onReviewCaretAnchorChange={setPhoneCaretAnchor}
               onReviewContextMenu={openReviewContextMenu}
               onReviewAnchorSelect={selectReviewAnchor}
               onCommandRequest={() => setCommandOpen(true)}
@@ -7508,7 +7570,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               activeReviewAnchorId={rightPanelOpen && !focusMode ? activeReviewAnchorId : undefined}
               collaboration={collaborativeEditorBinding}
               canInitializeSharedManuscript={canEditManuscript}
-              readOnly={!canEditManuscript}
+              readOnly={!canEditManuscript || phoneReading}
               resolveAssetUrl={(path) => {
                 const normalized = normalizeProjectRelativePath(path)
                 if (projectFigureType(path) === 'application/pdf') {
@@ -7902,11 +7964,21 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         )}
 
           <ReviewMargin editorRef={editorAreaRef} display={markupView} manuscriptActive={manuscriptFileActive}
-            visible={!structuredReviewProjection && !focusMode && rightPanelOpen && (reviewQueue.length > 0 || commentComposerOpen)}>
+            mobile={isPhone ? {
+              reading: phoneReading,
+              itemId: phoneReviewId,
+              onSelect: id => {
+                setPhoneReviewId(id)
+                setFocusedThreadId(id)
+                selectReviewItem(id)
+              },
+              onClose: closePhoneReview,
+            } : undefined}
+            visible={!structuredReviewProjection && !focusMode && rightPanelOpen && (isPhone || reviewQueue.length > 0 || commentComposerOpen)}>
             <button className="icon-button review-margin-close" onClick={() => setRightPanelOpen(false)} aria-label="Hide comments"><Icon name="close" size={15} /></button>
             <AlignedReviewRail editorRef={editorAreaRef} navigation={railNavigation?.id === (commentComposerOpen ? 'new-comment' : activeReviewId) ? railNavigation : undefined}>
 
-              {demoReviewAvailable && (reviewAuthorFilter === 'all' || reviewAuthorFilter === 'dm-a01' || reviewAuthorFilter === 'dm-a02') && <>
+              {!isPhone && demoReviewAvailable && (reviewAuthorFilter === 'all' || reviewAuthorFilter === 'dm-a01' || reviewAuthorFilter === 'dm-a02') && <>
               <div className="conflict-card" data-review-balloon="dm-c01" data-review-balloon-anchor={demoAliceChange?.anchorId}>
                 <div className="conflict-heading"><Icon name="branch" size={16} /><span>{reviewAuthorFilter === 'all' ? '2 overlapping alternatives' : 'Filtered alternative'}</span><small>{reviewAuthorFilter === 'all' ? 'Compare one at a time' : 'Author filter active'}</small></div>
 
@@ -7941,7 +8013,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
               <PortableReviewItems
                 source={manuscriptSource}
-                excludeIds={demoReviewAvailable ? ['dm-c01', 'dm-c02'] : []}
+                excludeIds={!isPhone && demoReviewAvailable ? ['dm-c01', 'dm-c02'] : []}
                 authorId={reviewAuthorFilter === 'all' ? undefined : reviewAuthorFilter}
                 focusedThreadId={focusedThreadId}
                 activeId={activeReviewId}
@@ -7952,7 +8024,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   if (markupView === 'original' || markupView === 'final') return
                   requestAnimationFrame(() => structuredEditorRef.current?.scrollToReviewAnchor(item.anchorId))
                 }}
-                selectedTarget={structuredMode ? structuredReviewSelection : null}
+                selectedTarget={isPhone && commentComposerOpen ? phoneCommentTarget.current : structuredMode ? structuredReviewSelection : null}
                 openCommentRequest={openCommentRequest}
                 composerAnchorTop={composerAnchorTop}
                 showFooter={hasReviewChanges}
@@ -7968,10 +8040,39 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </ReviewMargin>
       </div>
 
+      {isPhone && !focusMode && <PhoneTools
+        key={JSON.stringify(recoveryDocumentIdentity)}
+        canComment={canCommentReview && manuscriptFileActive && !structuredReviewProjection}
+        hasSelection={Boolean(structuredReviewSelection && !structuredReviewProjection && canCommentReview)}
+        hasThread={Boolean(!phoneReading && phoneCaretAnchor && manuscriptFileActive && !structuredReviewProjection)}
+        count={reviewQueue.filter(item => item.status === 'open').length}
+        demo={demoMode}
+        outline={outlineVisible}
+        onOutline={() => toggleNavigationPanel(false)}
+        onFiles={() => toggleNavigationPanel(true)}
+        onComment={addPhoneComment}
+        onThread={() => { if (phoneCaretAnchor) selectReviewAnchor(phoneCaretAnchor) }}
+        onReview={() => {
+          if (structuredReviewProjection) setMarkupView('all')
+          setLeftPanelOpen(false)
+          setPhoneReviewId(undefined)
+          showReviewPanel()
+        }}
+        onSearch={openDocumentFind}
+        onHistory={() => setRecoveryOpen(true)}
+        onFocus={enterFocusMode}
+        onSettings={openSettings}
+        onShare={() => setCollaborationOpen(true)}
+        onCode={() => setExecutionWorkspaceOpen(true)}
+        onExport={() => setExportOpen(true)}
+        onReviewOptions={() => setReviewOptionsOpen(true)}
+        onCommands={() => setCommandOpen(true)}
+        onTour={() => setExampleTourOpen(true)}
+      />}
       <SelectionCommentButton
         editorRef={editorAreaRef}
         selection={structuredReviewSelection}
-        enabled={manuscriptFileActive && structuredMode && canCommentReview && !commentComposerOpen && !focusMode && !reviewContextMenu}
+        enabled={!isPhone && manuscriptFileActive && structuredMode && canCommentReview && !commentComposerOpen && !focusMode && !reviewContextMenu}
         onAddComment={addCommentToSelection}
       />
 

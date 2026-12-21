@@ -69,10 +69,15 @@ test('shows generated table code only inside Source with one execution message i
 test.describe('table actions on a narrow touchscreen', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
-  test('can close the comment margin and inspect the table source', async ({ page }) => {
+  test('can close the comment sheet and inspect the table source', async ({ page }) => {
     await page.goto('/demo')
-    await page.locator('.dm-review-margin-marker').first().tap()
-    await page.getByRole('button', { name: 'Hide comments', exact: true }).tap()
+    const passage = page.locator('.structured-editor-content .dm-review-thread[data-review-anchor]').first()
+    await passage.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    await passage.tap()
+    const comments = page.locator('dialog.mobile-review-sheet')
+    await comments.getByRole('button', { name: 'Close comments', exact: true }).tap()
+    await expect(comments).toBeHidden()
+    await page.locator('.phone-reading-tools').getByRole('button', { name: 'Edit', exact: true }).tap()
     const table = page.locator('.structured-output-table[data-cell-id="cell-python-table"]')
     await table.evaluate(element => element.scrollIntoView({ block: 'center' }))
     await table.getByRole('button', { name: 'Edit Table 1' }).tap()

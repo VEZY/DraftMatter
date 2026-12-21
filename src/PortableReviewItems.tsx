@@ -1,7 +1,9 @@
 import { Fragment } from 'prosemirror-model'
 import { inlineReviewTargetRange, parseInlineReviewWording } from './structuredManuscript'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
+import { MobileReviewContext } from './mobileReview'
+import { MobileReviewSheet } from './MobileReviewSheet'
 import type { StructuredReviewSelection } from './StructuredManuscriptEditor'
 import { parseReviewMarkup, reviseThreadMessage, type ReviewThreadMessage } from './reviewMarkup'
 import {
@@ -102,6 +104,7 @@ export function PortableReviewItems({
   canSuggest?: boolean
   canDecide?: boolean
 }) {
+  const mobile = useContext(MobileReviewContext)
   const document = useMemo(() => parseReviewMarkup(source), [source])
   const reanchorResult = useMemo(() => reanchorPortableReviews(source), [source])
   const recoveryByAnchor = useMemo(() => new Map(reanchorResult.items.map((item) => [item.anchorId, item])), [reanchorResult])
@@ -199,7 +202,7 @@ export function PortableReviewItems({
     if (rebaseChangeId && typeof rebaseRef.current?.scrollIntoView === 'function') rebaseRef.current.scrollIntoView({ block: 'center' })
   }, [rebaseChangeId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!openCommentRequest || handledCommentRequestRef.current === openCommentRequest || !canComment || !selectedTarget?.quote) return
     handledCommentRequestRef.current = openCommentRequest
     setCompose('comment')
@@ -323,13 +326,16 @@ export function PortableReviewItems({
     try {
       const target = compose === 'comment' ? commentTarget?.proposalTarget : undefined
       let nextSource: string
+      let createdId: string
       if (target) {
         const change = document.changes.find(candidate => candidate.id === target.changeId)
         const content = change?.proposal === undefined ? undefined : Fragment.fromArray(parseInlineReviewWording(change.proposal, change.id))
         if (!content || !inlineReviewTargetRange(content, target)) {
           throw Error('The suggested text changed. Select it again before adding the comment.')
         }
-        nextSource = createReviewThreadOnProposal(source, target, localAuthor, body.trim()).document.source
+        const result = createReviewThreadOnProposal(source, target, localAuthor, body.trim())
+        nextSource = result.document.source
+        createdId = result.thread.id
       } else {
         const matches = uniqueQuote(source, selected)
         const occurrence = compose === 'comment' ? commentTarget?.occurrence : selectedTarget?.quote === selected ? selectedOccurrence : undefined
@@ -340,15 +346,21 @@ export function PortableReviewItems({
         }
         const start = selectedMatch ?? matches[0]
         const end = start + selected.length
-        nextSource = (compose === 'comment'
+        const result = compose === 'comment'
           ? createReviewThread(source, { start, end, author: localAuthor, message: body.trim() })
-          : createReviewChange(source, { start, end, author: localAuthor, kind: 'replace', proposal: body })).document.source
+          : createReviewChange(source, { start, end, author: localAuthor, kind: 'replace', proposal: body })
+        nextSource = result.document.source
+        createdId = 'thread' in result ? result.thread.id : result.change.id
       }
+      apply(nextSource, compose === 'comment' ? 'Portable comment created' : 'Portable suggestion created')
       setCompose(null)
       setCommentTarget(null)
       setQuote('')
       setBody('')
-      apply(nextSource, compose === 'comment' ? 'Portable comment created' : 'Portable suggestion created')
+      if (mobile) {
+        setActiveId(createdId)
+        mobile.onSelect(createdId)
+      }
     } catch (error) {
       fail(error)
     }
@@ -387,11 +399,21 @@ export function PortableReviewItems({
 
   const activePosition = navigableQueue.findIndex((item) => item.id === activeId)
 
-  return (
+  if (mobile && !mobile.visible) return null
+  const mobileItem = mobile && !compose ? queue.find(item => item.id === mobile.itemId) : undefined
+  const visibleItems = mobile ? (mobileItem ? [mobileItem] : []) : queue
+  const cancelComposer = () => {
+    setProblem('')
+    setCompose(null)
+    setCommentTarget(null)
+    setBody('')
+    mobile?.onClose()
+  }
+  const content = (
     <>
       {problem && <div className="portable-review-problem" role="alert">{problem}</div>}
-      {queue.map((item) => {
-        const active = item.id === activeId
+      {visibleItems.map((item) => {
+        const active = !!mobile || item.id === activeId
         if (item.kind === 'change' || item.kind === 'unplaced-change') {
           const change = document.changes.find((candidate) => candidate.id === item.id)!
           const removedText = change.nestedTarget?.quote ?? (change.anchorContext?.quote || item.excerpt)
@@ -471,19 +493,19 @@ export function PortableReviewItems({
         const thread = document.threads.find((candidate) => candidate.id === item.id)!
         const recovery = recoveryByAnchor.get(item.anchorId)
         const resolved = thread.status === 'resolved'
-        const collapsed = resolved ? !expandedResolvedThreadIds.includes(item.id) : collapsedThreadIds.includes(item.id)
+        const collapsed = !mobile && (resolved ? !expandedResolvedThreadIds.includes(item.id) : collapsedThreadIds.includes(item.id))
         const contentId = `review-comment-content-${item.id}`
         return (
           <div aria-current={active && focusedThreadId === item.id ? true : undefined} className={`comment-card portable-review-card portable-comment-bubble ${active ? 'active' : ''} ${thread.status === 'resolved' ? 'resolved' : ''} ${collapsed ? 'collapsed' : ''}`} id={`review-item-${item.id}`} data-review-balloon={item.id} data-review-balloon-anchor={item.anchorId} key={item.id} onClick={() => setActiveId(item.id)}>
             <div className="portable-comment-header">
               <div className="comment-author"><span className="avatar avatar-clay avatar-small">{initials(item.authorName)}</span><span><strong>{item.authorName}</strong><small><ReviewTimestamp value={thread.createdAt} verb="Created" fallback={item.kind === 'unplaced-thread' ? 'Location needs attention' : 'Comment'} /></small></span></div>
               {resolved && <div className="portable-comment-resolved-actions"><span className="portable-comment-resolved-label"><Icon name="check" size={12} /> Resolved</span>{canDecide && item.kind !== 'unplaced-thread' && <button className="portable-comment-reopen" aria-label="Reopen comment" onClick={() => changeThreadStatus(item.id, 'open')}>Reopen</button>}</div>}
-              <button className="portable-comment-toggle" aria-label={`${collapsed ? 'Expand' : 'Collapse'} comment by ${item.authorName}`} aria-expanded={!collapsed} aria-controls={collapsed ? undefined : contentId} onClick={(event) => {
+              {!mobile && <button className="portable-comment-toggle" aria-label={`${collapsed ? 'Expand' : 'Collapse'} comment by ${item.authorName}`} aria-expanded={!collapsed} aria-controls={collapsed ? undefined : contentId} onClick={(event) => {
                 event.stopPropagation()
                 if (collapsed) setActiveId(item.id)
                 if (resolved) setExpandedResolvedThreadIds((current) => collapsed ? [...current, item.id] : current.filter((id) => id !== item.id))
                 else setCollapsedThreadIds((current) => collapsed ? current.filter((id) => id !== item.id) : [...current, item.id])
-              }}><Icon name="chevronDown" size={15} /></button>
+              }}><Icon name="chevronDown" size={15} /></button>}
             </div>
             {!collapsed && <div className="portable-comment-content" id={contentId}>
               {thread.messageRecords.map((message, index) => {
@@ -561,11 +583,11 @@ export function PortableReviewItems({
               if (body.trim()) create()
             }
           }} rows={3} /></label>
-          <div><button onClick={() => { setCompose(null); setCommentTarget(null); setBody('') }}>Cancel</button><button className="primary-button" onClick={create} disabled={!body.trim()}>{compose === 'comment' ? 'Add comment' : 'Add'}</button></div>
+          <div><button onClick={cancelComposer}>Cancel</button><button className="primary-button" onClick={create} disabled={!body.trim()}>{compose === 'comment' ? 'Add comment' : 'Add'}</button></div>
         </div>
       )}
 
-      {showFooter && <div className="review-panel-footer portable-review-footer">
+      {!mobile && showFooter && <div className="review-panel-footer portable-review-footer">
         {canComment && <button disabled={!selectedTarget?.quote} title={selectedTarget?.quote ? 'Comment on the selected text' : 'Select manuscript text to add a comment'} onClick={() => { setCompose('comment'); setProblem(''); setCommentTarget(selectedTarget ? { ...selectedTarget } : null); setBody('') }}><Icon name="message" size={15} /> New comment</button>}
         {canSuggest && <button onClick={() => { setCompose('suggestion'); setProblem(''); setQuote(selectedTarget?.quote ?? ''); setSelectedOccurrence(selectedTarget?.occurrence) }}><Icon name="spark" size={15} /> Suggest edit</button>}
         <span>{navigableQueue.length ? `${Math.max(1, activePosition + 1)} of ${navigableQueue.length}` : 'No review items'}</span>
@@ -574,4 +596,6 @@ export function PortableReviewItems({
       </div>}
     </>
   )
+  return mobile ? <MobileReviewSheet items={queue} threads={document.threads} item={mobileItem} composing={compose} quote={commentTarget?.quote}
+    canComment={canComment} onSelect={mobile.onSelect} onClose={cancelComposer}>{content}</MobileReviewSheet> : content
 }
