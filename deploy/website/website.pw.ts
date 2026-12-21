@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+
+test('the public site keeps its social preview and excludes app installation files', () => {
+  const files = readdirSync(new URL('../../dist-website/', import.meta.url))
+  expect(files).toContain('og.png')
+  for (const name of ['manifest.webmanifest', 'apple-touch-icon.png', 'draftmatter-192.png', 'draftmatter-512.png']) {
+    expect(files).not.toContain(name)
+  }
+})
 
 for (const width of [1280, 390]) {
   test(`lists published desktop installers with the OVH policy at ${width}px`, async ({ page }, testInfo) => {
