@@ -20,7 +20,7 @@
       },
       {
         "name": "draftmatter:dependency-fingerprint",
-        "value": "sha256:50f9a90aad1c9d564bd3660317f6f25955e28aaf806a5fb34e0b10418d8bd153"
+        "value": "sha256:5d3cafecc893e3468196a569a40cf3d715d7c26c6b3734912934cb55c5a3d412"
       }
     ]
   },
@@ -8571,6 +8571,64 @@
         {
           "type": "distribution",
           "url": "https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-4.0.0.tgz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "draftmatter:ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "draftmatter:target",
+          "value": "aarch64-apple-darwin"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40emnapi%2Fcore@2.0.0-beta.2",
+      "name": "@emnapi/core",
+      "version": "2.0.0-beta.2",
+      "scope": "development",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40emnapi%2Fcore@2.0.0-beta.2",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@emnapi/core/-/core-2.0.0-beta.2.tgz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "draftmatter:ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "draftmatter:target",
+          "value": "aarch64-apple-darwin"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40emnapi%2Fruntime@2.0.0-beta.2",
+      "name": "@emnapi/runtime",
+      "version": "2.0.0-beta.2",
+      "scope": "development",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40emnapi%2Fruntime@2.0.0-beta.2",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@emnapi/runtime/-/runtime-2.0.0-beta.2.tgz"
         }
       ],
       "properties": [

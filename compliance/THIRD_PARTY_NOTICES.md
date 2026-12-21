@@ -369,6 +369,8 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | @csstools/css-parser-algorithms | 4.0.0 | MIT | development |
 | npm | @csstools/css-syntax-patches-for-csstree | 1.1.6 | MIT-0 | development |
 | npm | @csstools/css-tokenizer | 4.0.0 | MIT | development |
+| npm | @emnapi/core | 2.0.0-beta.2 | MIT | development |
+| npm | @emnapi/runtime | 2.0.0-beta.2 | MIT | development |
 | npm | @emnapi/wasi-threads | 2.2.0 | MIT | development |
 | npm | @exodus/bytes | 1.15.1 | MIT | development |
 | npm | @hocuspocus/common | 4.4.0 | MIT | required |
