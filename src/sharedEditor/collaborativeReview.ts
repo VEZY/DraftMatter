@@ -131,12 +131,12 @@ function changedProposals(
 export class CollaborativeReviewBinding {
   constructor(
     private readonly document: CollaborativeDocument,
-    private readonly onLocalSource?: (source: string) => void,
+    private readonly onLocalSource?: (source: string, operation: 'decision' | 'message') => void,
     private readonly flushPendingUpdates?: () => void,
   ) {}
 
   reviseMessage(threadId: string, position: number, authorId: string, previous: ReviewThreadMessage, content: string | null) {
-    return this.transactDecision(() => this.document.reviseThreadMessage(threadId, position, authorId, previous, content))
+    return this.transactReview('message', () => this.document.reviseThreadMessage(threadId, position, authorId, previous, content))
   }
 
   visibleWording(changeId: string) {
@@ -182,14 +182,14 @@ export class CollaborativeReviewBinding {
     return reviewDecisionConflicts(this.document.snapshot())
   }
 
-  private transactDecision(apply: () => void) {
+  private transactReview(operation: 'decision' | 'message', apply: () => void) {
     // The server validates amendments only while their proposal is still open.
     // Send its last wording and the subsequent immutable decision in wire order.
     this.flushPendingUpdates?.()
     const source = this.document.doc.transact(() => {
       apply()
       const next = projectCollaborationPortableSource(this.document)
-      this.onLocalSource?.(next)
+      this.onLocalSource?.(next, operation)
       return next
     }, COLLABORATIVE_REVIEW_ORIGIN)
     this.flushPendingUpdates?.()
@@ -198,7 +198,7 @@ export class CollaborativeReviewBinding {
 
   repeatOrUndoSuggestionEdits(edits: SharedSuggestionEdit[], author: LocalAuthorIdentity, redo: boolean) {
     const plan = prepareSuggestionHistory(this.document, edits, author.id, redo)
-    const source = this.transactDecision(() => {
+    const source = this.transactReview('decision', () => {
       for (const decision of plan.decisions) this.document.putDecision(decision)
       for (const proposal of plan.proposals) this.document.putProposal(proposal)
     })
@@ -255,7 +255,7 @@ export class CollaborativeReviewBinding {
     const statuses = new Map(result.document.changes.map((change) => [change.id, change.status]))
     const proposals = changedProposals(this.document.snapshot().proposals, statuses)
 
-    const source = this.transactDecision(() => {
+    const source = this.transactReview('decision', () => {
       for (const decision of prepared) {
         if (decision.action === 'accepted') {
           const start = this.document.materializeAcceptance(decision.changeId, decision.id)
@@ -314,7 +314,7 @@ export class CollaborativeReviewBinding {
     const decisionId = generatedDecisionId()
     const decision = { id: decisionId, changeId: entry.changeId, authorId: author.id, action: redo ? entry.action : 'reopened',
       baseRevision: this.document.revisionToken(), timestamp: new Date().toISOString(), resolves: [entry.decisionId] }
-    const source = this.transactDecision(() => {
+    const source = this.transactReview('decision', () => {
       this.document.putDecision(decision)
       changedProposals(snapshot.proposals, statuses).forEach((proposal) => this.document.putProposal(proposal))
     })
@@ -370,7 +370,7 @@ export class CollaborativeReviewBinding {
     }
     const proposals = changedProposals(this.document.snapshot().proposals, statuses)
 
-    const source = this.transactDecision(() => {
+    const source = this.transactReview('decision', () => {
       if (decision.action === 'accepted') {
         const start = this.document.materializeAcceptance(decision.changeId, decision.id)
         this.document.putDecision({ ...decision, materialized: true })

@@ -74,6 +74,7 @@ import {
   semanticManuscriptObjects,
 } from './semanticObjects'
 import {
+  COLLABORATIVE_PROSEMIRROR_ROOT,
   initializeSharedManuscript,
   projectedCollaborationPlugin,
   reconcileCollaborativeProseMirrorDocument,
@@ -356,6 +357,7 @@ export interface StructuredManuscriptEditorProps {
   activeReviewId?: string
   activeReviewAnchorId?: string
   collaboration?: CollaborativeEditorBinding | null
+  canInitializeSharedManuscript?: boolean
   readOnly?: boolean
   ariaLabel?: string
   className?: string
@@ -4369,12 +4371,17 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   reviewAuthorId,
   activeReviewId,
   activeReviewAnchorId,
-  collaboration,
+  collaboration: session,
   readOnly = false,
+  canInitializeSharedManuscript = !readOnly,
   resultDesktopHref,
   ariaLabel = 'Rendered manuscript editor',
   className = '',
 }, forwardedRef) {
+  // The first editor seeds the shared document. Until then, a reviewer
+  // renders the live portable source without writing to the protected text.
+  const collaboration = session && !canInitializeSharedManuscript
+    && !session.document.getXmlFragment(COLLABORATIVE_PROSEMIRROR_ROOT).length ? null : session
   const hostRef = useRef<HTMLDivElement>(null)
   const [computedMenu, setComputedMenu] = useState<ComputedValueMenu | null>(null)
   const [outputSources, setOutputSources] = useState(new Map<HTMLElement, string>())
@@ -6698,7 +6705,7 @@ export const StructuredManuscriptEditor = forwardRef<StructuredManuscriptEditorH
   }, [computedMenu])
 
   return <>
-    <div ref={hostRef} className={`structured-manuscript-editor ${className}`.trim()} data-collaborative={collaboration ? 'true' : 'false'} data-read-only={readOnly ? 'true' : 'false'} />
+    <div ref={hostRef} className={`structured-manuscript-editor ${className}`.trim()} data-collaborative={session ? 'true' : 'false'} data-read-only={readOnly ? 'true' : 'false'} />
     {renderOutputSource && [...outputSources].map(([host, cellId]) => createPortal(renderOutputSource(cellId), host, host.id))}
     {computedMenu && createPortal(<div className="editor-review-context-menu" role="menu" aria-label="Computed value actions"
       style={{ left: Math.max(4, Math.min(computedMenu.x, window.innerWidth - 184)), top: Math.max(4, Math.min(computedMenu.y, window.innerHeight - 48)) }}

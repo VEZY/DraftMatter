@@ -5,7 +5,8 @@ import * as Y from 'yjs'
 import { HocuspocusCollaborationClient, type CollaborationClientOptions } from './hocuspocusClient'
 import { CollaborativeDocument } from './collaboration'
 import { collaborationSocketCredential } from './collaborationProtocol'
-import { createReviewChange } from '../reviewOperations'
+import { appendReviewThreadMessage, createReviewChange, createReviewThread } from '../reviewOperations'
+import { parseReviewMarkup } from '../reviewMarkup'
 import { parseStructuredManuscript } from '../structuredManuscript'
 import { COLLABORATIVE_PROSEMIRROR_ROOT, reconcileCollaborativeProseMirrorDocument } from './prosemirrorCollaboration'
 
@@ -73,6 +74,33 @@ describe('collaborative room readiness', () => {
       expect(result.source.trim()).toBe('We recorded one marker.')
       expect(intermediate).toEqual([{ decisions: 1, richText: initialized ? expect.stringContaining('We recorded one marker.') : '' }])
     } finally { peer.destroy() }
+  })
+
+  it('publishes comment edits and reply deletions without rewriting the protected manuscript', async () => {
+    const source = '# Field notes\n\nWe found oak trees near the river.\n'
+    const f = opening({ bootstrapSource: source })
+    await vi.waitFor(() => expect(providers).toHaveLength(1))
+    providers[0].configuration.onSynced!({ state: true })
+    const client = await f.pending
+    const binding = client.editorBinding
+    reconcileCollaborativeProseMirrorDocument(binding, parseStructuredManuscript(source).document)
+    const start = source.indexOf('oak trees')
+    const comment = createReviewThread(source, {
+      start, end: start + 'oak trees'.length, author: { id: 'alice', name: 'Alice' }, message: 'Which species?',
+    })
+    const reply = appendReviewThreadMessage(comment.document, comment.thread.id, { authorId: 'alice', message: 'Typo' })
+    const thread = parseReviewMarkup(client.publishPortableSource(reply.document.source)).threads[0]
+    const touched = new Set<string>()
+    binding.document.on('afterTransaction', transaction => {
+      for (const [name, root] of binding.document.share) {
+        if (transaction.changedParentTypes.has(root)) touched.add(name)
+      }
+    })
+    const edited = binding.review!.reviseMessage(thread.id, 0, 'alice', thread.messageRecords[0], 'Which oak species?')
+    expect(parseReviewMarkup(client.publishPortableSource(edited)).threads[0].messages).toEqual(['Which oak species?', 'Typo'])
+    const deleted = binding.review!.reviseMessage(thread.id, 1, 'alice', thread.messageRecords[1], null)
+    expect(parseReviewMarkup(client.publishPortableSource(deleted)).threads[0].messages).toEqual(['Which oak species?'])
+    expect([...touched]).toEqual(['draftmatter:thread-messages'])
   })
 
   it('wraps freshly obtained access tokens for the socket and explains a legacy server denial', async () => {

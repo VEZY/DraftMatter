@@ -7507,6 +7507,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
               activeReviewId={rightPanelOpen && !focusMode ? activeReviewId : undefined}
               activeReviewAnchorId={rightPanelOpen && !focusMode ? activeReviewAnchorId : undefined}
               collaboration={collaborativeEditorBinding}
+              canInitializeSharedManuscript={canEditManuscript}
               readOnly={!canEditManuscript}
               resolveAssetUrl={(path) => {
                 const normalized = normalizeProjectRelativePath(path)

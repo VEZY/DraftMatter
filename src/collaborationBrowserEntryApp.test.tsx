@@ -155,6 +155,7 @@ describe('fresh browser collaboration entry', () => {
     const editor = container.querySelector<HTMLElement>('.structured-manuscript-editor')
     expect(editor?.dataset.collaborative).toBe('true')
     expect(editor?.dataset.readOnly).toBe('true')
+    expect(editorBinding.document.getXmlFragment('draftmatter:prosemirror').length).toBe(0)
     expect(container.textContent).toContain('Browser workspace manuscript')
     await act(async () => container.querySelector<HTMLButtonElement>('.review-options-trigger')!.click())
     expect(container.querySelector<HTMLButtonElement>('[role="switch"].review-track-toggle')?.disabled).toBe(true)

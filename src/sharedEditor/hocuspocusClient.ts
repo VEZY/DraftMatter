@@ -141,10 +141,12 @@ export class HocuspocusCollaborationClient {
       portableSourceIsProjection: true,
       review: new CollaborativeReviewBinding(
         collaboration,
-        (source) => {
+        (source, operation) => {
           // The deciding writer publishes the editor text and the review decision atomically.
           // Otherwise every peer can independently insert the same accepted wording into Yjs.
-          if (collaboration.doc.getXmlFragment(COLLABORATIVE_PROSEMIRROR_ROOT).length) {
+          // Message edits update the projection cache only. Even a round-trip
+          // through the parser can change the protected rich-text fragment.
+          if (operation === 'decision' && collaboration.doc.getXmlFragment(COLLABORATIVE_PROSEMIRROR_ROOT).length) {
             reconcileCollaborativeProseMirrorDocument(this.editorBinding, parseStructuredManuscript(source).document)
           }
           this.lastPortableSource = source
