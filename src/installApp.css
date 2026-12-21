@@ -1,0 +1,59 @@
+dialog.dm-install {
+  color: #242824;
+  background: #fff;
+  border: 1px solid #d9e0db;
+  border-radius: 18px;
+  padding: 0;
+  margin: auto;
+  width: min(390px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  box-shadow: 0 14px 54px #10281e26;
+  font: 400 16px/1.48 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  text-align: left;
+}
+.dm-install::backdrop { background: #1b292650; }
+.dm-install .dm-install-body { display: grid; gap: 18px; padding: 16px 20px 20px; }
+.dm-install .dm-install-heading { display: flex; align-items: center; gap: 10px; }
+.dm-install .dm-install-heading img { border-radius: 10px; border: 1px solid #d9e0db; }
+.dm-install .dm-install-heading h2 {
+  flex: 1;
+  font: 600 18px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  margin: 0;
+  color: #26382c;
+  letter-spacing: -.025em;
+}
+.dm-install .dm-install-body button {
+  display: inline-flex;
+  gap: 7px;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: none;
+  background: #365f4b;
+  color: white;
+  font-weight: 600;
+  font-size: 15px;
+}
+.dm-install .dm-install-heading button { background: transparent; color: #47584e; width: 44px; margin-right: -10px; padding: 0; }
+.dm-install .dm-install-body p { margin: 0; color: inherit; font: inherit; overflow-wrap: anywhere; }
+.dm-install-switch { display: grid; gap: 10px; }
+.dm-install ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; counter-reset: step; }
+.dm-install li { counter-increment: step; position: relative; padding-inline-start: 36px; }
+.dm-install li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  width: 24px;
+  height: 24px;
+  color: #365f4b;
+  background: #e8f0e9;
+  font: 600 14px/24px system-ui, sans-serif;
+  text-align: center;
+  border-radius: 50%;
+}
+.dm-install li svg { vertical-align: -.1em; }
+.dm-install small { border-top: 1px solid #d9e0db; padding-top: 14px; color: #58665c; font-size: 14px; }

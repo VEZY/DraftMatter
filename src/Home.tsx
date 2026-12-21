@@ -1,6 +1,8 @@
 import { PaperActions } from './PaperActions'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { AccountMenu } from './AccountSettings'
+import { InstallAppButton } from './InstallAppButton'
+import { mobilePlatform } from './webAppInstall'
 import { discardInterruptedEdit, interruptedEditsFor } from './collaboration/interruptedEdits'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantConnectionsDialog } from './AssistantConnectionsDialog'
@@ -171,8 +173,9 @@ function InterruptedEdits() {
   </section>
 }
 
-function DesktopDownloadLink() {
+function InstallAction() {
   if (desktopHost.available) return null
+  if (mobilePlatform()) return <InstallAppButton />
   return <a href="https://www.draftmatter.eu/#download" target="_blank" rel="noopener noreferrer"><Icon name="download" size={16} />Download desktop app</a>
 }
 
@@ -189,7 +192,7 @@ function PendingAlphaHome({ onOpenLegal, onSettings }: Pick<HomeProps, 'onOpenLe
         <HomeFeedback />
         <section className="home-catalogue-heading home-app-heading">
           <div><span className="home-kicker">Closed alpha</span><h1>Awaiting an invitation</h1><p role="status">Your account is on the alpha waiting list.{session.registrationEnabled ? ' We’ll email you when access is granted.' : ''}</p>{!session.registrationEnabled && <p>For updates, contact <a href={`mailto:${legalConfiguration.contactEmail}`}>{legalConfiguration.contactEmail}</a>.</p>}</div>
-          <div className="home-app-heading-actions"><DesktopDownloadLink /></div>
+          <div className="home-app-heading-actions"><InstallAction /></div>
         </section>
         {session.accountClient && <p>Planning to publish a preprint? <a href="/settings/security" onClick={event => { if (!onSettings || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onSettings('security') }}>Connect Zenodo in settings</a> when you’re ready.</p>}
         <section className="home-browser-actions" aria-label="Try DraftMatter"><a href="/demo"><span><Icon name="spark" size={19} /></span><strong>Try the example while you wait</strong><small>No account needed. Your example is private and resets when you reload.</small><Icon name="arrowRight" size={16} /></a></section>
@@ -280,7 +283,7 @@ function AppHome({
               ? <button className="home-primary" onClick={onOpenLocalPaper}><Icon name="document" size={16} />Open existing paper</button>
               : !hostedBrowser && <button className="home-primary" onClick={onOpenBrowserDraft}><Icon name="plus" size={16} />New browser draft</button>}
             {!desktopHost.available && !hostedBrowser && <a href="/demo"><Icon name="spark" size={16} />Try it</a>}
-            <DesktopDownloadLink />
+            <InstallAction />
             {desktopHost.available && <button onClick={onOpenLocalProject}><Icon name="folder" size={16} />Open project folder</button>}
             {desktopHost.available && <div className="home-paper-create-actions">
               <button onClick={onNewLocalDraft}><Icon name="plus" size={16} />New paper</button>
@@ -443,7 +446,7 @@ function Catalogue({
             {!desktopHost.available && <a href="/demo" target="_blank" rel="noopener"><Icon name="spark" size={16} />Try the demo</a>}
             <PaperActions />
             <button className="home-primary" onClick={onNewDraft}><Icon name="plus" size={16} />New draft</button>
-            <DesktopDownloadLink />
+            <InstallAction />
           </div>
         </section>
 

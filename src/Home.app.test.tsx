@@ -77,6 +77,7 @@ describe('DraftMatter desktop home', () => {
     await act(async () => root.unmount())
     container.remove()
     vi.clearAllMocks()
+    vi.unstubAllGlobals()
     session.serviceUrl = ''
     session.registrationEnabled = false
     session.error = ''
@@ -146,6 +147,19 @@ describe('DraftMatter desktop home', () => {
     await act(async () => configure.click())
     expect(container.querySelector('input[inputmode="url"]')).not.toBeNull()
     expect(container.querySelector('input[type="password"]')).not.toBeNull()
+  })
+
+  it('offers installation instead of a desktop download on phone home screens before and after signing in', async () => {
+    desktopHost.available = false
+    session.serviceUrl = 'https://sync.draftmatter.test'
+    vi.stubGlobal('navigator', { userAgent: 'iPhone Safari/605.1' })
+    for (const profile of [null, { displayName: 'Ada', email: 'ada@example.test', userId: 'ada' }]) {
+      session.profile = profile
+      await act(async () => root.render(<Home {...props} />))
+      const actions = container.querySelector('.home-app-heading-actions')!
+      expect(actions.textContent).toContain('Install DraftMatter')
+      expect(actions.textContent).not.toContain('Download desktop app')
+    }
   })
 
   it('offers hosted guests the demo, sign-in and registration without device setup', async () => {
