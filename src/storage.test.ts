@@ -514,5 +514,5 @@ describe('immutable saved versions and rolling autosaves', () => {
     const versions = readRecoverySnapshots(storage, identity)
     expect(versions).toHaveLength(180)
     expect(versions.every((entry) => entry.source === source && entry.draft.portableEnvelope?.source === source)).toBe(true)
-  })
+  }, 45_000) // The full 180-save round trip takes about 25 seconds on hosted runners.
 })

@@ -147,7 +147,10 @@ test('ordinary typing stays responsive with a large library without citation fli
   expect(await citations.allTextContents()).toEqual(initialLabels)
 
   const libraryBeforeReload = await page.evaluate((key) => localStorage.getItem(key), CITATIONS_KEY)
-  expect(JSON.parse(libraryBeforeReload!).filter((record: CitationRecord) => /^typing\d{4}$/.test(record.citekey))).toHaveLength(RECORD_COUNT)
+  // The legacy fixture uses citekeys. The migrated CSL library stores them as ids.
+  const savedRecords: Array<{ id: string }> = JSON.parse(libraryBeforeReload!)
+  const savedIds = savedRecords.map(record => record.id).filter(id => /^typing\d{4}$/.test(id))
+  expect(savedIds).toEqual(records.map(record => record.citekey))
   await page.reload()
   await expect(entries).toHaveCount(citedRecords, { timeout: 30_000 })
   await expect.poll(storedSource).toBe(saved)
