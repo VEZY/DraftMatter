@@ -299,7 +299,7 @@ Basic local track changes should **not** be paid-only. It is a defining local ca
 
 ### Citations and bibliography
 
-- Attach one or more `.bib`, `.bibtex`, CSL JSON, `.ris`, or EndNote `.enw` files to a project.
+- Import BibTeX, BibLaTeX, CSL JSON, RIS, or EndNote tagged text into the project's `references.json`. Offer the same five formats for export.
 - Search the connected Zotero desktop library through its local API.
 - Search Crossref from the same picker for works not yet present locally; show local, Zotero, and online results in clearly labelled groups.
 - Paste a DOI, DOI URL, BibTeX/BibLaTeX, CSL JSON, RIS/RefMan, or EndNote tagged export directly into the picker, or drop a supported citation file onto it.
@@ -512,7 +512,7 @@ Open proposals, author identities, threads, and recent decision history live in 
 paper-project/
 ├── .gitignore
 ├── paper.qmd
-├── references.bib
+├── references.json
 ├── figures/
 │   └── generated/
 ├── data/
@@ -662,7 +662,7 @@ Important behaviors:
 - A lock file maps citekey to source identity/version and detects renames.
 - DOI, ISBN, PMID, title, and creator/year matching can suggest duplicates but never merge automatically.
 - Merely displaying a search result never mutates the project. Accepting it creates one atomic acquisition transaction covering the project bibliography, lock/cache, and manuscript citation node.
-- Store the preferred writable acquisition target in project configuration. If several bibliographies are attached and none is selected, ask once which should receive acquired records; if none is writable/configured, create `references.bib` and add it to project/front-matter configuration through a visible, undoable project transaction before inserting the citation.
+- Write and sync the project library only at `references.json` in the project root. Resolve the manuscript's YAML bibliography path relative to the manuscript. Preview migration of older libraries, including uncited records, and keep the original files unchanged. Stop before writing if a record cannot be read or two different records share a key.
 - Stage bibliography and lock changes through temporary files plus a recoverable transaction record; use atomic replacement and idempotent recovery so a crash cannot leave a citekey pointing at an absent record.
 - Live formatting uses the same CSL style/locale as export.
 - A shared CSL processor supplies live/native rendering; optional Pandoc/Quarto export is tested against the same style, locale, and citation data.
@@ -721,7 +721,7 @@ Classify pasted or dropped content in this order:
 3. BibTeX/BibLaTeX beginning with a valid `@type` entry;
 4. RIS/RefMan containing a `TY  -` record marker;
 5. EndNote tagged text containing a `%0` reference-type marker and `%A`/`%T` fields;
-6. supported file by extension and then content sniffing: `.bib`, `.bibtex`, `.json`, `.ris`, `.enw`, or plain text containing one of the above formats.
+6. supported file by extension and then content sniffing: `.bib`, `.bibtex`, `.biblatex`, `.json`, `.ris`, `.enw`, or plain text containing one of the above formats.
 
 For DOI input, resolve canonical CSL JSON online and retain the DOI text with an explicit retry action if resolution fails. For metadata-bearing input, parse completely offline. Show a preview for every detected record with title, creators, year, container, DOI/identifier, generated citekey, source format, warnings, and duplicate suggestions. Multi-record payloads support select all/none; malformed records do not prevent valid siblings from being selected. Preserve the original payload until the preview is accepted or dismissed, cap file size and record count with an explicit diagnostic, sanitize displayed text, and never execute or render imported HTML.
 

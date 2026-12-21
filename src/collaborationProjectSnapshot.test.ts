@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
+import { archiveBibliographyNotice, prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
 import type { CitationRecord } from './types'
 
 const citations: CitationRecord[] = [{ citekey: 'smith2026', source: 'csl-json', type: 'article-journal', title: 'A shared paper', authors: ['Smith, Ada'] }]
 
 describe('portable collaboration project checkpoints', () => {
+  it('distinguishes missing and legacy archives from canonical projects with an old import file', () => {
+    const files = [{ path: 'old.bib' }, { path: 'references.json' }]
+    const manuscript = 'manuscripts/paper.md'
+    const paper = '---\nbibliography: ../references.json\n---\n'
+    expect(archiveBibliographyNotice(paper, manuscript, files)).toBe('')
+    expect(archiveBibliographyNotice(paper, manuscript, [])).toContain('missing references.json')
+    expect(archiveBibliographyNotice(paper.replace('references.json', 'old.bib'), manuscript, files)).toContain('convert')
+    expect(archiveBibliographyNotice('Text', manuscript, files)).toBe('')
+    expect(archiveBibliographyNotice('Text', manuscript, [{ path: 'older.enw' }])).toContain('convert')
+    expect(archiveBibliographyNotice('---\nbibliography: *alias\n---\n', manuscript, files)).toContain('Check the bibliography field')
+  })
+
   it('resolves bibliography paths relative to a nested manuscript while keeping them inside the project', () => {
     const source = '---\ntitle: Paper\nbibliography: [../references.bib, local.json]\n---\nBody.'
     expect(referencedBibliographyPaths(source, 'analyses/paper.qmd')).toEqual(['references.bib', 'analyses/local.json'])

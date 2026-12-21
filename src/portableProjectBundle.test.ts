@@ -31,12 +31,15 @@ describe('portable project bundle', () => {
     expect(text('paper.qmd')).toBe('# Edited manuscript')
     expect(text('data/input.csv')).toBe('x,y\n1,2')
     expect(files.get('figures/unused.png')).toEqual(image)
-    expect(JSON.parse(text('.draftmatter/project.json'))).toMatchObject({ schemaVersion: 1, name: 'My example', mainDocument: 'paper.qmd' })
+    expect(JSON.parse(text('.draftmatter/project.json'))).toMatchObject({ schemaVersion: 1, name: 'My example', mainDocument: 'paper.qmd', citationBibliography: 'references.json' })
     expect(text('references.json')).toContain('saved-reference')
   })
 
   it('rejects ambiguous or unsafe paths instead of flattening or replacing files', () => {
     const options = { projectName: 'Example', manuscriptPath: 'paper.qmd', source: '# Paper', files: [] }
+    for (const path of ['library.bib', 'references/references.json']) {
+      expect(() => createPortableProjectBundle({ ...options, bibliography: { path, content: '[]' } })).toThrow(/references.json/)
+    }
     expect(() => createPortableProjectBundle({ ...options, files: [{ path: '../private.txt', content: 'private' }] })).toThrow(/project-relative/)
     expect(() => createPortableProjectBundle({ ...options, files: [{ path: '.git/config', content: 'private' }] })).toThrow(/project-relative/)
     expect(() => createPortableProjectBundle({ ...options, files: [{ path: 'paper.qmd', content: 'old manuscript' }] })).toThrow(/Duplicate/)

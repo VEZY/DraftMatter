@@ -89,6 +89,60 @@ describe('rendered portable citation acquisition', () => {
     container.remove()
   })
 
+  async function openLibrary() {
+    await act(async () => container.querySelector<HTMLButtonElement>('.project-switcher')!.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Bibliography"]')!.click())
+    return container.querySelector<HTMLDialogElement>('.bibliography-dialog')!
+  }
+
+  async function chooseLibraryFile(dialog: HTMLDialogElement, name: string, text: string) {
+    const input = dialog.querySelector<HTMLInputElement>('input[type=file]')!
+    const file = new File([text], name)
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+  }
+
+  it('imports a complete bibliography without inserting a citation, then exports it from the project menu', async () => {
+    const dialog = await openLibrary()
+    await chooseLibraryFile(dialog, 'library.biblatex', '@article{first, title={First title}, year={2026}}\n@book{second, title={Second title}, year={2021}}')
+    expect(dialog.textContent).toContain('2 references to add')
+    expect(desktopHost.acquireCitations).not.toHaveBeenCalled()
+    await act(async () => buttonContaining(dialog, 'Import references').click())
+    expect(desktopHost.acquireCitations).toHaveBeenCalledTimes(1)
+    const [request] = vi.mocked(desktopHost.acquireCitations).mock.calls[0]
+    expect(request.bibliographyPath).toBe('references.json')
+    expect(request.documentContent).toBe(source)
+    expect(request.bibliographyRecords.map(item => item.id)).toEqual(['first', 'second'])
+    expect(request.migrationSources).toEqual([])
+    expect(desktopHost.resolveDoiCsl).not.toHaveBeenCalled()
+    const another = await openLibrary()
+    expect(another.textContent).toContain('2 references in this project')
+    const select = another.querySelector('select')!
+    await act(async () => { select.value = 'ris'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => buttonContaining(another, 'Export').click())
+    const file = vi.spyOn(desktopHost, 'saveExportFile').mockResolvedValue(null)
+    await act(async () => buttonContaining(container, 'Choose location').click())
+    expect(file).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: 'references.ris' }))
+    const ris = new TextDecoder().decode(Uint8Array.from(file.mock.calls[0][0].bytes))
+    expect(ris).toContain('First title')
+    expect(ris).toContain('Second title')
+  })
+
+  it('does not silently import a partial CSL file or overwrite an unreadable bibliography', async () => {
+    const dialog = await openLibrary()
+    await chooseLibraryFile(dialog, 'mixed.json', '[{"id":"ok","title":"Valid"},null]')
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('item 2')
+    expect(buttonContaining(dialog, 'Import references')).toBeUndefined()
+    expect(desktopHost.acquireCitations).not.toHaveBeenCalled()
+    await chooseLibraryFile(dialog, 'works.json', '[{"id":"ok","type":"book","title":"Valid","custom":{"keep":true}}]')
+    vi.mocked(desktopHost.acquireCitations).mockRejectedValueOnce(new Error('File changed during import'))
+    await act(async () => buttonContaining(dialog, 'Import references').click())
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('File changed')
+    expect(vi.mocked(desktopHost.acquireCitations).mock.calls[0][0].bibliographyRecords[0]).toMatchObject({ custom: { keep: true } })
+    expect(dialog.textContent).toContain('0 references in this project')
+  })
+
   async function selectDynacof() {
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, shiftKey: true, bubbles: true })))
     const search = container.querySelector<HTMLInputElement>('input[aria-label="Search citation sources"]')!

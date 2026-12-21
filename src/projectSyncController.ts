@@ -4,16 +4,18 @@ import type {
 } from './desktopHost'
 import { MAX_BUFFERED_PROJECT_FILE_BYTES, downloadProjectFile, projectFileScopeKey } from './collaboration/projectFileDownload'
 import { projectSyncFileSource } from './projectSyncFiles'
+import { DEFAULT_ACQUISITION_BIBLIOGRAPHY } from './bibliographyPath'
+import { canonicalizeSyncPreview, mergeSyncReferenceAdditions } from './projectSyncReferences'
 import type { ProjectSyncRemoteTransport as FileTransport } from './projectSyncRemote'
 import { normalizeProjectRelativePath } from './projectPaths'
 import { hasHiddenPathSegment, isVisibleSyncPath, PROJECT_FILE_CHUNK_BYTES, type ProjectFile } from './collaboration/projectFiles'
 import {
-  classifySelectiveSyncFile, type SelectiveSyncBaseline,
+  classifySelectiveSyncFile, isBibliographyImport, isSelectableSyncPath, type SelectiveSyncBaseline,
   type SelectiveSyncClassification, type SelectiveSyncRemoteFile,
 } from './selectiveSync'
 
 export interface ProjectSyncRemoteFile extends SelectiveSyncRemoteFile { conflict?: string; file?: ProjectFile }
-export interface ProjectSyncRemote extends Partial<Pick<FileTransport, 'openFile' | 'writeSource'>> {
+export interface ProjectSyncRemote extends Partial<Pick<FileTransport, 'openFile' | 'writeSource' | 'readReferenceVersion'>> {
   canWrite?(): boolean
   list(baselines?: Record<string, SelectiveSyncBaseline>, trackedPaths?: readonly string[]): Promise<ProjectSyncRemoteFile[]>
   read(path: string, versionId: string): Promise<Uint8Array>
@@ -67,11 +69,12 @@ export interface ProjectSyncControllerOptions {
   onRemoteWritten?: (path: string, bytes: Uint8Array, versionId: string) => void | Promise<void>
 }
 
-interface Pass { stored: ProjectSyncStateSnapshot; rows: ProjectSyncControllerRow[] }
+interface Pass { stored: ProjectSyncStateSnapshot; rows: ProjectSyncControllerRow[]; mergedReferences?: Uint8Array }
 class StateSaveFailure extends Error {}
 const message = (error: unknown) => error instanceof Error ? error.message : error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error)
 function pathKey(path: string) {
-  if (normalizeProjectRelativePath(path) !== path || !isVisibleSyncPath(path)) throw new Error('Choose a visible project-relative file outside private metadata and dependency folders.')
+  if (isBibliographyImport(path)) throw new Error('Import this bibliography into references.json to synchronize its references.')
+  if (normalizeProjectRelativePath(path) !== path || !isSelectableSyncPath(path)) throw new Error('Choose a visible project-relative file outside private metadata and dependency folders.')
   return path
 }
 async function fingerprint(bytes: Uint8Array) {
@@ -157,21 +160,53 @@ export class ProjectSyncController {
     this.active()
     return bytes
   }
+  private async referenceMerge(local: ProjectSyncFileSnapshot, remote: ProjectSyncRemoteFile, baseline?: SelectiveSyncBaseline) {
+    // Both the raw JSON file and the live Yjs bibliography can change while a
+    // laptop is offline. A timestamp or matching path is not a common version.
+    const transport = this.options.remote
+    const live = remote.versionId.startsWith('live-preview:')
+    if (remote.conflict && !live || baseline?.remoteVersionId === remote.versionId && !remote.conflict) return
+    const left = await this.readLocal(local)
+    const { bytes: right, hash } = await this.readRemote(remote, true)
+    const writable = this.options.canUpload() && transport.canWrite?.() !== false
+    // The initial live preview may only reorder or pretty-print the selected
+    // local JSON. Establish the first file head using the author's bytes.
+    if (writable && !baseline && live && !remote.conflict
+      && await fingerprint(await canonicalizeSyncPreview(remote.path, left)) === hash) return { action: 'upload' as const, bytes: left }
+    let common: Uint8Array | undefined
+    if (baseline) {
+      if (!baseline.localHash || !baseline.remoteVersionId) return
+      if (baseline.localHash === local.hash) common = left
+      else if (baseline.localHash === hash) common = right
+      else {
+        common = await transport.readReferenceVersion?.(baseline.remoteVersionId)
+        if (!common || await fingerprint(common) !== baseline.localHash) return
+      }
+    }
+    // A competing file head has to participate too. Missing history, deleted
+    // heads, malformed JSON and conflicting edits must all stay unresolved.
+    const head = remote.conflict ? await transport.readReferenceVersion?.(remote.versionId) : undefined
+    if (remote.conflict && !head) return
+    const bytes = mergeSyncReferenceAdditions(left, right, common, head)
+    if (!bytes || bytes.byteLength > 10 * 1024 * 1024) return
+    if (bytes === right && !remote.conflict) return { action: 'download' as const }
+    if (writable) return { action: 'upload' as const, bytes }
+  }
   private async load(compareInitialContents = false): Promise<Pass> {
     this.active()
     const stored = await this.options.host.readProjectSyncState(this.options.root, this.options.scope)
     this.active()
     const inventory = await this.options.host.listProjectFiles(this.options.root)
     this.active()
-    const localFiles = inventory.files.filter((file) => isVisibleSyncPath(file.path))
+    const localFiles = inventory.files.filter((file) => isSelectableSyncPath(file.path))
     // After the first selection, a new reference (including a collaborator's edit)
     // can suggest a file in Files, but cannot authorize uploading it from this device.
     const selected = (defaults: Iterable<string>) => [...new Set([
       ...stored.state.trackedPaths, ...(stored.revision === null ? defaults : []),
-    ])].filter(path => isVisibleSyncPath(path) && !stored.state.excludedPaths.includes(path)).sort()
+    ])].filter(path => isSelectableSyncPath(path) && !stored.state.excludedPaths.includes(path)).sort()
     const preliminary = selected(this.options.getDefaultPaths(localFiles))
     const remoteFiles = (await this.options.remote.list(stored.state.baselines, preliminary))
-      .filter(file => !hasHiddenPathSegment(file.path)).map(file => ({ ...file }))
+      .filter(file => !hasHiddenPathSegment(file.path) && !isBibliographyImport(file.path)).map(file => ({ ...file }))
     this.active()
     const remoteByPath = new Map<string, ProjectSyncRemoteFile>()
     for (const file of remoteFiles) {
@@ -180,15 +215,26 @@ export class ProjectSyncController {
       remoteByPath.set(path, file)
     }
     const selectable = [...new Map([...localFiles, ...remoteFiles.map((file) => ({ path: file.path, bytes: file.size ?? 0, modifiedMs: 0 }))].map((file) => [file.path, file])).values()]
-    const defaults = new Set(this.options.getDefaultPaths(selectable).filter(path => !hasHiddenPathSegment(path)).map(pathKey))
+    const defaults = new Set(this.options.getDefaultPaths(selectable).filter(isSelectableSyncPath).map(pathKey))
     const excluded = new Set(stored.state.excludedPaths.filter(isVisibleSyncPath))
     const tracked = selected(defaults)
     const pass: Pass = { stored, rows: [] }
-    // Retire legacy dotfile selections without touching either copy or its last common version.
+    // Retire hidden files and bibliography imports without touching either copy or its last common version.
     if (JSON.stringify(tracked) !== JSON.stringify(stored.state.trackedPaths)) await this.save(pass, { ...stored.state, trackedPaths: tracked })
     const allPaths = [...new Set([...selectable.map((file) => file.path), ...tracked])].sort()
-    const inspection = await this.inspect(tracked)
+    // A project may start without a bibliography. The first web citation then
+    // creates a live library. Adopt it only into a definitely empty local slot.
+    // The path is persisted only after the guarded download succeeds.
+    const library = DEFAULT_ACQUISITION_BIBLIOGRAPHY
+    const firstPreview = remoteByPath.get(library)
+    const adoptLibrary = compareInitialContents && !inventory.truncated && !stored.state.paused && !this.pauseRequested
+      && tracked.includes(this.options.manuscriptPath) && defaults.has(library) && !tracked.includes(library)
+      && !excluded.has(library) && !this.pendingExclusions.has(library) && !stored.state.baselines[library]
+      && firstPreview?.versionId.startsWith('live-preview:none:') && !firstPreview.conflict && !firstPreview.deleted
+      && !localFiles.some(file => file.path.toLowerCase() === library)
+    const inspection = await this.inspect(adoptLibrary ? [...tracked, library] : tracked)
     const trackedSet = new Set(tracked)
+    if (adoptLibrary && inspection.files.get(library)?.exists === false) trackedSet.add(library)
     for (const path of allPaths) {
       const remote = remoteByPath.get(path)
       const local = inspection.files.get(path)
@@ -208,11 +254,21 @@ export class ProjectSyncController {
             local.partHashes?.length === Math.ceil(local.bytes / manifest.chunkSize) && local.partHashes.length === manifest.parts.length &&
             manifest.parts.every((part, index) => part.partNumber === index + 1 && part.sha256 === local.partHashes![index])) remote.hash = local.hash
         classification = classifySelectiveSyncFile({ local: { ...local!, size: local!.bytes }, remote, baseline })
-        const compare = !manifest && compareInitialContents && !pass.stored.state.paused && !this.pauseRequested && classification.state === 'conflict' && local!.exists && local!.hash && remote && !remote.deleted && !remote.conflict && (!baseline || local!.hash !== baseline.localHash && remote.versionId !== baseline.remoteVersionId)
+        const compare = !manifest && compareInitialContents && !pass.stored.state.paused && !this.pauseRequested && classification.state === 'conflict' && local!.exists && local!.hash && remote && !remote.hash && !remote.deleted && !remote.conflict && (!baseline || local!.hash !== baseline.localHash && remote.versionId !== baseline.remoteVersionId)
         if (compare) {
-          try { const { hash } = await this.readRemote(remote); remote.hash = hash; classification = classifySelectiveSyncFile({ local: { ...local!, size: local!.bytes }, remote, baseline }) }
+          try { const { hash } = await this.readRemote(remote, true); remote.hash = hash; classification = classifySelectiveSyncFile({ local: { ...local!, size: local!.bytes }, remote, baseline }) }
           catch (cause) { this.rowErrors.set(path, message(cause)) }
         }
+      }
+      if (path === DEFAULT_ACQUISITION_BIBLIOGRAPHY && local?.exists && local.hash && !local.tooLarge && remote && !remote.deleted && !remote.file
+        && !pass.stored.state.paused && !this.pauseRequested && !this.pendingExclusions.has(path)
+        && (classification.action === 'download' && remote.versionId.startsWith('live-preview:') || compareInitialContents && classification.state === 'conflict')) {
+        const merge = await this.referenceMerge(local, remote, pass.stored.state.baselines[path]).catch(() => undefined)
+        this.active()
+        if (merge) {
+          pass.mergedReferences = merge.bytes
+          classification = { ...classification, state: merge.action, action: merge.action, reason: 'Combine compatible references by citation key.' }
+        } else classification = { ...classification, state: 'conflict', action: 'resolve', reason: 'The bibliographies could not be combined safely. Compare both copies before choosing a version.' }
       }
       const rowError = error ?? this.rowErrors.get(path)
       pass.rows.push({ ...classification, tracked: true, isDefault: defaults.has(path), local, remote, ...(rowError ? { state: 'error', error: rowError, reason: rowError } : {}) })
@@ -221,7 +277,9 @@ export class ProjectSyncController {
     return pass
   }
   private async baseline(pass: Pass, path: string, hash: string, versionId: string) {
-    await this.save(pass, { ...pass.stored.state, baselines: { ...pass.stored.state.baselines, [path]: { localHash: hash, remoteVersionId: versionId } } })
+    const state = pass.stored.state
+    const trackedPaths = state.trackedPaths.includes(path) ? state.trackedPaths : [...state.trackedPaths, path].sort()
+    await this.save(pass, { ...state, trackedPaths, baselines: { ...state.baselines, [path]: { localHash: hash, remoteVersionId: versionId } } })
   }
   private writable() { if (!this.options.canUpload() || this.options.remote.canWrite?.() === false) throw new Error('Your access is read-only. Local changes are preserved; an editor can publish or resolve conflicting versions.') }
   private async localApplied(path: string, result: ApplyProjectSyncFileResult) {
@@ -271,7 +329,7 @@ export class ProjectSyncController {
     if (!applied || applied.path !== path || applied.bytes !== file.size) throw new Error('The download did not complete. Retry to resume it.')
     return applied
   }
-  private async upload(pass: Pass, row: ProjectSyncControllerRow) {
+  private async upload(pass: Pass, row: ProjectSyncControllerRow, merged?: Uint8Array) {
     this.writable()
     const local = row.local!
     if (local.bytes > MAX_BUFFERED_PROJECT_FILE_BYTES) {
@@ -280,7 +338,8 @@ export class ProjectSyncController {
       await this.localApplied(row.path, { path: row.path, bytes: local.bytes, hash: local.hash!, recoveryPath: null })
       return
     }
-    const bytes = await this.readLocal(local)
+    const current = await this.readLocal(local)
+    const bytes = merged ?? current
     this.active()
     const written = await this.options.remote.write(row.path, bytes, row.expectedRemoteVersionId)
     const common = written.bytes ? Uint8Array.from(written.bytes) : bytes
@@ -341,7 +400,7 @@ export class ProjectSyncController {
           if (row.remote.versionId.startsWith('live-preview:') && this.options.canUpload() && this.options.remote.canWrite?.() !== false) await this.upload(pass, row)
           else await this.baseline(pass, row.path, row.local.hash, row.remote.versionId)
         }
-        else if (row.action === 'upload') await this.upload(pass, row)
+        else if (row.action === 'upload') await this.upload(pass, row, row.path === DEFAULT_ACQUISITION_BIBLIOGRAPHY ? pass.mergedReferences : undefined)
         else if (row.action === 'download') await this.download(pass, row)
       } catch (error) {
         this.rowErrors.set(row.path, message(error))

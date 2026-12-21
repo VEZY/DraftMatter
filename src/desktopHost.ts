@@ -606,6 +606,8 @@ export interface AcquireCitationsRequest {
   bibliographyPath: string
   expectedBibliographyHash: string | null
   bibliographyRecords: Array<Record<string, unknown>>
+  /** Original files to check again under the project lock when converting a library. */
+  migrationSources?: Array<{ path: string; hash: string }>
   lockContent: string
   expectedLockHash: string | null
   cacheContent: string

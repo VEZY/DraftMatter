@@ -65,7 +65,7 @@ export function ProgrammingLanguages({ onBack, backLabel = 'Back to DraftMatter'
 ├── .draftmatter/
 │   └── project.json
 ├── paper.qmd
-├── references.bib
+├── references.json
 ├── data/
 └── language environment files…`}</pre>
             <div className="languages-project-points">

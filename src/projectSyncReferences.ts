@@ -26,7 +26,7 @@ function parsedRecords(source: string) {
   try { json = JSON.parse(source) } catch { throw problem() }
   const entries = Array.isArray(json) ? json : [json]
   for (const entry of entries) {
-    if (!object(entry) || !((typeof entry.id === 'string' && entry.id.trim()) || typeof entry.id === 'number' && Number.isFinite(entry.id))
+    if (!object(entry) || !((typeof entry.id === 'string' && entry.id.trim()) || typeof entry.id === 'number' && Number.isSafeInteger(entry.id))
       || typeof entry.title !== 'string'
       || entry.type !== undefined && typeof entry.type !== 'string'
       || entry._draftmatter !== undefined && !object(entry._draftmatter)) throw problem()
@@ -90,4 +90,89 @@ export async function canonicalizeSyncPreview(path: string, bytes: Uint8Array): 
   let source: string
   try { source = decoder.decode(bytes) } catch { throw problem() }
   return serializeSyncReferences(parsedRecords(source))
+}
+
+type CslEntry = Record<string, unknown>
+
+function referenceMap(bytes: Uint8Array) {
+  const source = decoder.decode(bytes)
+  parsedRecords(source)
+  const parsed = JSON.parse(source)
+  const entries: CslEntry[] = Array.isArray(parsed) ? parsed : [parsed]
+  return new Map(entries.map(entry => [String(entry.id), ordered(entry) as CslEntry]))
+}
+
+// Partial previews can omit metadata even inside a CSL author array. Compare
+// corresponding entries without treating a different author order as equal.
+function includesMetadata(full: unknown, partial: unknown): boolean {
+  if (Array.isArray(full) && Array.isArray(partial)) {
+    return full.length === partial.length && partial.every((value, i) => includesMetadata(full[i], value))
+  }
+  if (object(full) && object(partial)) {
+    return Object.entries(partial).every(([key, value]) => Object.hasOwn(full, key) && includesMetadata(full[key], value))
+  }
+  return full === partial
+}
+
+function mergeFields(records: CslEntry[], original?: CslEntry): CslEntry | undefined {
+  const fields = new Map(Object.entries(original ?? {}))
+  for (const field of new Set(records.flatMap(Object.keys))) {
+    const previous = fields.get(field)
+    const values = records.filter(record => Object.hasOwn(record, field)).map(record => record[field])
+    if ((previous === undefined || object(previous)) && values.every(object)) {
+      const merged = mergeFields(values, previous)
+      if (!merged) return
+      fields.set(field, merged)
+      continue
+    }
+    const changes = values.filter(value => !includesMetadata(previous, value))
+    if (!changes.length) continue
+    const complete = changes.find(value => changes.every(other => includesMetadata(value, other)))
+    if (complete === undefined) return
+    fields.set(field, complete)
+  }
+  return Object.fromEntries(fields)
+}
+
+/** Combine independent archive inputs without making any writes to a live project. */
+export function mergeArchiveReferenceAdditions(existing: Uint8Array, shared: Uint8Array) {
+  return mergeLibraries(existing, shared, { archive: true })
+}
+
+/**
+ * Merge additions by CSL id, retaining metadata that a live preview can omit.
+ * Without a verified common version only an online superset is safe to adopt.
+ * A missing common record or competing values for one field need a human choice.
+ */
+export function mergeSyncReferenceAdditions(local: Uint8Array, online: Uint8Array, common?: Uint8Array, competingHead?: Uint8Array) {
+  return mergeLibraries(local, online, { common, competingHead })
+}
+
+function mergeLibraries(local: Uint8Array, online: Uint8Array, { common, competingHead, archive }: {
+  common?: Uint8Array; competingHead?: Uint8Array; archive?: boolean
+}) {
+  const left = referenceMap(local), right = referenceMap(online)
+  const copies = [left, right]
+  if (competingHead) copies.push(referenceMap(competingHead))
+  const base = common && referenceMap(common)
+  if (base && [...base.keys()].some(id => copies.some(copy => !copy.has(id)))) return
+  const merged: CslEntry[] = []
+  for (const id of new Set(copies.flatMap(copy => [...copy.keys()]))) {
+    const original = base?.get(id)
+    const records = copies.map(copy => copy.get(id)).filter((record): record is CslEntry => record !== undefined)
+    if (!archive && !base && !right.has(id)) return
+    // Two people may have independently picked the same key for unrelated work.
+    if (base && !original && records.some(record => JSON.stringify(record) !== JSON.stringify(records[0]))) return
+    const combined = mergeFields(records, original)
+    if (!combined) return
+    merged.push(combined)
+  }
+  const text = JSON.stringify(ordered(merged), null, 2) + '\n'
+  parsedRecords(text)
+  const matches = (copy: Map<string, CslEntry>) => copy.size === merged.length &&
+    merged.every(record => JSON.stringify(ordered(record)) === JSON.stringify(copy.get(String(record.id))))
+  if (archive && matches(left)) return local
+  if (matches(right)) return online
+  if (matches(left)) return local
+  return encoder.encode(text)
 }

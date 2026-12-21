@@ -33,7 +33,7 @@ export interface ProjectFileInventoryOptions {
 export function projectFileKind(path: string): ProjectFileKind {
   const name = path.split('/').at(-1)?.toLowerCase() ?? ''
   if (/\.(?:qmd|md|markdown)$/.test(name)) return 'manuscript'
-  if (/\.(?:bib|bibtex|ris)$/.test(name) || /^(?:references|bibliography)\.json$/.test(name)) return 'bibliography'
+  if (/\.(?:bib|bibtex|biblatex|ris|enw)$/.test(name) || /^(?:references|bibliography)\.json$/.test(name)) return 'bibliography'
   if (/\.(?:png|jpe?g|svg|webp|gif|tiff?|avif|bmp)$/.test(name)) return 'figure'
   if (/\.(?:py|r|jl|ipynb|sh|m|cpp|c|rs)$/.test(name)) return 'code'
   if (/^(?:project\.toml|manifest(?:-v[^/]+)?\.toml|pyproject\.toml|uv\.lock|renv\.lock|requirements[^/]*\.txt|environment\.ya?ml|\.python-version|\.rprofile)$/.test(name)) return 'environment'

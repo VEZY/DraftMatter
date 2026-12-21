@@ -458,6 +458,13 @@ pub struct SaveCitationLockRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BibliographyMigrationSource {
+    pub path: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AcquireCitationsRequest {
     pub root: String,
     pub document_path: String,
@@ -466,6 +473,7 @@ pub struct AcquireCitationsRequest {
     pub bibliography_path: String,
     pub expected_bibliography_hash: Option<String>,
     pub bibliography_records: Vec<serde_json::Value>,
+    pub migration_sources: Option<Vec<BibliographyMigrationSource>>,
     pub lock_content: String,
     pub expected_lock_hash: Option<String>,
     pub cache_content: String,
@@ -862,7 +870,7 @@ fn discover_entries(
             .to_ascii_lowercase();
         match extension.as_str() {
             "md" | "qmd" => documents.push(read_entry(root, &path, ProjectEntryKind::Manuscript)?),
-            "bib" | "bibtex" | "json" | "ris" | "enw" => {
+            _ if bibliography_extension(&path) => {
                 // Large JSON datasets are project files, not supported citation
                 // libraries. Avoid hashing gigabytes before opening a paper;
                 // the bibliography reader already enforces this same limit.
@@ -973,7 +981,7 @@ fn bibliography_extension(path: &Path) -> bool {
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str(),
-        "bib" | "bibtex" | "json" | "ris" | "enw"
+        "bib" | "bibtex" | "biblatex" | "json" | "ris" | "enw"
     )
 }
 
@@ -1003,7 +1011,7 @@ fn read_bibliography_impl(raw_root: &str, relative: &str) -> Result<DocumentSnap
     let path = contained_path(&root, relative)?;
     if !bibliography_extension(&path) {
         return Err(HostError::UnsupportedFile(format!(
-            "Only .bib, .bibtex, .json, .ris, and .enw bibliography files can be read: {relative}"
+            "Only .bib, .bibtex, .biblatex, .json, .ris, and .enw bibliography files can be read: {relative}"
         )));
     }
     let metadata = fs::metadata(&path)
@@ -1359,17 +1367,32 @@ fn expected_file_bytes(
     }
 }
 
-fn citation_json_id(value: &serde_json::Value) -> Option<&str> {
-    value
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 128
-                && id.chars().all(|character| {
-                    character.is_ascii_alphanumeric() || "_:.+-".contains(character)
-                })
-        })
+fn citation_json_id(value: &serde_json::Value) -> Result<String, HostError> {
+    if !value.get("title").is_some_and(serde_json::Value::is_string) {
+        return Err(HostError::InvalidProject(
+            "A bibliography record has no CSL title.".to_string(),
+        ));
+    }
+    // CSL permits numeric IDs. Compare their text forms, keeping the original
+    // JSON values unchanged so a later import cannot silently shadow a key.
+    let id = match value.get("id") {
+        Some(serde_json::Value::String(id)) => id.clone(),
+        Some(serde_json::Value::Number(n))
+            if n.as_i64().is_some_and(|id| id.unsigned_abs() <= 9_007_199_254_740_991) =>
+        {
+            n.to_string()
+        }
+        _ => String::new(),
+    };
+    if id.is_empty()
+        || id.len() > 256
+        || !id.chars().all(|c| c.is_ascii_alphanumeric() || "_:.+-".contains(c))
+    {
+        return Err(HostError::InvalidProject(
+            "A bibliography record has no safe CSL id.".to_string(),
+        ));
+    }
+    Ok(id)
 }
 
 fn citation_json_doi(value: &serde_json::Value) -> Option<String> {
@@ -1392,71 +1415,78 @@ fn citation_json_provider(value: &serde_json::Value) -> Option<String> {
     }
 }
 
+fn previous_bibliography_records(previous: &[u8]) -> Result<Vec<serde_json::Value>, HostError> {
+    let previous = previous.strip_prefix(b"\xef\xbb\xbf").unwrap_or(previous);
+    if previous.is_empty() {
+        return Ok(Vec::new());
+    }
+    match serde_json::from_slice(previous).map_err(|error| {
+        HostError::InvalidProject(format!("The project bibliography is invalid: {error}"))
+    })? {
+        serde_json::Value::Array(entries) => Ok(entries),
+        single @ serde_json::Value::Object(_) => Ok(vec![single]),
+        _ => Err(HostError::InvalidProject(
+            "Expected a CSL JSON array or reference object.".to_string(),
+        )),
+    }
+}
+
 fn merge_acquired_bibliography(
     previous: &[u8],
     incoming: &[serde_json::Value],
+    migration: bool,
 ) -> Result<(Vec<u8>, usize, usize), HostError> {
-    if incoming.is_empty() || incoming.len() > 100 {
+    // The intake picker limits one batch to 100. A project migration must
+    // include the whole library and can be a YAML-only change.
+    if !migration && (incoming.is_empty() || incoming.len() > 100) {
         return Err(HostError::InvalidProject(
             "A citation acquisition must contain between 1 and 100 records.".to_string(),
         ));
     }
-    let mut records = if previous.is_empty() {
-        Vec::new()
-    } else {
-        serde_json::from_slice::<Vec<serde_json::Value>>(previous).map_err(|error| {
-            HostError::InvalidProject(format!(
-                "The acquisition bibliography must be a CSL JSON array: {error}"
-            ))
-        })?
-    };
-    if records
-        .iter()
-        .any(|record| citation_json_id(record).is_none())
-    {
-        return Err(HostError::InvalidProject(
-            "The acquisition bibliography contains a record without a safe CSL id.".to_string(),
-        ));
+    let mut records = BTreeMap::new();
+    for record in previous_bibliography_records(previous)? {
+        let id = citation_json_id(&record)?;
+        if records.insert(id.to_ascii_lowercase(), record).is_some() {
+            return Err(HostError::Conflict(format!(
+                "Multiple records already use @{id} in references.json. Resolve them before continuing."
+            )));
+        }
     }
     let mut acquired = 0;
     let mut unchanged = 0;
     for candidate in incoming {
-        let id = citation_json_id(candidate).ok_or_else(|| {
-            HostError::InvalidProject("An acquired citation record has no safe CSL id.".to_string())
-        })?;
-        let doi = citation_json_doi(candidate);
-        let provider = citation_json_provider(candidate);
-        let existing = records.iter().find(|record| {
-            doi.as_ref()
-                .is_some_and(|value| citation_json_doi(record).as_ref() == Some(value))
-                || provider
-                    .as_ref()
-                    .is_some_and(|value| citation_json_provider(record).as_ref() == Some(value))
-                || citation_json_id(record).is_some_and(|value| value.eq_ignore_ascii_case(id))
-        });
-        if let Some(existing) = existing {
-            let existing_id = citation_json_id(existing).unwrap_or_default();
-            if !existing_id.eq_ignore_ascii_case(id) {
+        let id = citation_json_id(candidate)?;
+        let key = id.to_ascii_lowercase();
+        if let Some(existing) = records.get(&key) {
+            if migration && existing != candidate {
                 return Err(HostError::Conflict(format!(
-                    "This citation is already acquired as @{existing_id}; refresh the project before inserting it again."
+                    "Different references use @{id}. Resolve them before migrating."
                 )));
             }
             unchanged += 1;
             continue;
         }
-        records.push(candidate.clone());
+        // Existing manuscripts may intentionally cite distinct keys for one
+        // DOI. Preserve them in a migration, but prevent accidental reimports.
+        if !migration {
+            let doi = citation_json_doi(candidate);
+            let provider = citation_json_provider(candidate);
+            if let Some(existing) = records.values().find(|record| {
+                doi.as_ref().is_some_and(|value| citation_json_doi(record).as_ref() == Some(value))
+                    || provider.as_ref().is_some_and(|value| {
+                        citation_json_provider(record).as_ref() == Some(value)
+                    })
+            }) {
+                let existing_id = citation_json_id(existing)?;
+                return Err(HostError::Conflict(format!(
+                    "This citation is already acquired as @{existing_id}; refresh the project before inserting it again."
+                )));
+            }
+        }
+        records.insert(key, candidate.clone());
         acquired += 1;
     }
-    records.sort_by(|left, right| {
-        citation_json_id(left)
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .cmp(
-                &citation_json_id(right)
-                    .unwrap_or_default()
-                    .to_ascii_lowercase(),
-            )
-    });
+    let records: Vec<_> = records.into_values().collect();
     let mut content = serde_json::to_vec_pretty(&records)
         .map_err(|error| HostError::InvalidProject(error.to_string()))?;
     content.push(b'\n');
@@ -1488,12 +1518,15 @@ fn acquire_citations_impl_with_fault(
             "Citation acquisition can update only a .md or .qmd manuscript.".to_string(),
         ));
     }
-    let bibliography_path = contained_path(&root, &request.bibliography_path)?;
-    if bibliography_path.extension().and_then(OsStr::to_str) != Some("json")
-        || request.bibliography_path.starts_with(".draftmatter/")
-    {
+    if request.bibliography_path != "references.json" {
         return Err(HostError::UnsupportedFile(
-            "The portable acquisition target must be a project-visible CSL JSON file.".to_string(),
+            "The project bibliography must be references.json.".to_string(),
+        ));
+    }
+    let bibliography_path = checked_path(&root, Path::new("references.json"), false)?;
+    if bibliography_path.exists() && fs::metadata(&bibliography_path)?.len() > MAX_BIBLIOGRAPHY_BYTES {
+        return Err(HostError::UnsupportedFile(
+            "The project bibliography exceeds the 10 MB limit.".to_string(),
         ));
     }
     let previous_document = expected_file_bytes(
@@ -1519,8 +1552,11 @@ fn acquire_citations_impl_with_fault(
         ".draftmatter/cited-records.json",
     )?;
 
-    let (bibliography_content, acquired, unchanged) =
-        merge_acquired_bibliography(&previous_bibliography, &request.bibliography_records)?;
+    let (bibliography_content, acquired, unchanged) = merge_acquired_bibliography(
+        &previous_bibliography,
+        &request.bibliography_records,
+        request.migration_sources.is_some(),
+    )?;
     let mut documents = Vec::new();
     let mut bibliographies = Vec::new();
     discover_entries(&root, &root, 0, &mut documents, &mut bibliographies)?;
@@ -1548,6 +1584,24 @@ fn acquire_citations_impl_with_fault(
             request.document_content.as_bytes().to_vec(),
         ),
     ];
+    // A changed legacy file invalidates the plan. These files are read-only
+    // inputs, never targets of the citation transaction.
+    if let Some(sources) = request.migration_sources {
+        for source in sources {
+            let path = contained_path(&root, &source.path)?;
+            if !bibliography_extension(&path) || source.path.starts_with(".draftmatter/") {
+                return Err(HostError::UnsupportedFile(format!(
+                    "Invalid migration input: {}", source.path
+                )));
+            }
+            if !path.is_file() || fs::metadata(&path)?.len() > MAX_BIBLIOGRAPHY_BYTES {
+                return Err(HostError::Conflict(format!(
+                    "{} is missing or exceeds the project bibliography limit.", source.path
+                )));
+            }
+            expected_file_bytes(&path, Some(&source.hash), &source.path)?;
+        }
+    }
     apply_citation_file_transaction(&root, changes, fail_after_replace)?;
     if !previous_document.is_empty() && previous_document != request.document_content.as_bytes() {
         let _ = create_recovery(&root, &request.document_path, &previous_document);
@@ -1659,9 +1713,9 @@ fn generated_export_extension(name: &str) -> Result<&str, HostError> {
         ));
     }
     let extension = path.extension().and_then(OsStr::to_str).unwrap_or_default();
-    if !matches!(extension, "md" | "qmd" | "html" | "docx" | "zip") {
+    if !matches!(extension, "md" | "qmd" | "html" | "docx" | "zip" | "bib" | "json" | "ris" | "enw") {
         return Err(HostError::UnsupportedFile(
-            "Generated exports must use .md, .qmd, .html, .docx, or .zip.".to_string(),
+            "Generated exports must use .md, .qmd, .html, .docx, .zip, .bib, .json, .ris, or .enw.".to_string(),
         ));
     }
     Ok(extension)
@@ -3449,6 +3503,10 @@ async fn save_export_file(
         "html" => "HTML document",
         "docx" => "Word document",
         "zip" => "Journal submission package",
+        "json" => "CSL JSON bibliography",
+        "bib" => "BibTeX or BibLaTeX bibliography",
+        "enw" => "EndNote tagged bibliography",
+        "ris" => "RIS bibliography",
         _ => unreachable!(),
     };
     let selected = app
@@ -4221,6 +4279,7 @@ mod tests {
             bibliography_path: "references.json".to_string(),
             expected_bibliography_hash,
             bibliography_records: vec![acquisition_record("vezy2020dynacof")],
+            migration_sources: None,
             lock_content: "{\"schemaVersion\":1,\"entries\":[{\"citekey\":\"vezy2020dynacof\",\"source\":{\"provider\":\"crossref\",\"doi\":\"10.1016/j.envsoft.2019.104609\"},\"aliases\":[],\"identifiers\":{\"doi\":\"10.1016/j.envsoft.2019.104609\"}}]}\n".to_string(),
             expected_lock_hash: Some(source_hash(&lock)),
             cache_content: "{\"schemaVersion\":1,\"records\":[{\"citekey\":\"vezy2020dynacof\",\"type\":\"article\",\"title\":\"DynACof: A process-based model\",\"authors\":[\"Remi Vezy\"],\"year\":\"2020\",\"doi\":\"10.1016/j.envsoft.2019.104609\",\"source\":\"crossref\"}]}\n".to_string(),
@@ -4420,6 +4479,89 @@ mod tests {
             acquire_citations_impl(conflicting),
             Err(HostError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn citation_migration_preserves_sources_and_uncited_records_across_a_large_batch() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        prepare_acquisition_project(root);
+        let bib = "@article{sample, title={Original study}}";
+        fs::write(root.join("library.biblatex"), bib).unwrap();
+        let project = open_project_impl(root.to_str().unwrap()).unwrap();
+        assert_eq!(project.bibliographies[0].path, "library.biblatex");
+        let original = read_bibliography_impl(root.to_str().unwrap(), "library.biblatex").unwrap();
+        let previous = br#"{"id":42,"title":"Uncited work","custom":{"keep":true}}"#;
+        fs::write(root.join("references.json"), previous).unwrap();
+        let mut request = acquisition_request(root, Some(source_hash(previous)));
+        request.migration_sources = Some(vec![BibliographyMigrationSource {
+            path: original.path,
+            hash: original.hash,
+        }]);
+        // Distinct existing keys for the same DOI must remain addressable.
+        request.bibliography_records.extend((0..100).map(|i| acquisition_record(&format!("other{i}"))));
+        let result = acquire_citations_impl(request).unwrap();
+        assert_eq!(result.acquired, 101);
+        assert_eq!(fs::read_to_string(root.join("library.biblatex")).unwrap(), bib);
+        let bytes = fs::read(root.join("references.json")).unwrap();
+        let records = serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).unwrap();
+        assert_eq!(records.len(), 102);
+        assert_eq!(records[0], serde_json::from_slice::<serde_json::Value>(previous).unwrap());
+        assert_eq!(source_hash(&bytes), result.bibliography_hash);
+    }
+
+    #[test]
+    fn citation_migration_checks_legacy_hashes_and_rolls_back_on_failure() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        prepare_acquisition_project(root);
+        let original = "---\nbibliography: library.bib\n---\n\nCited [@vezy2020dynacof].\n";
+        let bib = "@article{vezy2020dynacof, title={Original study}}";
+        let previous = br#"[{"id":"other","title":"Existing work"}]"#;
+        fs::write(root.join("paper.qmd"), original).unwrap();
+        fs::write(root.join("references.json"), previous).unwrap();
+        let mut request = acquisition_request(root, Some(source_hash(previous)));
+        request.migration_sources = Some(vec![BibliographyMigrationSource {
+            path: "library.bib".to_string(),
+            hash: source_hash(bib.as_bytes()),
+        }]);
+        let changed = "@article{other, title={Added during migration}}";
+        fs::write(root.join("library.bib"), changed).unwrap();
+        assert!(matches!(acquire_citations_impl(request.clone()), Err(HostError::Conflict(_))));
+        assert_eq!(fs::read_to_string(root.join("library.bib")).unwrap(), changed);
+        assert_eq!(fs::read(root.join("references.json")).unwrap(), previous);
+        assert_eq!(fs::read_to_string(root.join("paper.qmd")).unwrap(), original);
+        fs::write(root.join("library.bib"), bib).unwrap();
+        assert!(acquire_citations_impl_with_fault(request, Some(5)).is_err());
+        assert_eq!(fs::read_to_string(root.join("library.bib")).unwrap(), bib);
+        assert_eq!(fs::read(root.join("references.json")).unwrap(), previous);
+        assert_eq!(fs::read_to_string(root.join("paper.qmd")).unwrap(), original);
+    }
+
+    #[test]
+    fn citation_migration_rejects_conflicting_keys_but_allows_yaml_only_migrations() {
+        let previous = br#"[{"id":"study","title":"First"}]"#;
+        let conflict = serde_json::json!({"id":"Study","title":"Second"});
+        assert!(matches!(merge_acquired_bibliography(previous, &[conflict], true), Err(HostError::Conflict(_))));
+        let (bytes, acquired, _) = merge_acquired_bibliography(previous, &[], true).unwrap();
+        assert_eq!(acquired, 0);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                   serde_json::from_slice::<serde_json::Value>(previous).unwrap());
+        let oversized = serde_json::json!({"id":"size","title":"X".repeat(MAX_BIBLIOGRAPHY_BYTES as usize)});
+        assert!(matches!(merge_acquired_bibliography(previous, &[oversized], true), Err(HostError::UnsupportedFile(_))));
+    }
+
+    #[test]
+    fn citation_acquisition_can_only_write_the_root_bibliography() {
+        let temporary = tempdir().unwrap();
+        let root = temporary.path();
+        prepare_acquisition_project(root);
+        for path in ["library.json", "subfolder/references.json", "references.bib"] {
+            let mut request = acquisition_request(root, None);
+            request.bibliography_path = path.to_string();
+            assert!(matches!(acquire_citations_impl(request), Err(HostError::UnsupportedFile(_))));
+            assert!(!root.join(path).exists());
+        }
     }
 
     #[test]
@@ -5892,6 +6034,9 @@ mod tests {
         );
         assert!(generated_export_extension("../paper.qmd").is_err());
         assert!(generated_export_extension("paper.pdf").is_err());
+        for extension in ["bib", "json", "ris", "enw"] {
+            assert_eq!(generated_export_extension(&format!("references.{extension}")).unwrap(), extension);
+        }
 
         let directory = tempdir().unwrap();
         let path = directory.path().join("paper.docx");

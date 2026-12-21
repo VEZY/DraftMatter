@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { desktopHost, type ProjectSyncFileSnapshot } from './desktopHost'
 import { createProjectSyncRemote } from './projectSyncRemote'
+import { canonicalizeSyncPreview } from './projectSyncReferences'
+import type { ProjectFileSource, ProjectFileTransferOptions } from './collaboration/projectFileClient'
 import { PROJECT_FILE_CHUNK_BYTES, PROJECT_FILE_QUOTA_BYTES, type ProjectFile } from './collaboration/projectFiles'
 import type { ProjectSyncState, ProjectSyncStateSnapshot } from './desktopHost'
 import { ProjectSyncController, type ProjectSyncControllerHost, type ProjectSyncRemote, type ProjectSyncRemoteFile } from './projectSyncController'
@@ -85,6 +87,125 @@ function fixture({ defaults = [path], local: initialLocal = {}, remote: initialR
 }
 
 describe('selective project synchronization controller', () => {
+  it('retires old bibliography imports without removing either copy or silently selecting the new library', async () => {
+    const old = 'library/references.bib'
+    const f = fixture({ defaults: [old], local: { [old]: 'saved', 'references.json': '[]' }, remote: { [old]: 'saved' }, baseline: true })
+    const previous = f.state.baselines[old]
+    await f.controller.sync()
+    expect(f.state.trackedPaths).toEqual([])
+    expect(f.state.baselines[old]).toEqual(previous)
+    expect(f.controller.snapshot.rows).toMatchObject([{ path: 'references.json', tracked: false }])
+    expect(f.events).toEqual([])
+    expect(() => f.controller.setTracked(old, true)).toThrow('Import this bibliography')
+  })
+
+  it('downloads the first web citation for an initially empty project, then follows that library on reconnect', async () => {
+    const defaults = [path]
+    const f = fixture({ defaults, local: { [path]: 'Paper without references' } })
+    await f.controller.sync()
+    const library = 'references.json', first = '[{"id":"mobile","title":"From my phone"}]'
+    defaults.push(library)
+    f.putRemote(library, first, 'live-preview:none:' + hash(encode(first)).slice(7))
+    await f.controller.sync()
+    expect(decode(f.local.get(library))).toBe(first)
+    expect(f.state.trackedPaths).toEqual([path, library])
+    expect(f.host.applyProjectSyncFile).toHaveBeenCalledWith(expect.objectContaining({ path: library, expectedHash: null }))
+    const reopen = new ProjectSyncController({ root, scope, manuscriptPath: path, host: f.host, remote: f.remote, getDefaultPaths: () => [path], canUpload: () => true })
+    await reopen.sync()
+    expect(reopen.snapshot.rows.find(row => row.path === library)?.state).toBe('current')
+    expect(f.host.applyProjectSyncFile).toHaveBeenCalledOnce()
+  })
+
+  it.each(['excluded', 'local', 'alias', 'race', 'not-declared'] as const)('never follows a first web citation over an unshared library (%s)', async mode => {
+    const library = 'references.json', first = '[{"id":"mobile","title":"From my phone"}]'
+    const defaults = [path]
+    const f = fixture({ defaults, local: { [path]: 'Paper without references' } })
+    await f.controller.sync()
+    if (mode !== 'not-declared') defaults.push(library)
+    if (mode === 'excluded') await f.controller.setTracked(library, false)
+    if (mode === 'local' || mode === 'alias') f.local.set(mode === 'local' ? library : 'References.json', encode('private'))
+    if (mode === 'race') {
+      const apply = f.host.applyProjectSyncFile
+      f.host.applyProjectSyncFile = async request => { f.local.set(library, encode('private')); return apply(request) }
+    }
+    f.putRemote(library, first, 'live-preview:none:' + hash(encode(first)).slice(7))
+    await f.controller.sync()
+    await f.controller.sync()
+    expect(f.state.trackedPaths).toEqual([path])
+    expect(f.state.baselines[library]).toBeUndefined()
+    expect(decode(f.local.get(mode === 'alias' ? 'References.json' : library))).toBe(mode === 'excluded' || mode === 'not-declared' ? undefined : 'private')
+    expect(decode(f.versions.get(f.heads.get(library)!.versionId))).toBe(first)
+  })
+
+  it('reopens the same library after a phone edit and combines concurrent desktop additions with the live preview', async () => {
+    const path = 'references.json'
+    const base = { id: 'existing', title: 'Existing', custom: { keep: true } }
+    const phone = { id: 'phone', title: 'From mobile' }
+    const desktop = { id: 'desktop', title: 'From this device' }
+    const library = (...items: unknown[]) => encode(JSON.stringify(items))
+    const f = fixture({ defaults: [path], local: { [path]: JSON.stringify([base]) } })
+    const versions = new Map<string, { file: ProjectFile; bytes: Uint8Array }>()
+    let head: string | null = null
+    let preview = await canonicalizeSyncPreview(path, library(base))
+    const api = {
+      currentUserId: 'owner',
+      catalogue: async () => ({
+        files: [...versions.values()].map(item => item.file), uploads: [],
+        heads: head ? [{ path, versionId: head, deleted: false }] : [],
+        quota: { limitBytes: PROJECT_FILE_QUOTA_BYTES, usedBytes: 0, reservedBytes: 0 },
+      }),
+      cancel: vi.fn(),
+      readPart: async (file: ProjectFile) => versions.get(file.id)!.bytes,
+      transfer: async (source: ProjectFileSource, name: string, options: ProjectFileTransferOptions = {}) => {
+        expect([name, options.expectedVersionId]).toEqual([path, head])
+        const bytes = new Uint8Array(await source.slice(0, source.size).arrayBuffer())
+        head = 'file-' + (versions.size + 1)
+        const file: ProjectFile = { path, id: head, createdBy: 'owner', createdAt: '', mediaType: 'application/json',
+          size: bytes.length, chunkSize: PROJECT_FILE_CHUNK_BYTES, parts: [{ partNumber: 1, size: bytes.length, sha256: hash(bytes).slice(7) }] }
+        versions.set(head, { file, bytes })
+        return file
+      },
+    }
+    const reopen = () => new ProjectSyncController({ root, scope, manuscriptPath: 'paper.md', host: f.host, getDefaultPaths: () => [path], canUpload: () => true,
+      remote: createProjectSyncRemote({ api, canUpload: () => true, canonicalizePreview: canonicalizeSyncPreview,
+        getPreviews: async () => [{ path, bytes: preview }],
+        publishPreview: async (name, bytes, expectedHash) => {
+          expect([name, expectedHash]).toEqual([path, hash(preview)])
+          preview = await canonicalizeSyncPreview(path, bytes)
+          return preview
+        } }),
+    })
+    await reopen().sync()
+    expect(f.state.baselines[path]?.remoteVersionId).toBe('file-1')
+    expect(versions.get('file-1')?.bytes).toEqual(library(base))
+    expect(f.host.applyProjectSyncFile).not.toHaveBeenCalled()
+    preview = await canonicalizeSyncPreview(path, library(base, phone))
+    await reopen().sync()
+    expect(JSON.parse(decode(f.local.get(path))!)).toEqual([base, phone])
+    expect(f.state.baselines[path]?.remoteVersionId).toBe('file-2')
+
+    f.local.set(path, library(base, phone, desktop))
+    const other = { id: 'online', title: 'Another phone edit' }
+    preview = await canonicalizeSyncPreview(path, library({ id: base.id, title: base.title }, phone, other))
+    await reopen().sync()
+    expect(JSON.parse(decode(f.local.get(path))!)).toEqual([base, phone, desktop, other])
+    expect(versions.get('file-3')?.bytes).toEqual(f.local.get(path))
+    expect(preview).toEqual(await canonicalizeSyncPreview(path, f.local.get(path)!))
+    const next = reopen()
+    await next.sync()
+    expect(next.snapshot.rows).toMatchObject([{ state: 'current' }])
+    expect(versions.size).toBe(3)
+
+    // Both people edit the same title before reconnecting. Neither version wins automatically.
+    const offline = library({ ...base, title: 'Offline' }, phone, desktop, other)
+    f.local.set(path, offline)
+    preview = await canonicalizeSyncPreview(path, library({ ...base, title: 'Online' }, phone, desktop, other))
+    await next.sync()
+    expect(next.snapshot.rows).toMatchObject([{ state: 'conflict' }])
+    expect(f.local.get(path)).toEqual(offline)
+    expect(versions.size).toBe(3)
+  })
+
   it('publishes a large replacement against its exact head without a buffered read', async () => {
     const path = 'data/large.csv'
     const f = fixture({ defaults: [path], local: { [path]: 'initial' }, remote: { [path]: 'initial' }, baseline: true })

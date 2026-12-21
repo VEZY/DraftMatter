@@ -1,8 +1,7 @@
 import { citationRecordToCsl } from './cslRenderer'
 import { parseCslJson } from './bibliography'
 import type { CitationRecord } from './types'
-
-export const DEFAULT_ACQUISITION_BIBLIOGRAPHY = 'references.json'
+export { canonicalBibliographyPath, DEFAULT_ACQUISITION_BIBLIOGRAPHY } from './bibliographyPath'
 
 function normalizedDoi(value?: string) {
   return value?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').toLowerCase()

@@ -68,6 +68,36 @@ function referenceFixture() {
 }
 
 describe('live manuscript and immutable file synchronization adapter', () => {
+  it('leaves old bibliography files on the server without reading, mirroring or publishing them', async () => {
+    const backend = fixture()
+    const old = await backend.add('library.bib', text('import'))
+    const raw = await backend.add('data/results.json', text('[]'))
+    backend.visible.set('library.ris', text('legacy'))
+    const remote = createProjectSyncRemote(backend.options)
+    expect(await remote.list({}, [old.path])).toMatchObject([{ path: raw.path }])
+    await expect(remote.readCopy(old.path, old.id)).rejects.toThrow('Import this bibliography')
+    await expect(remote.write('library.biblatex', text('changed'), null)).rejects.toThrow('Import this bibliography')
+    expect(await remote.readReferenceVersion(raw.id)).toBeUndefined()
+    expect(backend.api.readPart).not.toHaveBeenCalled()
+    expect(backend.api.transfer).not.toHaveBeenCalled()
+    expect(backend.heads.get(old.path)?.versionId).toBe(old.id)
+  })
+
+  it('reads only retained canonical library versions and refuses deleted or missing heads', async () => {
+    const backend = referenceFixture(), path = 'references.json'
+    const original = text('[{"id":"one","title":"One"}]')
+    const older = await backend.add(path, original)
+    const newer = await backend.add(path, text('[]'))
+    const remote = createProjectSyncRemote(backend.options)
+    expect(await remote.readReferenceVersion(older.id)).toEqual(original)
+    const suffix = (await projectSyncContentHash(original)).slice(7)
+    expect(await remote.readReferenceVersion('live-preview:' + older.id + ':' + suffix)).toEqual(original)
+    backend.heads.set(path, { path, versionId: newer.id, deleted: true })
+    expect(await remote.readReferenceVersion(newer.id)).toBeUndefined()
+    expect(await remote.readReferenceVersion('live-preview:none:' + suffix)).toBeUndefined()
+    expect(backend.publishPreview).not.toHaveBeenCalled()
+  })
+
   it('skips hidden heads, live manuscripts and previews before reading their content', async () => {
     const backend = fixture()
     const file = await backend.add('data/.private/notes.txt', text('online file'))

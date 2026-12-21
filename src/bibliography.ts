@@ -4,20 +4,74 @@ import type { BibliographyResult, CitationItem, CitationRecord, DocumentDiagnost
 
 export type BibliographyFormat = 'bibtex' | 'csl-json' | 'ris' | 'endnote'
 
+const accents: Record<string, string> = {
+  "'": '\u0301', '`': '\u0300', '^': '\u0302', '~': '\u0303', '"': '\u0308',
+  '=': '\u0304', '.': '\u0307', v: '\u030c', c: '\u0327', r: '\u030a',
+}
+
 function cleanLatex(value: string) {
   return value
-    .replace(/\\&/g, '&')
     .replace(/\\textit\{([^}]*)\}/g, '$1')
-    .replace(/[{}]/g, '')
+    .replace(/\\(['`^~"=.])([a-zA-Z])|\\(['`^~"=.vcr])\{([a-zA-Z])\}/g, (_, accent, letter, grouped, base) =>
+      ((letter ?? base) + accents[accent ?? grouped]).normalize('NFC'))
+    .replace(/\\([&%$#_{}])|\\text(backslash|asciitilde|asciicircum)\{\}|[{}]/g,
+      (_, literal, escaped) => literal ?? (escaped === 'backslash' ? '\\' : escaped === 'asciitilde' ? '~' : escaped === 'asciicircum' ? '^' : ''))
     .replace(/\s+/g, ' ')
     .trim()
 }
 
-function normalizeAuthor(author: string) {
-  const cleaned = cleanLatex(author)
-  if (!cleaned.includes(',')) return cleaned
-  const [family, given] = cleaned.split(',').map((part) => part.trim())
-  return [given, family].filter(Boolean).join(' ')
+type Creator = { literal: string } | { family: string; given?: string; suffix?: string }
+
+function creator(name: string, bib = false): Creator {
+  const cleaned = bib ? cleanLatex(name) : name.trim()
+  if ((bib && name.trim().startsWith('{') && name.trim().endsWith('}')) || cleaned.endsWith(',')) {
+    return { literal: cleaned.replace(/,$/, '') }
+  }
+  if (!cleaned.includes(',')) {
+    const parts = cleaned.split(/\s+/)
+    if (parts.length === 1) return { literal: cleaned }
+    return { family: parts.at(-1)!, given: parts.slice(0, -1).join(' ') }
+  }
+  const [family, ...rest] = cleaned.split(',').map((part) => part.trim())
+  const given = rest.pop()
+  return { family, ...(given && { given }), ...(rest.length && { suffix: rest.join(', ') }) }
+}
+
+function bibCreators(value: string | undefined) {
+  if (!value) return []
+  // Braces protect "and" inside institutional names.
+  const names: Creator[] = []
+  let depth = 0, start = 0
+  for (const match of value.matchAll(/\\.|[{}]|\s+and\s+/gi)) {
+    if (match[0] === '{') depth++
+    else if (match[0] === '}') depth--
+    else if (!depth && !match[0].startsWith('\\')) {
+      names.push(creator(value.slice(start, match.index), true))
+      start = match.index + match[0].length
+    }
+  }
+  names.push(creator(value.slice(start), true))
+  return names
+}
+
+function issuedDate(date?: string) {
+  if (!date) return undefined
+  const parts = /^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?\/*$/.exec(date.trim())
+  return parts ? { 'date-parts': [parts.slice(1).filter(Boolean).map(Number)] } : { literal: date }
+}
+
+function importedRecord(
+  source: 'bibtex' | 'ris' | 'endnote', citekey: string, type: string, title: string, authors: Creator[],
+  fields: Record<string, unknown>,
+): CitationRecord {
+  const cslData = Object.fromEntries(Object.entries({ id: citekey, type, title, ...(authors.length && { author: authors }), ...fields })
+    .filter(([, value]) => value !== undefined && value !== ''))
+  return {
+    citekey, type, title, authors: authors.map(cslAuthorName), source, cslData,
+    year: cslYear(fields.issued),
+    container: fields['container-title'] as string | undefined,
+    doi: fields.DOI as string | undefined, url: fields.URL as string | undefined,
+  }
 }
 
 function normalizeDoi(value?: string) {
@@ -47,73 +101,68 @@ function uniqueCitekey(candidate: string, seenKeys: Set<string>) {
 }
 
 function findBalancedEnd(source: string, start: number, open: string, close: string) {
-  let depth = 0
+  let braces = 0
   let quoted = false
-  let escaped = false
-  for (let index = start; index < source.length; index += 1) {
+  for (let index = start + 1; index < source.length; index += 1) {
     const character = source[index]
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (character === '\\') {
-      escaped = true
-      continue
-    }
-    if (character === '"') quoted = !quoted
-    if (quoted) continue
-    if (character === open) depth += 1
-    if (character === close) {
-      depth -= 1
-      if (depth === 0) return index
-    }
+    if (character === '\\') { index++; continue }
+    if (character === '{') braces++
+    else if (character === '}' && braces) braces--
+    else if (!braces && !quoted && character === close) return index
+    else if (!braces && character === '"' && open !== '{') quoted = !quoted
   }
   return -1
 }
 
-function parseFields(body: string) {
-  const fields: Record<string, string> = {}
+function parseFields(body: string, citekey: string, diagnostics: DocumentDiagnostic[]) {
+  const fields: Record<string, string> = Object.create(null)
+  const problem = () => diagnostics.push({
+    code: `bibtex-field-invalid-${citekey}`, level: 'error',
+    message: `Check @${citekey} for incomplete or duplicate fields, macros or concatenated values before converting it.`,
+  })
   let cursor = 0
   while (cursor < body.length) {
     while (cursor < body.length && /[\s,]/.test(body[cursor])) cursor += 1
+    if (cursor === body.length) break
+    if (body[cursor] === '%') {
+      cursor = body.indexOf('\n', cursor)
+      if (cursor < 0) break
+      continue
+    }
     const nameStart = cursor
     while (cursor < body.length && /[\w-]/.test(body[cursor])) cursor += 1
     const name = body.slice(nameStart, cursor).toLowerCase()
     while (cursor < body.length && /\s/.test(body[cursor])) cursor += 1
-    if (!name || body[cursor] !== '=') {
-      cursor += 1
-      continue
-    }
+    if (!name || body[cursor] !== '=' || Object.hasOwn(fields, name)) { problem(); break }
     cursor += 1
     while (cursor < body.length && /\s/.test(body[cursor])) cursor += 1
 
     let value = ''
-    if (body[cursor] === '{') {
-      const end = findBalancedEnd(body, cursor, '{', '}')
-      if (end < 0) break
+    if (body[cursor] === '{' || body[cursor] === '"') {
+      const end = findBalancedEnd(body, cursor, body[cursor], body[cursor] === '{' ? '}' : '"')
+      if (end < 0) { problem(); break }
       value = body.slice(cursor + 1, end)
       cursor = end + 1
-    } else if (body[cursor] === '"') {
-      const start = cursor + 1
-      cursor += 1
-      let escaped = false
-      while (cursor < body.length) {
-        if (!escaped && body[cursor] === '"') break
-        escaped = !escaped && body[cursor] === '\\'
-        if (body[cursor] !== '\\') escaped = false
-        cursor += 1
-      }
-      value = body.slice(start, cursor)
-      cursor += 1
     } else {
       const end = body.indexOf(',', cursor)
-      value = body.slice(cursor, end < 0 ? body.length : end)
-      cursor = end < 0 ? body.length : end + 1
+      value = body.slice(cursor, end < 0 ? body.length : end).trim()
+      if (!/^\d+$/.test(value) && !(name === 'month' && /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)$/i.test(value))) problem()
+      cursor = end < 0 ? body.length : end
     }
-    fields[name] = cleanLatex(value)
+    fields[name] = name === 'author' || name === 'editor' ? value : cleanLatex(value)
+    while (cursor < body.length && /\s/.test(body[cursor])) cursor++
+    if (cursor < body.length && body[cursor] !== ',' && body[cursor] !== '%') { problem(); break }
   }
   return fields
 }
+
+const bibTypes = new Map(Object.entries({
+  article: 'article-journal', book: 'book', booklet: 'pamphlet', proceedings: 'book', collection: 'book',
+  conference: 'paper-conference', inproceedings: 'paper-conference', incollection: 'chapter', inbook: 'chapter',
+  techreport: 'report', report: 'report', mastersthesis: 'thesis', phdthesis: 'thesis', thesis: 'thesis',
+  manual: 'book', online: 'webpage', electronic: 'webpage', unpublished: 'manuscript', misc: 'article',
+  software: 'software', dataset: 'dataset', patent: 'patent', periodical: 'periodical', standard: 'standard',
+}))
 
 export function parseBibTeX(source: string): BibliographyResult {
   const records: CitationRecord[] = []
@@ -126,6 +175,9 @@ export function parseBibTeX(source: string): BibliographyResult {
     if (at < 0) break
     const typeMatch = source.slice(at + 1).match(/^([a-zA-Z]+)\s*([({])/)
     if (!typeMatch) {
+      if (!source.slice(source.lastIndexOf('\n', at) + 1, at).trim()) diagnostics.push({
+        code: 'bibtex-entry-malformed', level: 'error', message: 'A bibliography entry is missing its type or opening delimiter.',
+      })
       cursor = at + 1
       continue
     }
@@ -158,19 +210,26 @@ export function parseBibTeX(source: string): BibliographyResult {
       continue
     }
     seenKeys.add(normalizedKey)
-    const fields = parseFields(entry.slice(comma + 1))
+    const fields = parseFields(entry.slice(comma + 1), citekey, diagnostics)
     if (!fields.title) diagnostics.push({ code: `bibtex-title-${citekey}`, level: 'warning', message: `${citekey} has no title.` })
-    records.push({
-      citekey,
-      type: entryType,
-      title: fields.title || 'Untitled reference',
-      authors: fields.author ? fields.author.split(/\s+and\s+/i).map(normalizeAuthor) : [],
-      year: fields.year || fields.date?.slice(0, 4),
-      container: fields.journaltitle || fields.journal || fields.booktitle || fields.publisher,
-      doi: normalizeDoi(fields.doi),
-      url: fields.url,
-      source: 'bibtex',
+    if (fields.crossref || fields.xdata || fields.xref) diagnostics.push({
+      code: `bibtex-dependent-${citekey}`, level: 'warning',
+      message: `Expand inherited BibTeX fields for @${citekey} before converting it.`,
     })
+    const type = bibTypes.get(entryType) ?? 'article'
+    const title = [fields.title, fields.subtitle].filter(Boolean).join(': ') || 'Untitled reference'
+    records.push(importedRecord('bibtex', citekey, type, title, bibCreators(fields.author), {
+      issued: issuedDate(fields.date || fields.year), accessed: issuedDate(fields.urldate),
+      'container-title': fields.journaltitle || fields.journal || fields.booktitle,
+      'collection-title': fields.series, 'title-short': fields.shorttitle,
+      editor: fields.editor ? bibCreators(fields.editor) : undefined,
+      volume: fields.volume, issue: fields.issue || (type === 'article-journal' ? fields.number : undefined),
+      number: type !== 'article-journal' ? fields.number : undefined, page: fields.pages?.replaceAll('--', '-'),
+      publisher: fields.publisher || fields.institution || fields.school, 'publisher-place': fields.location || fields.address,
+      genre: entryType === 'mastersthesis' ? "Master's thesis" : entryType === 'phdthesis' ? 'PhD thesis' : fields.type,
+      edition: fields.edition, ISBN: fields.isbn, ISSN: fields.issn, language: fields.langid || fields.language,
+      abstract: fields.abstract, keyword: fields.keywords, DOI: normalizeDoi(fields.doi), URL: fields.url,
+    }))
   }
 
   if (!records.length && !diagnostics.some((item) => item.level === 'error')) {
@@ -185,19 +244,26 @@ const risTypeMap: Record<string, string> = {
   CHAP: 'chapter',
   CONF: 'paper-conference',
   CPAPER: 'paper-conference',
+  COMP: 'software',
+  DATA: 'dataset',
   ELEC: 'webpage',
+  GEN: 'article',
   JOUR: 'article-journal',
   MGZN: 'article-magazine',
+  NEWS: 'article-newspaper',
+  PAT: 'patent',
   RPRT: 'report',
   SER: 'book',
+  STAND: 'standard',
   THES: 'thesis',
+  UNPB: 'manuscript',
 }
 
 function taggedLines(source: string, pattern: RegExp) {
   const records: Array<Map<string, string[]>> = []
   let current = new Map<string, string[]>()
   let previousTag = ''
-  for (const line of source.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')) {
+  for (const line of source.trimStart().split(/\r\n?|\n/)) {
     const match = line.match(pattern)
     if (match) {
       const tag = match[1].toUpperCase()
@@ -205,7 +271,8 @@ function taggedLines(source: string, pattern: RegExp) {
         records.push(current)
         current = new Map<string, string[]>()
       }
-      current.set(tag, [...(current.get(tag) ?? []), match[2].trim()])
+      if (!current.has(tag)) current.set(tag, [])
+      current.get(tag)!.push(match[2].trim())
       previousTag = tag
       if (tag === 'ER') {
         records.push(current)
@@ -228,7 +295,7 @@ function firstField(fields: Map<string, string[]>, ...tags: string[]) {
 export function parseRis(source: string): BibliographyResult {
   const diagnostics: DocumentDiagnostic[] = []
   const seenKeys = new Set<string>()
-  const tagged = taggedLines(source, /^([A-Z0-9]{2})\s{2}-\s?(.*)$/i)
+  const tagged = taggedLines(source, /^([A-Z0-9]{2})[ \t]+-\s?(.*)$/i)
   const records = tagged.flatMap<CitationRecord>((fields, index) => {
     const type = firstField(fields, 'TY')
     const ended = fields.has('ER')
@@ -238,10 +305,10 @@ export function parseRis(source: string): BibliographyResult {
     }
     if (!ended) diagnostics.push({ code: `ris-record-unclosed-${index + 1}`, level: 'warning', message: `RIS record ${index + 1} has no ER end marker; its readable fields were retained.` })
     const title = firstField(fields, 'TI', 'T1', 'CT') ?? 'Untitled reference'
-    const authors = [...(fields.get('AU') ?? []), ...(fields.get('A1') ?? [])].map(normalizeAuthor).filter(Boolean)
-    const year = firstField(fields, 'PY', 'Y1', 'DA')?.match(/\d{4}/)?.[0]
+    const authors = [...(fields.get('AU') ?? []), ...(fields.get('A1') ?? [])].filter(Boolean).map(name => creator(name))
+    const date = firstField(fields, 'DA', 'Y1', 'PY')
     const requestedKey = firstField(fields, 'ID')
-    const generatedKey = fallbackCitekey(authors, year, title, 'ris', index)
+    const generatedKey = fallbackCitekey(authors.map(cslAuthorName), date, title, 'ris', index)
     const normalizedRequested = requestedKey?.toLowerCase()
     if (normalizedRequested && seenKeys.has(normalizedRequested)) {
       diagnostics.push({ code: `ris-key-duplicate-${normalizedRequested}`, level: 'warning', message: `Skipped duplicate RIS citation key ${requestedKey}.` })
@@ -250,17 +317,19 @@ export function parseRis(source: string): BibliographyResult {
     const citekey = requestedKey ? uniqueCitekey(requestedKey, seenKeys) : uniqueCitekey(generatedKey, seenKeys)
     if (!requestedKey) diagnostics.push({ code: `ris-id-generated-${index + 1}`, level: 'info', message: `RIS record ${index + 1} has no ID; generated citation key ${citekey}.` })
     if (title === 'Untitled reference') diagnostics.push({ code: `ris-title-missing-${citekey}`, level: 'warning', message: `${citekey} has no title.` })
-    return [{
-      citekey,
-      type: risTypeMap[type.toUpperCase()] ?? type.toLowerCase(),
-      title,
-      authors,
-      year,
-      container: firstField(fields, 'JO', 'JF', 'T2', 'JA', 'PB'),
-      doi: normalizeDoi(firstField(fields, 'DO')),
-      url: firstField(fields, 'UR', 'L1', 'L2'),
-      source: 'ris',
-    }]
+    const cslType = risTypeMap[type.toUpperCase()] ?? 'article'
+    const editors = fields.get('ED') ?? fields.get('A2')
+    const publicLink = [...(fields.get('L1') ?? []), ...(fields.get('L2') ?? [])].find(link => /^https?:\/\//i.test(link))
+    return [importedRecord('ris', citekey, cslType, title, authors, {
+      issued: issuedDate(date), 'container-title': firstField(fields, 'JO', 'JF', 'T2', 'JA'),
+      volume: firstField(fields, 'VL'), issue: firstField(fields, 'IS'),
+      page: [firstField(fields, 'SP'), firstField(fields, 'EP')].filter(Boolean).join('-'),
+      publisher: firstField(fields, 'PB'), 'publisher-place': firstField(fields, 'CY', 'PP'),
+      editor: editors?.filter(Boolean).map(name => creator(name)), edition: firstField(fields, 'ET'),
+      [cslType === 'book' || cslType === 'chapter' ? 'ISBN' : 'ISSN']: firstField(fields, 'SN'),
+      language: firstField(fields, 'LA'), keyword: fields.get('KW')?.join(', '), abstract: firstField(fields, 'AB', 'N2'),
+      DOI: normalizeDoi(firstField(fields, 'DO')), URL: firstField(fields, 'UR') || publicLink,
+    })]
   })
   if (!records.length && !diagnostics.length) diagnostics.push({ code: 'ris-empty', level: 'warning', message: 'No RIS records were found.' })
   return { records, diagnostics }
@@ -280,7 +349,7 @@ const endnoteTypeMap: Record<string, string> = {
 export function parseEndNote(source: string): BibliographyResult {
   const diagnostics: DocumentDiagnostic[] = []
   const seenKeys = new Set<string>()
-  const tagged = taggedLines(source, /^(%[0A-Z])\s*(.*)$/i)
+  const tagged = taggedLines(source, /^(%\S)\s*(.*)$/i)
   const records = tagged.flatMap<CitationRecord>((fields, index) => {
     const type = firstField(fields, '%0')
     if (!type) {
@@ -288,10 +357,13 @@ export function parseEndNote(source: string): BibliographyResult {
       return []
     }
     const title = firstField(fields, '%T') ?? 'Untitled reference'
-    const authors = (fields.get('%A') ?? []).map(normalizeAuthor).filter(Boolean)
-    const year = firstField(fields, '%D')?.match(/\d{4}/)?.[0]
+    const authors = (fields.get('%A') ?? []).filter(Boolean).map(name => creator(name))
+    // Exporters use %D for the year and sometimes supply a full date in %8.
+    // A free-form month or season alone must not replace the publication year.
+    const fullDate = firstField(fields, '%8')
+    const date = fullDate && /^\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?$/.test(fullDate) ? fullDate : firstField(fields, '%D')
     const requestedKey = firstField(fields, '%F')
-    const generatedKey = fallbackCitekey(authors, year, title, 'endnote', index)
+    const generatedKey = fallbackCitekey(authors.map(cslAuthorName), date, title, 'endnote', index)
     const normalizedRequested = requestedKey?.toLowerCase()
     if (normalizedRequested && seenKeys.has(normalizedRequested)) {
       diagnostics.push({ code: `endnote-key-duplicate-${normalizedRequested}`, level: 'warning', message: `Skipped duplicate EndNote citation key ${requestedKey}.` })
@@ -300,23 +372,22 @@ export function parseEndNote(source: string): BibliographyResult {
     const citekey = requestedKey ? uniqueCitekey(requestedKey, seenKeys) : uniqueCitekey(generatedKey, seenKeys)
     if (!requestedKey) diagnostics.push({ code: `endnote-id-generated-${index + 1}`, level: 'info', message: `EndNote record ${index + 1} has no %F label; generated citation key ${citekey}.` })
     if (title === 'Untitled reference') diagnostics.push({ code: `endnote-title-missing-${citekey}`, level: 'warning', message: `${citekey} has no title.` })
-    return [{
-      citekey,
-      type: endnoteTypeMap[type.toLowerCase()] ?? type.toLowerCase().replaceAll(' ', '-'),
-      title,
-      authors,
-      year,
-      container: firstField(fields, '%J', '%B', '%I'),
-      doi: normalizeDoi(firstField(fields, '%R')),
-      url: firstField(fields, '%U'),
-      source: 'endnote',
-    }]
+    const cslType = Object.hasOwn(endnoteTypeMap, type.toLowerCase()) ? endnoteTypeMap[type.toLowerCase()] : 'article'
+    return [importedRecord('endnote', citekey, cslType, title, authors, {
+      issued: issuedDate(date), 'container-title': firstField(fields, '%J', '%B'),
+      volume: firstField(fields, '%V'), issue: firstField(fields, '%N'), page: firstField(fields, '%P'),
+      publisher: firstField(fields, '%I'), 'publisher-place': firstField(fields, '%C'),
+      editor: fields.get('%E')?.filter(Boolean).map(name => creator(name)), edition: firstField(fields, '%7'),
+      [cslType === 'book' || cslType === 'chapter' ? 'ISBN' : 'ISSN']: firstField(fields, '%@'),
+      language: firstField(fields, '%G'), keyword: fields.get('%K')?.join(', '), abstract: firstField(fields, '%X'),
+      DOI: normalizeDoi(firstField(fields, '%R')), URL: firstField(fields, '%U'),
+    })]
   })
   if (!records.length && !diagnostics.length) diagnostics.push({ code: 'endnote-empty', level: 'warning', message: 'No EndNote tagged-text records were found.' })
   return { records, diagnostics }
 }
 
-function cslAuthorName(author: Record<string, unknown>) {
+export function cslAuthorName(author: Record<string, unknown>) {
   const literal = typeof author.literal === 'string' ? author.literal : ''
   if (literal) return literal
   const given = typeof author.given === 'string' ? author.given : ''
@@ -324,15 +395,30 @@ function cslAuthorName(author: Record<string, unknown>) {
   return [given, family].filter(Boolean).join(' ')
 }
 
+export function cslYear(issued: unknown) {
+  const date = issued as { 'date-parts'?: Array<Array<number | string>>; literal?: unknown; raw?: unknown } | undefined
+  return date?.['date-parts']?.[0]?.[0]?.toString() ?? String(date?.literal ?? date?.raw ?? '').match(/\d{4}/)?.[0]
+}
+
 export function parseCslJson(source: string): BibliographyResult {
   const diagnostics: DocumentDiagnostic[] = []
   try {
-    const parsed = JSON.parse(source)
+    const parsed = JSON.parse(source.trimStart())
     const items = Array.isArray(parsed) ? parsed : [parsed]
     const seenKeys = new Set<string>()
     const records = items.flatMap<CitationRecord>((item, index) => {
-      if (!item || typeof item !== 'object') return []
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        diagnostics.push({ code: `csl-record-invalid-${index + 1}`, level: 'error', message: `CSL item ${index + 1} is not a reference object.` })
+        return []
+      }
       const value = item as Record<string, unknown>
+      if (value.id !== undefined && !(typeof value.id === 'number' && Number.isFinite(value.id) || typeof value.id === 'string' && value.id.trim())
+        || value.title !== undefined && typeof value.title !== 'string'
+        || value.type !== undefined && typeof value.type !== 'string'
+        || value.author !== undefined && (!Array.isArray(value.author) || value.author.some(name => !name || typeof name !== 'object' || !cslAuthorName(name)))) {
+        diagnostics.push({ code: `csl-field-invalid-${index + 1}`, level: 'error', message: `CSL item ${index + 1} has an invalid id, title, type or author.` })
+        return []
+      }
       const citekey = String(value.id ?? `item-${index + 1}`)
       const normalizedKey = citekey.toLowerCase()
       if (seenKeys.has(normalizedKey)) {
@@ -342,7 +428,6 @@ export function parseCslJson(source: string): BibliographyResult {
       seenKeys.add(normalizedKey)
       if (value.id === undefined) diagnostics.push({ code: `csl-id-missing-${index + 1}`, level: 'warning', message: `CSL item ${index + 1} has no id; using ${citekey}.` })
       if (value.title === undefined) diagnostics.push({ code: `csl-title-missing-${citekey}`, level: 'warning', message: `${citekey} has no title.` })
-      const issued = value.issued as { 'date-parts'?: Array<Array<number | string>> } | undefined
       const authors = Array.isArray(value.author) ? value.author.map((author) => cslAuthorName(author as Record<string, unknown>)).filter(Boolean) : []
       const acquisition = value._draftmatter && typeof value._draftmatter === 'object'
         ? value._draftmatter as Record<string, unknown>
@@ -371,7 +456,7 @@ export function parseCslJson(source: string): BibliographyResult {
         type: String(value.type ?? 'article'),
         title: String(value.title ?? 'Untitled reference'),
         authors,
-        year: issued?.['date-parts']?.[0]?.[0]?.toString(),
+        year: cslYear(value.issued),
         container: typeof value['container-title'] === 'string' ? value['container-title'] : undefined,
         doi: typeof value.DOI === 'string' ? value.DOI : undefined,
         url: typeof value.URL === 'string' ? value.URL : undefined,
@@ -413,13 +498,13 @@ export function parseBibliographyFile(
 
 export function detectBibliographyFormat(filename: string, source: string): BibliographyFormat | null {
   if (/\.json$/i.test(filename)) return 'csl-json'
-  if (/\.(?:bib|bibtex)$/i.test(filename)) return 'bibtex'
+  if (/\.(?:bib|bibtex|biblatex)$/i.test(filename)) return 'bibtex'
   if (/\.ris$/i.test(filename)) return 'ris'
   if (/\.enw$/i.test(filename)) return 'endnote'
   const content = source.trimStart()
   if (/^[\[{]/.test(content)) return 'csl-json'
   if (/^@[a-zA-Z]+\s*[({]/.test(content)) return 'bibtex'
-  if (/^TY\s{2}-/m.test(content)) return 'ris'
+  if (/^TY[ \t]+-/m.test(content)) return 'ris'
   if (/^%0\s+/m.test(content)) return 'endnote'
   return null
 }

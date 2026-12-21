@@ -1,8 +1,9 @@
 import { ProjectFileClient, projectFilePartHash, type ProjectFileSource } from './collaboration/projectFileClient'
 import { MAX_BUFFERED_PROJECT_FILE_BYTES } from './collaboration/projectFileDownload'
 import { hasHiddenPathSegment, isVisibleSyncPath, type ProjectFile, type ProjectFileCatalogue, type ProjectFileHead } from './collaboration/projectFiles'
-import { MAX_SELECTIVE_SYNC_FILE_BYTES, type SelectiveSyncBaseline, type SelectiveSyncRemoteFile } from './selectiveSync'
+import { isBibliographyImport, MAX_SELECTIVE_SYNC_FILE_BYTES, type SelectiveSyncBaseline, type SelectiveSyncRemoteFile } from './selectiveSync'
 import { projectFigureType } from './projectFigureTypes'
+import { DEFAULT_ACQUISITION_BIBLIOGRAPHY } from './bibliographyPath'
 
 export interface ProjectSyncPreview { path: string; bytes: Uint8Array }
 export interface ProjectSyncLiveManuscript {
@@ -21,6 +22,8 @@ export interface ProjectSyncRemoteTransport {
   list(baselines?: Record<string, SelectiveSyncBaseline>, trackedPaths?: readonly string[]): Promise<ProjectSyncRemoteRecord[]>
   read(path: string, versionId: string): Promise<Uint8Array>
   readCopy(path: string, versionId: string): Promise<Uint8Array>
+  /** Read an immutable references.json revision without mirroring it to the document. */
+  readReferenceVersion(versionId: string): Promise<Uint8Array | undefined>
   write(path: string, bytes: Uint8Array, expectedVersionId: string | null): Promise<{ versionId: string; bytes?: Uint8Array }>
   openFile(file: ProjectFile): Promise<ProjectSyncDownload>
   writeSource(path: string, source: ProjectFileSource, expectedVersionId: string | null, onProgress?: TransferProgress): Promise<{ versionId: string }>
@@ -49,6 +52,7 @@ function changed(): never {
   throw error
 }
 function ordinary(path: string) {
+  if (isBibliographyImport(path)) throw new Error('Import this bibliography into references.json to synchronize its references.')
   if (!isVisibleSyncPath(path)) throw new Error('Synchronization requires a visible project-relative path outside private metadata and dependency folders.')
   return path
 }
@@ -74,7 +78,7 @@ function parsedHead(versionId: string | null) {
 }
 function mimeType(path: string) {
   const extension = path.split('.').at(-1)?.toLowerCase()
-  return projectFigureType(path) ?? ({ json: 'application/json', bib: 'text/x-bibtex', qmd: 'text/markdown', md: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain' } as Record<string, string>)[extension ?? ''] ?? 'application/octet-stream'
+  return projectFigureType(path) ?? ({ json: 'application/json', qmd: 'text/markdown', md: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain' } as Record<string, string>)[extension ?? ''] ?? 'application/octet-stream'
 }
 
 /** The live manuscript remains in Yjs. Ordinary files use immutable, guarded server heads. */
@@ -95,7 +99,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
   const previews = async () => {
     const result = new Map<string, PreviewSnapshot>()
     for (const preview of await options.getPreviews?.() ?? []) {
-      if (!isVisibleSyncPath(preview.path) || recoveryPath(preview.path) || preview.path === liveManuscript?.path) continue
+      if (!isVisibleSyncPath(preview.path) || isBibliographyImport(preview.path) || recoveryPath(preview.path) || preview.path === liveManuscript?.path) continue
       const bytes = bounded(preview.bytes)
       result.set(preview.path, { path: preview.path, bytes, hash: await projectSyncContentHash(bytes) })
     }
@@ -220,7 +224,7 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
       const paths = new Set([...data.heads!.map((head) => head.path), ...shared.keys()])
       observed.clear()
       for (const path of paths) {
-        if (path === liveManuscript?.path || hasHiddenPathSegment(path)) continue
+        if (path === liveManuscript?.path || hasHiddenPathSegment(path) || isBibliographyImport(path)) continue
         ordinary(path)
         const head = headFor(data, path), preview = shared.get(path), baseline = baselines[path]
         const relevant = !selected || selected.has(path)
@@ -277,6 +281,17 @@ export function createProjectSyncRemote(options: ProjectSyncRemoteOptions): Proj
     },
     read: (path, versionId) => read(path, versionId, true),
     readCopy: (path, versionId) => read(path, versionId, false),
+    async readReferenceVersion(versionId) {
+      const virtual = parsedPreview(versionId)
+      const id = virtual ? virtual.head : parsedHead(versionId)?.head ?? versionId
+      if (!id) return
+      const data = await catalogue()
+      const current = headFor(data, DEFAULT_ACQUISITION_BIBLIOGRAPHY)
+      if (current?.deleted && current.versionId === id) return
+      const file = data.files.find(entry => entry.id === id && entry.path === DEFAULT_ACQUISITION_BIBLIOGRAPHY)
+      if (!file || file.size > MAX_BUFFERED_PROJECT_FILE_BYTES) return
+      return Uint8Array.from((await download(file)).bytes)
+    },
     async openFile(file) {
       const path = ordinary(file.path)
       if (path === liveManuscript?.path) changed()
@@ -345,6 +360,7 @@ export class ProjectSyncRemoteAdapter implements ProjectSyncRemoteTransport {
   list(baselines?: Record<string, SelectiveSyncBaseline>, trackedPaths?: readonly string[]) { return this.transport.list(baselines, trackedPaths) }
   read(path: string, versionId: string) { return this.transport.read(path, versionId) }
   readCopy(path: string, versionId: string) { return this.transport.readCopy(path, versionId) }
+  readReferenceVersion(versionId: string) { return this.transport.readReferenceVersion(versionId) }
   write(path: string, bytes: Uint8Array, expectedVersionId: string | null) { return this.transport.write(path, bytes, expectedVersionId) }
   openFile(file: ProjectFile) { return this.transport.openFile(file) }
   writeSource(path: string, source: ProjectFileSource, expectedVersionId: string | null, onProgress?: TransferProgress) { return this.transport.writeSource(path, source, expectedVersionId, onProgress) }

@@ -6,7 +6,7 @@ export function projectPreviewKind(path: string): ProjectPreviewKind {
   if (/\.pdf$/.test(name)) return 'pdf'
   if (/\.(?:csv|tsv)$/.test(name)) return 'table'
   if (/\.(?:md|qmd|markdown)$/.test(name)) return 'markdown'
-  if (/\.(?:py|r|jl|js|jsx|ts|tsx|json|toml|ya?ml|txt|log|bib|bibtex|ris|sh|bash|zsh|fish|c|cpp|cc|h|hpp|rs|css|scss|html?|xml|ini|cfg|conf|sql|tex|m|lock|ipynb)$/.test(name)
+  if (/\.(?:py|r|jl|js|jsx|ts|tsx|json|toml|ya?ml|txt|log|bib|bibtex|biblatex|ris|enw|sh|bash|zsh|fish|c|cpp|cc|h|hpp|rs|css|scss|html?|xml|ini|cfg|conf|sql|tex|m|lock|ipynb)$/.test(name)
     || /^(?:\.gitignore|\.gitattributes|\.editorconfig|\.rprofile|\.python-version|\.renvignore|license|readme|makefile|dockerfile)$/.test(name)) return 'text'
   return 'unsupported'
 }

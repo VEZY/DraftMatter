@@ -724,6 +724,30 @@ describe('headless DraftMatter agent service', () => {
     })
   })
 
+  it('keeps an existing BibTeX paper and its root JSON intact until migration is confirmed', async () => {
+    const original = manuscript.replace('references.json', 'references.bib')
+    const bib = '@book{first,title={Old book}, year={2026}}'
+    await writeFile(join(root, 'paper.qmd'), original)
+    await writeFile(join(root, 'references.bib'), bib)
+    const search = await execute({
+      protocolVersion: '1.0', domain: 'references', action: 'search',
+      query: 'DynACof process model', sources: ['crossref'], allowNetwork: true,
+    })
+    expect(search.ok).toBe(true)
+    if (!search.ok) return
+    const candidate = (search.result as { candidates: Array<{ reference: `citation-candidate:${string}` }> }).candidates[0]
+    const result = await execute({
+      protocolVersion: '1.0', domain: 'references', action: 'add-and-cite', mode: 'apply',
+      expectedRevision: await revision(), idempotencyKey: 'legacy-bibliography-guard',
+      actor: { id: 'agent:librarian', name: 'Research assistant' },
+      candidate: candidate.reference, selector: { kind: 'quote', quote: 'The treatment response was measured.' }, placement: 'after',
+    })
+    expect(result).toMatchObject({ ok: false, error: { code: 'bibliography-migration-required' } })
+    expect(await readFile(join(root, 'paper.qmd'), 'utf8')).toBe(original)
+    expect(await readFile(join(root, 'references.bib'), 'utf8')).toBe(bib)
+    expect(await readFile(join(root, 'references.json'), 'utf8')).toBe(references)
+  })
+
   it('searches saved references, inserts a semantic citation, and validates it', async () => {
     const search = await execute({
       protocolVersion: '1.0',

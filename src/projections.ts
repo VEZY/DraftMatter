@@ -2,6 +2,7 @@ import type { DocumentDiagnostic, DraftState, SectionKey } from './types'
 import { projectPortableReviewSource } from './reviewProjector'
 import { materializePortableDraftSource } from './portableDraft'
 import { citationItemsForDraft, serializeCitationCluster } from './citation'
+import { DEFAULT_ACQUISITION_BIBLIOGRAPHY } from './bibliographyPath'
 
 const REVIEW_START = '::::: {.draftmatter-reviews .hidden data-schema="1"}'
 const REVIEW_END = ':::::'
@@ -47,7 +48,7 @@ title: "${state.title.replaceAll('"', '\\"')}"
 author:
   - Remi Vezy
   - Alice Martin
-bibliography: references.bib
+bibliography: ${DEFAULT_ACQUISITION_BIBLIOGRAPHY}
 format: html
 ---`
 }

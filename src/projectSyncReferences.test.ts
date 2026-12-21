@@ -1,12 +1,56 @@
 import { describe, expect, it } from 'vitest'
 import { parseBibliographyFile } from './bibliography'
 import { persistedAcquisitionRecord } from './citationAcquisition'
-import { canonicalizeSyncPreview, serializeSyncReferences } from './projectSyncReferences'
+import { canonicalizeSyncPreview, mergeArchiveReferenceAdditions, mergeSyncReferenceAdditions, serializeSyncReferences } from './projectSyncReferences'
 import type { CitationRecord } from './types'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 const records = (source: string) => parseBibliographyFile('references.json', source, 'project-file').records
+
+describe('reference additions across devices', () => {
+  const library = (...items: unknown[]) => encode(JSON.stringify(items))
+  const entry = { id: 'existing', title: 'Study', custom: { original: 'yes' } }
+  const phone = { id: 'phone', title: 'Mobile' }, laptop = { id: 'laptop', title: 'Desktop' }
+  const common = library(entry)
+
+  it('combines compatible additions and retains nested metadata omitted from a partial live preview', () => {
+    const local = library({ ...entry, custom: { original: 'yes', saved: true } }, laptop)
+    const web = library({ ...entry, custom: { online: 'new' } }, phone)
+    const newerHead = { id: 'another', title: 'Second device' }
+    const combined = mergeSyncReferenceAdditions(local, web, common, library(entry, newerHead))
+    expect(JSON.parse(decode(combined!))).toEqual([
+      { ...entry, custom: { original: 'yes', saved: true, online: 'new' } }, laptop, phone, newerHead,
+    ])
+  })
+
+  it('requires an online superset without shared history and preserves conflicting entries for review', () => {
+    const online = library(entry, phone)
+    expect(mergeSyncReferenceAdditions(common, online)).toBe(online)
+    expect(mergeSyncReferenceAdditions(library(entry, laptop), online)).toBeUndefined()
+    expect(mergeSyncReferenceAdditions(common, library({ ...entry, title: 'Other work' }, phone))).toBeUndefined()
+    expect(mergeSyncReferenceAdditions(online, library(entry, { ...phone, title: 'Other work' }), common)).toBeUndefined()
+    expect(mergeSyncReferenceAdditions(library(laptop), online, common)).toBeUndefined()
+    expect(mergeSyncReferenceAdditions(common, library(phone), common)).toBeUndefined()
+    expect(mergeSyncReferenceAdditions(common, online, common, library())).toBeUndefined()
+    expect(() => mergeSyncReferenceAdditions(common, library(entry, entry), common)).toThrow('duplicate')
+  })
+
+  it('keeps archive-only records as well as web additions and avoids rewriting an unchanged backup', () => {
+    const existing = library(entry, laptop)
+    expect(mergeArchiveReferenceAdditions(existing, common)).toBe(existing)
+    expect(JSON.parse(decode(mergeArchiveReferenceAdditions(existing, library(phone))!))).toEqual([entry, laptop, phone])
+    expect(mergeArchiveReferenceAdditions(existing, library({ ...entry, title: 'Conflicting' }))).toBeUndefined()
+  })
+
+  it('keeps full creator metadata from a richer copy when a phone preview omits given names and ORCIDs', () => {
+    const details = { ...entry, author: [{ given: 'Ada', family: 'Smith', ORCID: 'example' }] }
+    const full = library(details)
+    const partial = library({ ...entry, author: [{ family: 'Smith' }] }, phone)
+    expect(JSON.parse(decode(mergeSyncReferenceAdditions(full, partial, full)!))).toEqual([details, phone])
+    expect(JSON.parse(decode(mergeArchiveReferenceAdditions(full, partial)!))).toEqual([details, phone])
+  })
+})
 
 describe('reference synchronization equality', () => {
   it('retains the original bytes for files other than the shared reference preview', async () => {

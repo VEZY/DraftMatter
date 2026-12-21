@@ -1,7 +1,14 @@
 import { isVisibleSyncPath, PROJECT_FILE_QUOTA_BYTES } from './collaboration/projectFiles'
+import { DEFAULT_ACQUISITION_BIBLIOGRAPHY, isBibliographyImport } from './bibliographyPath'
 import { normalizeProjectRelativePath } from './projectPaths'
 
 export const MAX_SELECTIVE_SYNC_FILE_BYTES = PROJECT_FILE_QUOTA_BYTES
+
+export { isBibliographyImport } from './bibliographyPath'
+
+export function isSelectableSyncPath(path: string) {
+  return isVisibleSyncPath(path) && !isBibliographyImport(path)
+}
 
 export interface SelectiveSyncLocalFile {
   path: string
@@ -41,7 +48,7 @@ export interface SelectiveSyncClassification {
 
 function ordinaryPath(path: string) {
   const normalized = normalizeProjectRelativePath(path)
-  if (!normalized || normalized !== path || !isVisibleSyncPath(path)) {
+  if (!normalized || normalized !== path || !isSelectableSyncPath(path)) {
     throw new Error('Synchronization requires an ordinary project-relative path.')
   }
   return normalized
@@ -108,7 +115,7 @@ export function defaultTrackedSyncPaths({ manuscriptPath, figurePaths = [], bibl
 }) {
   const safe = (path: string) => { try { return ordinaryPath(path) } catch { return undefined } }
   const excluded = new Set(excludedPaths.map(safe).filter((path): path is string => Boolean(path)))
-  const explicit = [manuscriptPath, ...figurePaths, ...bibliographyPaths]
+  const explicit = [manuscriptPath, ...figurePaths, ...bibliographyPaths.filter(path => path === DEFAULT_ACQUISITION_BIBLIOGRAPHY)]
   const selected = new Set(explicit.map(safe).filter((path): path is string => Boolean(path)))
   return [...selected].filter((path) => !excluded.has(path)).sort((a, b) => a.localeCompare(b))
 }

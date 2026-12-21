@@ -4,6 +4,7 @@ import { projectCollaborationPortableSource } from './sharedEditor/collaboration
 import { base64ToBytes, readProjectResources } from './sharedEditor/projectResources'
 import { isSyncProjectFilePath } from './collaboration/projectFiles'
 import { projectFilePartHash } from './collaboration/projectFileClient'
+import { DEFAULT_ACQUISITION_BIBLIOGRAPHY as library } from './bibliographyPath'
 import { createStoredZip } from './zipArchive'
 
 interface BackupRow {
@@ -36,7 +37,7 @@ export async function workingPaper(text: string) {
       if (row.type === 'update' && BigInt(row.sequence) > BigInt(snapshot?.sequence ?? 0))
         Y.applyUpdate(doc.doc, base64ToBytes(row.base64))
     }
-    const source = projectCollaborationPortableSource(doc)
+    let source = projectCollaborationPortableSource(doc)
     const resources = readProjectResources(doc.doc)
     for (const image of resources.images) files.set(image.path, base64ToBytes(image.base64))
     for (const { id, path } of header.heads) {
@@ -57,12 +58,23 @@ export async function workingPaper(text: string) {
       if (offset !== content.length) throw Error('Incomplete file.')
       files.set(path, content)
     }
-    if (!files.has('references.json') && resources.citations.length) {
-      const { citationRecordToCsl } = await import('./cslRenderer')
-      files.set(
-        'references.json',
-        new TextEncoder().encode(JSON.stringify(resources.citations.map(citationRecordToCsl))),
-      )
+    if (resources.citations.length) {
+      // The synced file may contain uncited works and a newer live edit may
+      // already cite additional records. A backup must retain both sets.
+      const { mergeArchiveReferenceAdditions, serializeSyncReferences } = await import('./projectSyncReferences')
+      const existing = files.get(library)
+      const shared = serializeSyncReferences(resources.citations)
+      const merged = existing ? mergeArchiveReferenceAdditions(existing, shared) : shared
+      if (!merged) throw Error('The live references conflict with references.json. Resolve the differences before archiving this paper.')
+      files.set(library, merged)
+
+      // The ZIP always places the manuscript at the project root. Keep
+      // explicit legacy declarations intact for migration on desktop.
+      const { rawBibliographyPaths, rewriteBibliographyReference } = await import('./collaborationProjectSnapshot')
+      const paths = rawBibliographyPaths(source)
+      if (!paths.length || (paths.length === 1 && /^(?:\.\.\/)+references\.json$/.test(paths[0]))) {
+        source = rewriteBibliographyReference(source, library)
+      }
     }
     const main = files.has('paper.qmd') ? 'manuscript.qmd' : 'paper.qmd'
     const zip = () =>

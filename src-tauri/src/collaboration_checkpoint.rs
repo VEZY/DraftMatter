@@ -1,7 +1,8 @@
 //! Owner-requested persistence of one complete collaborative manuscript revision.
 use crate::{
-    canonical_root, checked_path, create_recovery, manuscript_extension, project_guard,
-    project_transactions, safe_relative, source_hash, HostError,
+    canonical_root, checked_path, citation_json_id, create_recovery, manuscript_extension,
+    previous_bibliography_records, project_guard, project_transactions, safe_relative, source_hash,
+    HostError, MAX_BIBLIOGRAPHY_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -165,41 +166,52 @@ fn save_impl(
     }
     let bibliography_hash = if let Some(bibliography) = &request.bibliography {
         let path = resource_path(&root, &bibliography.path, &mut seen)?;
-        if !path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
-        {
+        if bibliography.path != "references.json" {
             return Err(HostError::UnsupportedFile(
-                "A shared checkpoint bibliography must be a CSL JSON file.".into(),
+                "The shared project bibliography must be references.json.".into(),
+            ));
+        }
+        if bibliography.content.len() as u64 > MAX_BIBLIOGRAPHY_BYTES {
+            return Err(HostError::UnsupportedFile(
+                "The shared bibliography exceeds the 10 MB project limit.".into(),
             ));
         }
         let records: serde_json::Value =
             serde_json::from_str(&bibliography.content).map_err(|_| {
                 HostError::InvalidProject("The shared bibliography is not valid CSL JSON.".into())
             })?;
-        let mut keys = HashSet::new();
-        let valid = records.as_array().is_some_and(|records| {
-            records.len() <= 2048
-                && records.iter().all(|record| {
-                    record.as_object().is_some()
-                        && record["id"].as_str().is_some_and(|id| {
-                            !id.is_empty()
-                                && id.len() <= 256
-                                && keys.insert(id.to_ascii_lowercase())
-                        })
-                })
-        });
-        if !valid {
-            return Err(HostError::InvalidProject("The shared bibliography requires distinct non-empty CSL record IDs (at most 2048 records).".into()));
+        let records = records.as_array().filter(|entries| entries.len() <= 2048)
+            .ok_or_else(|| HostError::InvalidProject(
+                "The shared bibliography requires an array of at most 2048 references.".into(),
+            ))?;
+        let mut keys = BTreeMap::new();
+        for record in records {
+            let id = citation_json_id(record)?;
+            if keys.insert(id.to_ascii_lowercase(), id).is_some() {
+                return Err(HostError::InvalidProject(
+                    "The shared bibliography requires distinct CSL record IDs.".into(),
+                ));
+            }
         }
-        expected_bytes(
+        let previous = expected_bytes(
             &path,
             &bibliography.path,
             bibliography.expected_hash.as_deref(),
             false,
-            MAX_CHECKPOINT_BYTES,
+            MAX_BIBLIOGRAPHY_BYTES as usize,
         )?;
+        // A live preview can omit uncited or unshared resources. Never write
+        // a partial snapshot over their only copy in the project library.
+        if let Some(previous) = previous {
+            for record in previous_bibliography_records(&previous)? {
+                let id = citation_json_id(&record)?;
+                if keys.remove(&id.to_ascii_lowercase()).as_ref() != Some(&id) {
+                    return Err(HostError::Conflict(format!(
+                        "The shared bibliography does not preserve @{id}. Reconcile references.json before checkpointing."
+                    )));
+                }
+            }
+        }
         changes.push((
             bibliography.path.clone(),
             Some(bibliography.content.as_bytes().to_vec()),
@@ -330,6 +342,41 @@ mod tests {
         request.bibliography.as_mut().unwrap().expected_hash = Some(source_hash(b"[]"));
         assert!(save_impl(request, None).is_ok());
     }
+    #[test]
+    fn checkpoint_preserves_uncited_keys_and_accepts_numeric_csl_ids() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("paper.qmd"), "old-paper").unwrap();
+        let old = br#"{"id":42,"title":"Uncited"}"#;
+        fs::write(root.path().join("references.json"), old).unwrap();
+        let mut checkpoint = request(root.path());
+        checkpoint.bibliography.as_mut().unwrap().expected_hash = Some(source_hash(old));
+        assert!(matches!(
+            save_impl(checkpoint.clone(), None),
+            Err(HostError::Conflict(_))
+        ));
+        assert_eq!(fs::read(root.path().join("references.json")).unwrap(), old);
+        assert_eq!(fs::read(root.path().join("paper.qmd")).unwrap(), b"old-paper");
+        let bibliography = checkpoint.bibliography.as_mut().unwrap();
+        bibliography.content =
+            r#"[{"id":42,"title":"Uncited"},{"id":"new","title":"Online"}]"#.into();
+        save_impl(checkpoint, None).unwrap();
+    }
+
+    #[test]
+    fn checkpoint_rejects_noncanonical_libraries_and_numeric_key_collisions() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("paper.qmd"), "old-paper").unwrap();
+        let mut checkpoint = request(root.path());
+        checkpoint.bibliography.as_mut().unwrap().path = "dataset.json".into();
+        assert!(save_impl(checkpoint, None).is_err());
+        assert!(!root.path().join("dataset.json").exists());
+        let mut checkpoint = request(root.path());
+        checkpoint.bibliography.as_mut().unwrap().content =
+            r#"[{"id":42,"title":"First"},{"id":"42","title":"Second"}]"#.into();
+        assert!(save_impl(checkpoint, None).is_err());
+        assert!(!root.path().join("references.json").exists());
+    }
+
     #[test]
     fn metadata_collisions_and_nonimage_resources_are_refused_before_writes() {
         for path in [

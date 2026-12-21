@@ -38,7 +38,8 @@ DraftMatter does not replace your languages, IDE, Git client, or project structu
 - Search and acquire references from the web through Crossref, with a Google Scholar handoff.
 - Search a local Zotero library and bring its metadata into the project.
 - Import BibTeX/BibLaTeX, CSL JSON, RIS/RefMan, and EndNote records by paste, drop, or file.
-- Build a portable project bibliography with stable, collision-safe citekeys and offline metadata snapshots.
+- Store and synchronize references in a single CSL JSON library, `references.json`, at the project root.
+- Open **Bibliography** from the project menu to [convert an older library](docs/project-bibliography.md) or export CSL JSON, BibTeX, BibLaTeX, RIS or EndNote tagged text. Conversion keeps the originals and includes uncited works.
 - Insert single citations or citation clusters with locators, prefixes, suffixes, and author suppression.
 - Inspect the saved metadata from an in-text citation.
 - Format in-text citations and the References section automatically using CSL styles and locales.
@@ -104,7 +105,7 @@ DraftMatter does not replace your languages, IDE, Git client, or project structu
 ```text
 research-project/
 ├── paper.qmd              # the portable manuscript
-├── references.bib         # project bibliography
+├── references.json        # project bibliography (CSL JSON)
 ├── data/                  # inputs
 ├── analysis.py
 ├── model.R

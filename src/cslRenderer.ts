@@ -4,6 +4,7 @@ import frenchLocale from './csl/locales/locales-fr-FR.xml?raw'
 import initBrowserCiteproc, * as browserCiteprocModule from '@citeproc-rs/wasm/_web/citeproc_rs_wasm.js'
 import browserCiteprocWasmUrl from '@citeproc-rs/wasm/_web/citeproc_rs_wasm_bg.wasm?url'
 import { joinNarrativeCitations, normalizeCitationItems } from './citation'
+import { cslAuthorName, cslYear } from './bibliography'
 import type { CitationItem, CitationRecord, DocumentDiagnostic } from './types'
 
 export type CitationStyleId = 'draftmatter-author-date' | 'draftmatter-numeric'
@@ -218,10 +219,13 @@ export function citationRecordToCsl(record: CitationRecord): Record<string, unkn
       ? record.cslData
       : {},
   )
-  const literalNames = new Set((Array.isArray(base.author) ? base.author : []).map(name => name.literal).filter(Boolean))
-  const authors = (Array.isArray(record.authors) ? record.authors : []).map(author =>
-    literalNames.has(author) ? { literal: author } : authorToCsl(author),
-  ).filter(Boolean)
+  // The searchable names and year are summaries. Keep structured names and
+  // precise publication dates while those summaries still match the source.
+  const creators = Array.isArray(base.author) ? base.author : []
+  const authors = (Array.isArray(record.authors) ? record.authors : []).map((author, index) => {
+    const creator = creators[index]
+    return creator && cslAuthorName(creator) === author ? creator : authorToCsl(author)
+  }).filter(Boolean)
   const citekey = cslString(record.citekey) ?? 'unidentified-reference'
   const type = cslString(record.type) ?? 'article'
   const title = cslString(record.title) ?? 'Untitled reference'
@@ -235,7 +239,7 @@ export function citationRecordToCsl(record: CitationRecord): Record<string, unkn
     type: cslType(type),
     title,
     ...(authors.length ? { author: authors } : {}),
-    ...(year ? { issued: { 'date-parts': [[Number(year)]] } } : {}),
+    ...(year && year !== cslYear(base.issued) ? { issued: { 'date-parts': [[Number(year)]] } } : {}),
     ...(container ? { 'container-title': container } : {}),
     ...(doi ? { DOI: doi } : {}),
     ...(url ? { URL: url } : {}),

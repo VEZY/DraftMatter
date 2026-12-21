@@ -48,7 +48,7 @@ function options(): ProjectSynchronizationOptions {
     project, manuscriptPath: 'paper.qmd', connected: true,
     service: { client, workspace: { id: 'lab', name: 'Lab', role: 'editor', createdAt: '2026-11-13T10:00:00Z' }, currentUserId: 'alice', projectId: 'paper' },
     getManuscript: () => ({ path: 'paper.qmd', read: async () => new TextEncoder().encode('# Paper'), write: async () => ({ versionId: 'live-text:current' }) }),
-    getPreviews: vi.fn(async () => []), defaultFigurePaths: () => ['figures/result.svg'], defaultBibliographyPaths: () => ['references.bib'], publishPreview: vi.fn(async () => {}), onLocalApplied: vi.fn(async () => {}),
+    getPreviews: vi.fn(async () => []), defaultFigurePaths: () => ['figures/result.svg'], defaultBibliographyPaths: () => ['references.json'], publishPreview: vi.fn(async () => {}), onLocalApplied: vi.fn(async () => {}),
   }
 }
 
@@ -131,7 +131,7 @@ describe('project synchronization lifecycle', () => {
     await render({ ...current, project: { ...project, config: { ...project.config, name: 'Renamed paper' } }, onLocalApplied: applied, getPreviews, defaultFigurePaths: () => ['figures/new.svg'] })
     expect(doubles.controllers).toHaveLength(1)
     expect(first.dispose).not.toHaveBeenCalled()
-    expect(first.options.getDefaultPaths([])).toEqual(['figures/new.svg', 'paper.qmd', 'references.bib'])
+    expect(first.options.getDefaultPaths([])).toEqual(['figures/new.svg', 'paper.qmd', 'references.json'])
     await first.options.onLocalApplied?.('figures/new.svg', { path: 'figures/new.svg', hash: 'sha256:new', bytes: 1, recoveryPath: null })
     expect(applied).toHaveBeenCalledOnce()
     await doubles.remotes[0].getPreviews?.()

@@ -1,4 +1,6 @@
 import { citationRecordToCsl } from './cslRenderer'
+import { canonicalBibliographyPath, DEFAULT_ACQUISITION_BIBLIOGRAPHY } from './bibliographyPath'
+import { rewriteBibliographyReference } from './collaborationProjectSnapshot'
 import { renderDocxExport, type DocxExportOptions } from './docxExport'
 import { measurePortableManuscript } from './manuscriptMetrics'
 import { normalizeProjectRelativePath } from './projectPaths'
@@ -323,22 +325,11 @@ function rewriteFigureSources(source: string, figures: SubmissionFigure[]) {
   })
 }
 
+const submissionManuscript = 'source/manuscript.qmd'
+
 function portableSubmissionSource(source: string, figures: SubmissionFigure[]) {
-  let portable = rewriteFigureSources(source, figures.map((figure) => ({ ...figure, packagedPath: figure.packagedPath ? `../${figure.packagedPath}` : undefined })))
-  const frontmatter = portable.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  const ending = portable.includes('\r\n') ? '\r\n' : '\n'
-  const bibliography = 'bibliography: "../references/references.json"'
-  if (!frontmatter) return `---${ending}${bibliography}${ending}---${ending}${ending}${portable}`
-  const lines = frontmatter[1].split(/\r?\n/)
-  const start = lines.findIndex((line) => /^bibliography[ \t]*:/.test(line))
-  if (start < 0) lines.push(bibliography)
-  else {
-    let end = start + 1
-    while (end < lines.length && !/^[A-Za-z_][\w-]*[ \t]*:/.test(lines[end])) end += 1
-    lines.splice(start, end - start, bibliography)
-  }
-  portable = `---${ending}${lines.join(ending)}${ending}---${ending}${portable.slice(frontmatter[0].length)}`
-  return portable
+  const portable = rewriteFigureSources(source, figures.map((figure) => ({ ...figure, packagedPath: figure.packagedPath ? `../${figure.packagedPath}` : undefined })))
+  return rewriteBibliographyReference(portable, canonicalBibliographyPath(submissionManuscript))
 }
 
 function html(value: string) {
@@ -354,7 +345,7 @@ function submissionSummary(analysis: SubmissionAnalysis, options: SubmissionOpti
 }
 
 function packageReadme(analysis: SubmissionAnalysis, options: SubmissionOptions) {
-  return `DRAFTMATTER JOURNAL SUBMISSION PACKAGE\n\nTarget journal: ${options.journal}\nArticle type: ${options.articleType}\nManuscript: ${analysis.title}\nCorresponding author: ${options.correspondingAuthor} <${options.correspondingEmail}>\nReview model: ${options.reviewModel === 'double-anonymous' ? 'double-anonymous' : 'identified'}\n\nUPLOAD GUIDANCE\n\n1. Open submission-summary.html and confirm every readiness check against the journal's current Instructions for Authors.\n2. Upload manuscript.docx as the editable main manuscript.\n3. Upload files from figures/ separately when the journal requests separate artwork.\n4. Upload cover-letter.txt and supplementary files separately when requested.\n5. Keep source/manuscript.qmd and references/references.json as the portable source record; most journal portals do not accept QMD directly.\n6. The corresponding author must personally confirm authorship, conflicts, ethics, licensing, and other declarations in the journal portal.\n${options.submissionUrl ? `\nSubmission portal recorded by the author: ${options.submissionUrl}\n` : ''}\nThis package contains a clean final projection. DraftMatter review records and executable manuscript code are not included.\n`
+  return `DRAFTMATTER JOURNAL SUBMISSION PACKAGE\n\nTarget journal: ${options.journal}\nArticle type: ${options.articleType}\nManuscript: ${analysis.title}\nCorresponding author: ${options.correspondingAuthor} <${options.correspondingEmail}>\nReview model: ${options.reviewModel === 'double-anonymous' ? 'double-anonymous' : 'identified'}\n\nUPLOAD GUIDANCE\n\n1. Open submission-summary.html and confirm every readiness check against the journal's current Instructions for Authors.\n2. Upload manuscript.docx as the editable main manuscript.\n3. Upload files from figures/ separately when the journal requests separate artwork.\n4. Upload cover-letter.txt and supplementary files separately when requested.\n5. Keep ${submissionManuscript} and ${DEFAULT_ACQUISITION_BIBLIOGRAPHY} as the portable source record; most journal portals do not accept QMD directly.\n6. The corresponding author must personally confirm authorship, conflicts, ethics, licensing, and other declarations in the journal portal.\n${options.submissionUrl ? `\nSubmission portal recorded by the author: ${options.submissionUrl}\n` : ''}\nThis package contains a clean final projection. DraftMatter review records and executable manuscript code are not included.\n`
 }
 
 export function buildSubmissionPackage(input: SubmissionPackageInput): SubmissionPackageResult {
@@ -397,8 +388,8 @@ export function buildSubmissionPackage(input: SubmissionPackageInput): Submissio
     }, null, 2) },
     { name: 'manuscript.docx', bytes: docx.bytes },
     { name: 'submission-summary.html', bytes: submissionSummary(analysis, input.options, formattedBibliography) },
-    { name: 'source/manuscript.qmd', bytes: portableSubmissionSource(packageSource, analysis.figures) },
-    { name: 'references/references.json', bytes: JSON.stringify(referenceRecords, null, 2) },
+    { name: submissionManuscript, bytes: portableSubmissionSource(packageSource, analysis.figures) },
+    { name: DEFAULT_ACQUISITION_BIBLIOGRAPHY, bytes: JSON.stringify(referenceRecords, null, 2) },
     ...figureFiles,
     ...(input.options.coverLetter?.trim() ? [{ name: 'cover-letter.txt', bytes: input.options.coverLetter.trim() + '\n' }] : []),
   ]

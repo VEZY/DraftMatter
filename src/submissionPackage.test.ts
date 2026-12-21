@@ -100,10 +100,16 @@ describe('journal submission package', () => {
       'manuscript.docx',
       'submission-summary.html',
       'source/manuscript.qmd',
-      'references/references.json',
+      'references.json',
       'figures/Figure1-canopy.svg',
     ]))
     expect(readable).toContain('Journal of Field Synthesis')
+    expect(readable).toContain('bibliography: ../references.json\n')
+    expect(readable).not.toContain('references/references.json')
+    const legacy = source.replace('keywords:', 'bibliography:\n  - paper.bib\n  - more.ris\nkeywords:')
+    const converted = new TextDecoder().decode(buildSubmissionPackage({ ...input, source: legacy }).bytes)
+    expect(converted).toContain('bibliography: ../references.json\nkeywords: [canopy, drought]')
+    expect(converted).not.toContain('paper.bib')
     expect(readable).toContain('figures/Figure1-canopy.svg')
     expect(readable).toContain('Field canopy measurements')
     expect(readable).not.toContain('must not ship')

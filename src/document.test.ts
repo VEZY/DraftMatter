@@ -5,6 +5,14 @@ import { initialDraft } from './sampleDraft'
 import adversarialCells from './fixtures/execution/adversarial-cells.qmd?raw'
 
 describe('portable document core', () => {
+  it('uses the root JSON library for new drafts and keeps imported declarations until conversion', () => {
+    for (const source of [reviewedProjection(initialDraft), cleanProjection(initialDraft, 'final')]) {
+      expect(source).toContain('bibliography: references.json\n')
+    }
+    const legacy = reviewedProjection(initialDraft).replace('references.json', 'references.bib')
+    expect(reviewedProjection(parsePortableDocument(legacy, initialDraft).draft)).toBe(legacy)
+  })
+
   it('parses the reviewed source back into editable state', () => {
     const source = reviewedProjection({
       ...initialDraft,

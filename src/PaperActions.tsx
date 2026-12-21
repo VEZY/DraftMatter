@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom'
 import { type CatalogueDraft, useCollaborationSession } from './collaboration/sessionContext'
 import { desktopHost } from './desktopHost'
 import { readPaperZip, zenodoId, type ArchiveEntry } from './paperArchive'
+import { archiveBibliographyNotice } from './collaborationProjectSnapshot'
 import { parsePublicationMetadata } from './publicationMetadata'
 import { projectFilePartHash } from './collaboration/projectFileClient'
 import './paperActions.css'
 
 type Screen = 'actions' | 'archive' | 'archives' | 'delete' | 'import' | 'zenodo' | 'saved' | 'done'
-type Preview = { doi: string; digest: string; name: string; paths: string[]; differences: string[] }
+type Preview = { doi: string; digest: string; name: string; paths: string[]; differences: string[]; bibliographyNotice: string }
 function path(p: { workspaceId: string; id: string }) {
   return '/api/workspaces/' + encodeURIComponent(p.workspaceId) + '/projects/' + encodeURIComponent(p.id)
 }
@@ -153,6 +154,7 @@ function PaperDialog({ initial, paper, close }: { initial: Screen; paper?: Catal
         digest,
         name: parsePublicationMetadata(source).title || 'Imported paper',
         paths: [main.path, ...files.map((f) => f.path)],
+        bibliographyNotice: archiveBibliographyNotice(source, main.path, files),
         differences,
       })
       go(paper ? 'zenodo' : 'import')
@@ -283,6 +285,7 @@ function PaperDialog({ initial, paper, close }: { initial: Screen; paper?: Catal
                 <small key={item}>{item}</small>
               ))}
             </details>
+            {preview.bibliographyNotice && <p>{preview.bibliographyNotice}</p>}
             {preview.differences.length > 0 && (
               <div className="danger">
                 Not preserved in this version

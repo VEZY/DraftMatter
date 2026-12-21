@@ -175,9 +175,9 @@ describe('selective synchronization in the actual app', () => {
     await act(async () => container.querySelector<HTMLElement>('.project-file-explorer-transfers > summary')!.click())
   }
 
-  it('starts and reopens a BibTeX collaboration without rewriting the YAML or masking concurrent edits', async () => {
-    const source = '---\nbibliography: references.bib\n---\n\nA finding [@sample].\n'
-    const bib = '@article{sample, title={A finding}, author={Smith, Sam}, year={2026}}\n'
+  it('converts a BibTeX paper once, reopens it, syncs a phone addition and still detects concurrent YAML edits', async () => {
+    let source = '---\nbibliography: references.bib\n---\n\nA finding [@sample].\n'
+    const bib = '@article{sample, title={A finding}, author={Smith, Sam}, year={2026}}\n@book{uncited, title={Untouched}, year={2020}}\n'
     local = new Map([['paper.md', encoder.encode(source)], ['references.bib', encoder.encode(bib)]])
     remote.clear()
     stored.state = { ...stored.state, trackedPaths: [], baselines: {} }
@@ -187,12 +187,39 @@ describe('selective synchronization in the actual app', () => {
       bibliographies: [{ path: 'references.bib', kind: 'bibliography', bytes: bib.length, hash: sourceHash(bib), modifiedMs: 1 }],
     }
     vi.spyOn(desktopHost, 'readBibliography').mockImplementation(async (_root, path) => {
-      if (path !== 'references.bib') throw new Error('No other bibliography')
-      return { path, content: bib, hash: sourceHash(bib), modifiedMs: 1 }
+      if (!local.has(path)) throw new Error('Missing bibliography')
+      const content = decoder.decode(local.get(path))
+      return { path, content, hash: sourceHash(content), modifiedMs: 1 }
     })
+    vi.spyOn(desktopHost, 'acquireCitations').mockImplementation(async request => {
+      expect(request.expectedDocumentHash).toBe(sourceHash(source))
+      expect(request.expectedBibliographyHash).toBeNull()
+      expect(request.bibliographyPath).toBe('references.json')
+      expect(request.migrationSources).toEqual([{ path: 'references.bib', hash: sourceHash(bib) }])
+      expect(request.bibliographyRecords.map(record => record.id)).toEqual(['sample', 'uncited'])
+      const json = JSON.stringify(request.bibliographyRecords, null, 2) + '\n'
+      local.set(request.bibliographyPath, encoder.encode(json))
+      local.set(request.documentPath, encoder.encode(request.documentContent))
+      return { documentHash: sourceHash(request.documentContent), bibliographyHash: sourceHash(json),
+        lockHash: 'lock', cacheHash: 'cache', bibliographyPath: request.bibliographyPath, acquired: 2, unchanged: 0 }
+    })
+    await act(async () => root.render(<App desktopProjectLaunch={{ ...launch, config: { ...launch.config, collaboration: undefined } }} />))
+    await until(() => Boolean(button('Convert bibliography…')))
+    await act(async () => button('Convert bibliography…').click())
+    expect(container.querySelector('.bibliography-dialog')?.textContent).toContain('2 total')
+    expect(desktopHost.acquireCitations).not.toHaveBeenCalled()
+    await act(async () => button('Convert bibliography').click())
+    expect(container.querySelector('.bibliography-dialog')).toBeNull()
+    expect(desktopHost.acquireCitations).toHaveBeenCalledOnce()
+    expect(decoder.decode(local.get('paper.md'))).toBe(source.replace('references.bib', 'references.json'))
+    source = decoder.decode(local.get('paper.md'))
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    launch.bibliographies.push({ path: 'references.json', kind: 'bibliography', bytes: local.get('references.json')!.length, hash: sourceHash(decoder.decode(local.get('references.json'))), modifiedMs: 2 })
+    launch.config.citationBibliography = 'references.json'
     const selected = initialSyncFiles(await desktopHost.listProjectFiles(launch.root), source, 'paper.md')
       .filter(file => file.suggested).map(file => file.path)
-    expect(selected).toEqual(['paper.md', 'references.bib'])
+    expect(selected).toEqual(['paper.md', 'references.json'])
     await persistSyncSelection(launch.root, scope, selected, [])
     const openRoom = async (saved?: Uint8Array) => {
       awareness.destroy()
@@ -204,7 +231,7 @@ describe('selective synchronization in the actual app', () => {
         resourceProvider: () => selectedSyncResources(launch.root, scope, source, 'paper.md'),
       })
       expect(created).toBe(!saved)
-      expect(readProjectResources(room.doc).citations.map(record => record.citekey)).toEqual(['sample'])
+      expect(readProjectResources(room.doc).citations.map(record => record.citekey)).toEqual(['sample', 'uncited'])
       liveSource = projectCollaborationPortableSource(room)
       awareness = room.awareness
       binding = { ...binding, document: room.doc, awareness, publishPortableSource: (next) => {
@@ -223,9 +250,9 @@ describe('selective synchronization in the actual app', () => {
     const hash = await projectAssetHash(encoder.encode(source))
     expect(stored.state.baselines['paper.md']).toEqual({ localHash: hash, remoteVersionId: `live-text:${hash.slice(7)}` })
     expect(desktopHost.applyProjectSyncFile).not.toHaveBeenCalled()
-    expect(decoder.decode(remote.get('references.bib')?.bytes)).toBe(bib)
-    expect(stored.state.trackedPaths).toEqual(['paper.md', 'references.bib'])
-    expect(local.has('references.json')).toBe(false)
+    expect(remote.has('references.bib')).toBe(false)
+    expect(stored.state.trackedPaths).toEqual(['paper.md', 'references.json'])
+    expect(local.has('references.json')).toBe(true)
     expect(liveSource).toBe(source)
 
     await act(async () => root.unmount())
@@ -234,6 +261,16 @@ describe('selective synchronization in the actual app', () => {
     await connectAndOpenFiles(launch)
     await until(ready)
     expect(row()?.textContent).toContain('Up to date')
+    const phone = { citekey: 'phone', type: 'book', source: 'csl-json' as const, title: 'Added from phone', authors: ['Jones'], year: '2026' }
+    await act(async () => {
+      publishProjectResources(binding.document, { images: [], citations: [phone] })
+      dialogProps.onResources?.(readProjectResources(binding.document))
+      button('Sync now').click()
+    })
+    await until(ready)
+    const keys = () => JSON.parse(decoder.decode(local.get('references.json'))).map((record: { id: string }) => record.id).sort()
+    expect(keys()).toEqual(['phone', 'sample', 'uncited'])
+    expect(decoder.decode(local.get('references.bib'))).toBe(bib)
     const updated = source + '\nNew local text.\n'
     local.set('paper.md', encoder.encode(updated))
     await act(async () => button('Sync now').click())
@@ -250,8 +287,8 @@ describe('selective synchronization in the actual app', () => {
     expect(decoder.decode(local.get('paper.md'))).toBe(shared)
     expect(stored.state.baselines['paper.md'].localHash).toBe(sharedHash)
 
-    const localEdit = shared.replace('references.bib', 'local.bib')
-    const onlineEdit = shared.replace('references.bib', 'online.bib')
+    const localEdit = shared.replace('references.json', 'local.bib')
+    const onlineEdit = shared.replace('references.json', 'online.bib')
     local.set('paper.md', encoder.encode(localEdit))
     await act(async () => { dialogProps.onRemoteSource(binding.publishPortableSource!(onlineEdit)!) })
     await act(async () => button('Sync now').click())
@@ -261,6 +298,77 @@ describe('selective synchronization in the actual app', () => {
     expect(decoder.decode(local.get('paper.md'))).toBe(localEdit)
     expect(decoder.decode(local.get('references.bib'))).toBe(bib)
     expect(stored.state.baselines['paper.md'].localHash).toBe(sharedHash)
+  })
+
+  it.each([false, true])('converts an already linked project, sharing the full library only with consent (%s)', async share => {
+    const source = '---\nbibliography: saved.bib\n---\n\nMy text [@old].\n'
+    const bib = '@article{old,title={Older study}, author={Smith, Sam}, year={2026}}\n@book{extra,title={Uncited book}}'
+    const launch: ProjectSnapshot = {
+      ...project, documents: [{ ...project.documents[0], hash: sourceHash(source) }],
+      bibliographies: [{ path: 'saved.bib', kind: 'bibliography', hash: sourceHash(bib), bytes: bib.length, modifiedMs: 1 }],
+    }
+    liveSource = source
+    local = new Map([['paper.qmd', encoder.encode(source)], ['saved.bib', encoder.encode(bib)]])
+    remote.clear()
+    stored.state = { ...stored.state, trackedPaths: ['paper.qmd', 'saved.bib'], baselines: {} }
+    vi.spyOn(desktopHost, 'readBibliography').mockImplementation(async (_, path) => {
+      if (!local.has(path)) throw new Error('Missing bibliography')
+      const content = decoder.decode(local.get(path))
+      return { path, content, hash: sourceHash(content), modifiedMs: 1 }
+    })
+    vi.spyOn(desktopHost, 'acquireCitations').mockImplementation(async request => {
+      const json = JSON.stringify(request.bibliographyRecords, null, 2) + '\n'
+      local.set(request.bibliographyPath, encoder.encode(json))
+      local.set(request.documentPath, encoder.encode(request.documentContent))
+      return { documentHash: sourceHash(request.documentContent), bibliographyHash: sourceHash(json),
+        lockHash: 'lock', cacheHash: 'cache', bibliographyPath: request.bibliographyPath, acquired: 2, unchanged: 0 }
+    })
+    binding.publishPortableSource = next => { liveSource = next; return next }
+    await connectAndOpenFiles(launch)
+    await until(() => button('Sync now')?.disabled === false)
+    await act(async () => button('Convert bibliography…').click())
+    const optIn = container.querySelector<HTMLInputElement>('.library-share input')!
+    expect(optIn.checked).toBe(false)
+    if (share) await act(async () => optIn.click())
+    await act(async () => button('Convert bibliography').click())
+    expect(container.querySelector('.bibliography-dialog [role=alert]')?.textContent).toBeUndefined()
+    expect(desktopHost.acquireCitations).toHaveBeenCalledOnce()
+    await until(() => button('Sync now')?.disabled === false)
+    expect(liveSource).toBe(source.replace('saved.bib', 'references.json'))
+    expect(decoder.decode(local.get('saved.bib'))).toBe(bib)
+    expect(JSON.parse(decoder.decode(local.get('references.json')))).toHaveLength(2)
+    expect(stored.state.trackedPaths).toEqual(share ? ['paper.qmd', 'references.json'] : ['paper.qmd'])
+    expect(readProjectResources(binding.document).citations).toHaveLength(share ? 2 : 0)
+    expect(remote.has('saved.bib')).toBe(false)
+    if (!share) expect(remote.has('references.json')).toBe(false)
+  })
+
+  it('imports the first online library and materializes it in a linked project with no local references', async () => {
+    binding.publishPortableSource = next => { liveSource = next; return next }
+    vi.spyOn(desktopHost, 'readBibliography').mockImplementation(async (_, path) => {
+      if (!local.has(path)) throw new Error('No library yet')
+      const content = decoder.decode(local.get(path))
+      return { path, content, hash: sourceHash(content), modifiedMs: 1 }
+    })
+    await connectAndOpenFiles()
+    await until(() => button('Sync now')?.disabled === false)
+    await act(async () => container.querySelector<HTMLButtonElement>('.project-switcher')!.click())
+    await act(async () => button('Bibliography').click())
+    const input = container.querySelector<HTMLInputElement>('.bibliography-dialog input[type=file]')!
+    const file = new File(['@article{first,title={The first reference}}'], 'from-manager.bib')
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => encoder.encode('@article{first,title={The first reference}}').buffer })
+    Object.defineProperty(input, 'files', { value: [file] })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => button('Import references').click())
+    expect(liveSource).toContain('bibliography: references.json')
+    expect(liveSource).toContain(originalSource)
+    expect(readProjectResources(binding.document).citations.map(record => record.citekey)).toEqual(['first'])
+    await act(async () => button('Sync now').click())
+    await until(() => button('Sync now')?.disabled === false)
+    expect(decoder.decode(local.get('paper.qmd'))).toBe(liveSource)
+    expect(stored.state.trackedPaths).toContain('references.json')
+    expect(JSON.parse(decoder.decode(local.get('references.json')))).toMatchObject([{ id: 'first', title: 'The first reference' }])
+    expect(local.has('from-manager.bib')).toBe(false)
   })
 
   it('automatically pulls the shared manuscript into its unchanged local default without creating a second text authority', async () => {

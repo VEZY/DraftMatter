@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { parseTablePreview, previewImageMediaType, previewText, projectPreviewKind, sanitizePreviewSvg } from './projectFilePreview'
+import { projectFileKind } from './projectFileInventory'
 
 describe('safe bounded project file previews', () => {
+  it('keeps the active library and supported original bibliographies readable in Files', () => {
+    for (const path of ['references.json', 'prior/studies.bib', 'papers.BIBTEX', 'backup.biblatex', 'refs.ris', 'EndNote.ENW']) {
+      expect(projectFileKind(path)).toBe('bibliography')
+      expect(projectPreviewKind(path)).toBe('text')
+    }
+  })
+
   it('recognizes configuration and ignore files without treating arbitrary binaries as text', () => {
     for (const path of ['.gitignore', '.gitattributes', 'settings.toml', 'analysis.py', 'analysis.jl', 'README']) expect(projectPreviewKind(path)).toBe('text')
     expect(projectPreviewKind('data/archive.parquet')).toBe('unsupported')

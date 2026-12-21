@@ -3,6 +3,7 @@ import { CollaborationServiceClient, type WorkspaceSummary } from './collaborati
 import { ProjectFileClient, type ProjectFileProgress } from './collaboration/projectFileClient'
 import { PROJECT_FILE_QUOTA_BYTES, type ProjectFile, type ProjectFileCatalogue, type ProjectFileUpload } from './collaboration/projectFiles'
 import { downloadProjectFile, projectFileScopeKey } from './collaboration/projectFileDownload'
+import { isBibliographyImport } from './bibliographyPath'
 import { Icon } from './Icon'
 import type { ProjectFileOpenOptions } from './ProjectFileBrowser'
 import './projectFiles.css'
@@ -96,6 +97,10 @@ function ProjectFilesPanelSession({ client, workspace, projectId, currentUserId,
 
   const upload = async (file: File, targetPath: string, uploadId?: string) => {
     if (!canWrite || transferController.current) return
+    if (isBibliographyImport(file.name) || isBibliographyImport(targetPath)) {
+      setProblem('Choose Bibliography in the project menu to import these references into references.json.')
+      return
+    }
     const controller = new AbortController()
     transferController.current = controller
     setProblem(''); setNotice('')

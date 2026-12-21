@@ -45,9 +45,10 @@ import { serializeCitationCluster } from './citation'
 import {
   DEFAULT_ACQUISITION_BIBLIOGRAPHY,
   citationRecordToAcquisitionCsl,
-  ensureBibliographyReference,
+  canonicalBibliographyPath,
   persistedAcquisitionRecord,
 } from './citationAcquisition'
+import { referencedBibliographyPaths, rewriteBibliographyReference } from './collaborationProjectSnapshot'
 import { createCitationCache, parseCitationCache, serializeCitationCache } from './citationCache'
 import { buildCitationLock, parseCitationLock, serializeCitationLock } from './citationLock'
 import { crossrefCandidateToCitationRecord, parseCrossrefQuery, rankCrossrefWorks, type CrossrefWork } from './crossref'
@@ -549,10 +550,9 @@ function cellWithAgentBindings(cell: ExecutableCell): ExecutableCell {
   }
 }
 
-function projectBibliographyPaths(snapshot: AgentProjectSnapshot, parsed: StructuredManuscript) {
-  const frontmatter = parsed.metadata.frontmatter ?? ''
-  const inline = [...frontmatter.matchAll(/^\s*bibliography\s*:\s*(?:\[\s*)?["']?([^"'\],\r\n]+)["']?/gm)].map((match) => match[1].trim())
-  return [...new Set([snapshot.config.citationBibliography, ...inline].filter((value): value is string => Boolean(value)))]
+function projectBibliographyPaths(snapshot: AgentProjectSnapshot) {
+  const declared = referencedBibliographyPaths(snapshot.source, snapshot.mainDocument)
+  return declared.length ? declared : snapshot.config.citationBibliography ? [snapshot.config.citationBibliography] : []
 }
 
 export function createDraftMatterAgentService(store: AgentProjectStore, options: AgentServiceOptions = {}): DraftMatterAgentService {
@@ -1745,7 +1745,8 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
 
     if (request.domain === 'references') {
       const parsed = parseStructuredManuscript(snapshot.source)
-      const paths = projectBibliographyPaths(snapshot, parsed)
+      const paths = projectBibliographyPaths(snapshot)
+      if (!paths.length && await optionalProjectText(DEFAULT_ACQUISITION_BIBLIOGRAPHY)) paths.push(DEFAULT_ACQUISITION_BIBLIOGRAPHY)
       const bibliography = await loadProjectBibliographies(paths, async (path) => (await store.readText(path)).content)
       if (request.action === 'search') {
         const sources = new Set(request.sources ?? ['project'])
@@ -1884,11 +1885,9 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
         candidates.delete(request.candidate)
         return failure(request, 'not-found', 'candidate-expired', 'The reference candidate was not found or has expired. Search again.')
       }
-      const targetPath = snapshot.config.citationBibliography
-        ?? paths.find((path) => path.toLowerCase().endsWith('.json'))
-        ?? DEFAULT_ACQUISITION_BIBLIOGRAPHY
-      if (!targetPath.toLowerCase().endsWith('.json')) {
-        return failure(request, 'validation', 'acquisition-bibliography-unsupported', 'Authoritative acquisition requires a project-visible CSL JSON bibliography.')
+      const targetPath = DEFAULT_ACQUISITION_BIBLIOGRAPHY
+      if (paths.some(path => path !== targetPath)) {
+        return failure(request, 'validation', 'bibliography-migration-required', 'Convert the bibliography to references.json in DraftMatter desktop before adding new records. The original files have not been changed.')
       }
       const target = await optionalProjectText(targetPath)
       let rawItems: Array<Record<string, unknown>>
@@ -1918,7 +1917,7 @@ export function createDraftMatterAgentService(store: AgentProjectStore, options:
             String((left as Record<string, unknown>).id ?? '')
               .localeCompare(String((right as Record<string, unknown>).id ?? ''))), null, 2)}\n`
 
-      let manuscriptSource = ensureBibliographyReference(snapshot.source, targetPath)
+      let manuscriptSource = rewriteBibliographyReference(snapshot.source, canonicalBibliographyPath(snapshot.mainDocument))
       if (request.action === 'add-and-cite') {
         if (!request.selector) return failure(request, 'invalid-request', 'citation-selector-missing', 'add-and-cite requires a semantic selector.')
         const manuscript = parseStructuredManuscript(manuscriptSource)

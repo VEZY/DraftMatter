@@ -112,7 +112,7 @@ describe('Start collaboration', () => {
     expect(checkbox('paper.qmd').disabled).toBe(true)
     expect(checkbox('figures/plot.svg').checked).toBe(true)
     expect(checkbox('figures/draft.pdf').checked).toBe(false)
-    expect(checkbox('archive/refs.bib').checked).toBe(false)
+    expect(checkbox('archive/refs.bib')).toBeNull()
     const meter = container.querySelector('meter')!
     const before = meter.value
     await act(async () => checkbox('figures/plot.svg').click())

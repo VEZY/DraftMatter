@@ -3,7 +3,10 @@ import { citationLabelRuns } from './citation'
 import { DesktopUpdateButton } from './DesktopUpdateNotice'
 import { DesktopHandoff, PaperLoading } from './PaperOpening'
 import { AuthorDirectorySearch } from './AuthorDirectory'
-import { prepareCollaborationCheckpointSource, referencedBibliographyPaths } from './collaborationProjectSnapshot'
+import { BibliographyDialog } from './BibliographyDialog'
+import { exportBibliography } from './bibliographyExport'
+import { canonicalCitationSource, combineBibliographies, desktopBibliography, referenceJson, type MigrationPreview } from './projectBibliography'
+import { prepareCollaborationCheckpointSource, referencedBibliographyPaths, rewriteBibliographyReference } from './collaborationProjectSnapshot'
 import { ReviewMargin } from './ReviewMargin'
 import { BrowserDemoNotice } from './BrowserDemoNotice'
 import { createStoredZip } from './zipArchive'
@@ -64,7 +67,7 @@ import {
 import { useCslDocument } from './useCslDocument'
 import { assignCollisionSafeCitekeys, CITATION_INTAKE_MAX_BYTES, previewCitationIntake, type CitationIntakePreview } from './citationIntake'
 import { CrossrefSearchSession, crossrefCandidateToCitationRecord, crossrefDuplicateCitekeys, type CrossrefCandidate } from './crossref'
-import { DEFAULT_ACQUISITION_BIBLIOGRAPHY, canonicalizeAcquisitionRecord, citationRecordToAcquisitionCsl, ensureBibliographyReference, persistedAcquisitionRecord } from './citationAcquisition'
+import { DEFAULT_ACQUISITION_BIBLIOGRAPHY, canonicalizeAcquisitionRecord, citationRecordToAcquisitionCsl, canonicalBibliographyPath, persistedAcquisitionRecord } from './citationAcquisition'
 import { canonicalizeSyncPreview, serializeSyncReferences } from './projectSyncReferences'
 import { projectSyncLiveTextVersion } from './projectSyncRemote'
 import { createDesktopKernelExecutionTransport } from './kernelExecutionTransport'
@@ -105,7 +108,7 @@ import type { GitInitializationPlan } from './desktopHost'
 import type { GitRemoteRequest, GitRemoteResult, GitRepositoryStatus } from './desktopHost'
 import { ProjectDocumentWorkspace, type ProjectDocumentWorkspaceHandle } from './ProjectDocumentWorkspace'
 import { useProjectSynchronization } from './useProjectSynchronization'
-import { selectedSyncResources, syncReferences } from './initialSyncFiles'
+import { retireBibliographySyncPaths, selectedSyncResources, syncReferences } from './initialSyncFiles'
 import { useProjectImageUrls } from './useProjectImageUrls'
 import { SelectiveSyncPanel } from './SelectiveSyncPanel'
 import type { CollaborationCheckpoint, CollaborationClientStatus, CollaborativeEditorBinding } from './sharedEditor'
@@ -428,7 +431,12 @@ function getInitialCitations(): CitationRecord[] {
   const example = savedExampleId(localStorage.getItem(BUILT_IN_PROJECT_KEY))
   if (example) return builtInExamples[example].citations
   try {
-    const saved = JSON.parse(localStorage.getItem(CITATIONS_KEY) ?? '[]')
+    const raw = localStorage.getItem(CITATIONS_KEY) ?? '[]'
+    const saved = JSON.parse(raw)
+    // Older browser drafts kept CitationRecord objects instead of CSL data.
+    if (Array.isArray(saved) && saved.length && saved.every(entry => entry?.id != null)) {
+      return parseBibliographyFile(DEFAULT_ACQUISITION_BIBLIOGRAPHY, raw, 'project-file').records
+    }
     return Array.isArray(saved) && saved.length ? mergeCitationRecords(sampleCitations, saved) : sampleCitations
   } catch {
     return sampleCitations
@@ -869,6 +877,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   const [findReplacementMessage, setFindReplacementMessage] = useState('')
   const [findResult, setFindResult] = useState<ManuscriptSearchState>({ query: '', total: 0, current: 0 })
   const [collaborationOpen, setCollaborationOpen] = useState(Boolean(collaborationLaunch))
+  const [migratingLibrary, setMigratingLibrary] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const [startCollaborationOpen, setStartCollaborationOpen] = useState(false)
   const [desktopProject, setDesktopProject] = useState<ProjectSnapshot | null>(null)
   const [dismissedInitialCollaboration, setDismissedInitialCollaboration] = useState(false)
@@ -1365,6 +1375,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     [stagedCitationRecords, collisionSafeZoteroRecords, crossrefRecords],
   )
   const pickerResults = [...citationResults, ...crossrefRecords]
+  const library = useMemo(() => desktopProject && desktopSession
+    ? desktopBibliography(desktopProject, manuscriptSource, desktopSession.path)
+    : { paths: [], legacy: [], error: '' }, [desktopProject, desktopSession?.path, manuscriptSource])
+  const requiresMigration = Boolean(library.legacy.length || library.error)
+  const convertBeforeSync = requiresMigration && startCollaborationOpen && !desktopProject?.config.collaboration
+  const libraryRecords = useMemo(() => citations.filter(record => record.availability !== 'cached'), [citations])
   const draftCitationItems = citationItemsForDraft(draft)
   const reviewDocument = useMemo(() => parseReviewMarkup(manuscriptSource), [manuscriptSource])
   // Editing proposed wording changes the review records while the anchored body stays identical.
@@ -2003,9 +2019,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         const document = bibliographyOnly
           ? { content: manuscriptSourceRef.current, hash: current.hash }
           : await desktopHost.readDocument(current.root, current.path)
-        let paths: string[] = []
-        try { paths = referencedBibliographyPaths(document.content, current.path) } catch { /* Keep unsupported manuscripts editable. */ }
-        if (!paths.length) paths = desktopProject?.bibliographies.map(entry => entry.path) ?? []
+        const paths = desktopProject ? desktopBibliography(desktopProject, document.content, current.path).paths : []
         const hashes = new Map<string, string | undefined>(paths.map(path => [path, undefined]))
         const bibliography = await loadProjectBibliographies(paths, async path => {
           const file = await desktopHost.readBibliography(current.root, path)
@@ -2023,7 +2037,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         }
         const openedSource = workingReviewSource(document.content)
         const parsed = parsePortableDocument(openedSource, initialDraft)
-        const path = paths.find(path => /\.json$/i.test(path)) ?? desktopProject?.config.citationBibliography ?? DEFAULT_ACQUISITION_BIBLIOGRAPHY
+        const path = DEFAULT_ACQUISITION_BIBLIOGRAPHY
         bibliographyHashesRef.current = hashes
         citationBibliographyRef.current = { path, hash: hashes.get(path) ?? null }
         setCitations(hydrateCitationsFromCache(bibliography.records, citationCacheRef.current))
@@ -2090,9 +2104,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   useEffect(() => {
     if (desktopSession?.root) return
     try {
-      manuscriptStorage.setItem(CITATIONS_KEY, JSON.stringify(citations))
+      manuscriptStorage.setItem(CITATIONS_KEY, referenceJson(libraryRecords))
     } catch { /* Optional browser snapshot. Citation diagnostics report actual missing records. */ }
-  }, [citations, desktopSession?.root, manuscriptStorage])
+  }, [libraryRecords, desktopSession?.root, manuscriptStorage])
 
   useEffect(() => {
     const root = desktopSession?.root
@@ -2794,6 +2808,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       || selectiveSync.snapshot.rows.some((row) => row.tracked && ['conflict', 'local-missing', 'remote-missing', 'error', 'too-large'].includes(row.state)))) {
       throw new Error('Review selective synchronization in Files before writing a project checkpoint. Resolve conflicting copies or stop following those paths first.')
     }
+    if (requiresMigration) throw new Error('Convert your bibliography from the project menu before saving a checkpoint.')
     const referencedImages = new Set(publicationAssetPaths(checkpoint.source))
     const checkpointImages = sharedResources.images.filter((image) => referencedImages.has(image.path))
     const working = workingReviewSource(checkpoint.source)
@@ -2802,7 +2817,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setDiagnostics(parsed.diagnostics)
     if (!desktopHost.available || !desktopSessionRef.current) {
       if (checkpointImages.length || sharedResources.citations.length) {
-        const bibliography = sharedResources.citations.length ? [{ name: DEFAULT_ACQUISITION_BIBLIOGRAPHY, bytes: JSON.stringify(sharedResources.citations.map((record) => citationRecordToAcquisitionCsl(record, DEFAULT_ACQUISITION_BIBLIOGRAPHY)), null, 2) + '\n' }] : []
+        const bibliography = sharedResources.citations.length ? [{ name: DEFAULT_ACQUISITION_BIBLIOGRAPHY, bytes: referenceJson(sharedResources.citations) }] : []
         queueFileExport({ suggestedName: `${filename.replace(/\.(qmd|md)$/i, '')}.project.zip`, bytes: createStoredZip([
           { name: filename.split(/[\\/]/).at(-1) ?? 'paper.qmd', bytes: checkpoint.source },
           ...bibliography,
@@ -2825,9 +2840,17 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         if (checkpointImages.length || sharedResources.citations.length) {
           const baseline = await collaborationBaselineRef.current
           if (!baseline || baseline.root !== current.root) throw new Error('The local resource baseline is unavailable. Reconnect this project before checkpointing shared figures or references.')
-          const bibliography = sharedResources.citations.length ? {
+          let combined = sharedResources.citations
+          if (combined.length && baseline.bibliographyHash) {
+            const file = await desktopHost.readBibliography(current.root, DEFAULT_ACQUISITION_BIBLIOGRAPHY)
+            if (file.hash !== baseline.bibliographyHash) throw new Error('The local bibliography changed. Review synchronization before saving a checkpoint.')
+            const bytes = await canonicalizeSyncPreview(file.path, new TextEncoder().encode(file.content))
+            const existing = parseBibliographyFile(file.path, new TextDecoder().decode(bytes), 'project-file')
+            combined = combineBibliographies(existing.records, combined).records
+          }
+          const bibliography = combined.length ? {
             path: DEFAULT_ACQUISITION_BIBLIOGRAPHY,
-            content: JSON.stringify(sharedResources.citations.map((record) => citationRecordToAcquisitionCsl(record, DEFAULT_ACQUISITION_BIBLIOGRAPHY)), null, 2) + '\n',
+            content: referenceJson(combined),
             expectedHash: baseline.bibliographyHash,
           } : undefined
           const result = await desktopHost.saveCollaborationCheckpoint({
@@ -4499,7 +4522,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
   }
 
   const download = (kind: 'reviewed' | 'final' | 'original' | 'report') => {
-    if (kind === 'reviewed' && (builtInProject || browserProjectImages.length || sharedResources.images.length)) {
+    if (kind === 'reviewed' && (builtInProject || browserProjectImages.length || sharedResources.images.length
+      || (!desktopSession && libraryRecords.some(record => record.source !== 'sample')))) {
       void downloadProjectCopy()
       return
     }
@@ -4567,7 +4591,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       return selectedSyncResources(desktopSession.root, { serviceUrl, workspaceId, projectId }, manuscriptSource, desktopSession.path)
     }
     const assets = await readPublicationAssets(manuscriptSource, preferLocal)
-    return { images: assets.map((asset) => sharedImage(asset.path, asset.bytes)), citations }
+    return { images: assets.map((asset) => sharedImage(asset.path, asset.bytes)), citations: libraryRecords }
   }
 
   const downloadProjectCopy = async () => {
@@ -4579,11 +4603,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       }
       for (const image of [...browserProjectImages, ...sharedResources.images]) files.set(image.path, base64ToBytes(image.base64))
       for (const asset of await readPublicationAssets(manuscriptSource)) files.set(asset.path, asset.bytes)
-      const bibliography = citations.length ? {
-        path: 'references.json',
-        content: JSON.stringify(citations.map((record) => citationRecordToAcquisitionCsl(record, 'references.json')), null, 2) + '\n',
+      const bibliography = libraryRecords.length ? {
+        path: DEFAULT_ACQUISITION_BIBLIOGRAPHY,
+        content: referenceJson(libraryRecords),
       } : undefined
-      const source = bibliography ? prepareCollaborationCheckpointSource(manuscriptSource, citations, bibliography.path) : manuscriptSource
+      const source = bibliography ? prepareCollaborationCheckpointSource(manuscriptSource, libraryRecords, canonicalBibliographyPath(filename)) : manuscriptSource
       queueFileExport({
         suggestedName: `${filename.replace(/\.(qmd|md)$/i, '')}.project.zip`,
         bytes: createPortableProjectBundle({ projectName, manuscriptPath: filename, source, files: [...files].map(([path, content]) => ({ path, content })), bibliography, citationStyle, citationLocale }),
@@ -4641,7 +4665,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         }
         for (const image of [...browserProjectImages, ...sharedResources.images]) resources.set(image.path, base64ToBytes(image.base64))
         for (const asset of assets) resources.set(asset.path, asset.bytes)
-        if (citations.length) resources.set('references.json', JSON.stringify(citations.map(record => citationRecordToAcquisitionCsl(record, 'references.json')), null, 2))
+        if (libraryRecords.length) resources.set(DEFAULT_ACQUISITION_BIBLIOGRAPHY, exportBibliography(libraryRecords, 'json'))
         const files = await publicationFiles({ manuscript: desktopSession?.path ?? filename, source: projection.source, root: desktopSession?.root, remote: collaborationFileService, resources, renderedAssets: assets })
         setSandboxPaper({ files, pending: projection.pending.map(({ id, anchorId }) => ({ id, anchorId })), publishedDoi: metadata.preprintDoi, previousVersionDoi: metadata.previousVersionDoi, title: metadata.title || draft.title, authors: byline.authors.map(({ name, affiliations, orcid }) => ({ name, affiliations, orcid })), html })
         setExportOpen(false)
@@ -4995,9 +5019,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     if (!reloadDisk && (desktopSessionRef.current || sourceEditing || draftRevisionRef.current !== 0) && !await flushDraftBeforeLeave()) return false
     const previousRevision = draftRevisionRef.current
     const document = await desktopHost.readDocument(project.root, mainPath)
-    let citedBibliographies: string[] = []
-    try { citedBibliographies = referencedBibliographyPaths(document.content, mainPath) } catch { /* Unsupported source remains editable; checkpoint preparation reports its precise diagnostic. */ }
-    const bibliographyPaths = citedBibliographies.length ? citedBibliographies : project.bibliographies.map((entry) => entry.path)
+    const bibliographyPaths = desktopBibliography(project, document.content, mainPath).paths
     const bibliographyHashes = new Map<string, string | undefined>(bibliographyPaths.map(path => [path, undefined]))
     const [projectBibliography, lockSnapshot, cacheSnapshot, manifestSnapshots] = await Promise.all([
       loadProjectBibliographies(
@@ -5108,7 +5130,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     citationCacheSavedContentRef.current = cacheSnapshot ? serializeCitationCache(cacheResult.cache) : null
     citationCacheSaveBlockedRef.current = false
     bibliographyHashesRef.current = bibliographyHashes
-    const acquisitionPath = citedBibliographies.find((path) => /\.json$/i.test(path)) ?? project.config.citationBibliography ?? DEFAULT_ACQUISITION_BIBLIOGRAPHY
+    const acquisitionPath = DEFAULT_ACQUISITION_BIBLIOGRAPHY
     citationBibliographyRef.current = {
       path: acquisitionPath,
       hash: bibliographyHashes.get(acquisitionPath) ?? project.bibliographies.find((entry) => entry.path === acquisitionPath)?.hash ?? null,
@@ -5480,12 +5502,12 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const document = mainPath && project.documents.find((entry) => entry.path === mainPath)
     if (!mainPath || !document) throw new Error('The new local project did not contain a manuscript.')
     let source = manuscriptSourceRef.current
-    if (citations.length) {
+    if (libraryRecords.length) {
       const bibliographyPath = DEFAULT_ACQUISITION_BIBLIOGRAPHY
-      source = ensureBibliographyReference(source, bibliographyPath)
+      source = rewriteBibliographyReference(source, canonicalBibliographyPath(mainPath))
       const citedKeys = [...new Set(structuredCitationClusters(source).flatMap((cluster) => cluster.items.map((item) => item.citekey)))]
-      const lock = buildCitationLock(citations.filter((record) => record.source !== 'sample'))
-      const cache = createCitationCache(citations, citedKeys).cache
+      const lock = buildCitationLock(libraryRecords.filter((record) => record.source !== 'sample'))
+      const cache = createCitationCache(libraryRecords, citedKeys).cache
       await desktopHost.acquireCitations({
         root: project.root,
         documentPath: mainPath,
@@ -5493,9 +5515,8 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         expectedDocumentHash: document.hash,
         bibliographyPath,
         expectedBibliographyHash: null,
-        bibliographyRecords: citations
-          .filter((record) => record.source !== 'sample')
-          .map((record) => citationRecordToAcquisitionCsl(record, bibliographyPath)),
+        bibliographyRecords: JSON.parse(referenceJson(libraryRecords)),
+        migrationSources: [],
         lockContent: serializeCitationLock(lock),
         expectedLockHash: null,
         cacheContent: serializeCitationCache(cache),
@@ -5905,7 +5926,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     setCitationDropActive(false)
     const file = event.dataTransfer.files?.[0]
     if (file) {
-      if (!/\.(bib|bibtex|json|ris|enw|txt)$/i.test(file.name)) {
+      if (!/\.(bib|bibtex|biblatex|json|ris|enw|txt)$/i.test(file.name)) {
         setToast('Drop a BibTeX, CSL JSON, RIS, EndNote, or plain-text citation file')
         return
       }
@@ -6014,6 +6035,165 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       : [...current, { citekey: record.citekey }])
   }
 
+  // Single-record acquisition, bulk import and migration use the same guarded
+  // document + CSL JSON + lock + cache transaction on desktop.
+  const writeDesktopLibrary = async (
+    currentSession: DesktopSession, documentContent: string, nextCitations: CitationRecord[],
+    bibliographyRecords: Record<string, unknown>[], expectedBibliographyHash: string | null,
+    resolutionDiagnostics: DocumentDiagnostic[], migrationSources?: MigrationPreview['migrationSources'],
+  ) => {
+    const original = manuscriptSourceRef.current
+    const bibliographySize = serializeSyncReferences(nextCitations.filter(record => record.availability !== 'cached')).length
+    const nextLock = buildCitationLock(nextCitations.filter((record) => record.source !== 'sample'), citationLockRef.current)
+    const lockContent = serializeCitationLock(nextLock)
+    const citedKeys = [...new Set(structuredCitationClusters(documentContent).flatMap(cluster => cluster.items.map(item => item.citekey)))]
+    const nextCacheResult = createCitationCache(nextCitations, citedKeys, citationCacheRef.current)
+    const cacheContent = serializeCitationCache(nextCacheResult.cache)
+    const result = await desktopHost.acquireCitations({
+      root: currentSession.root,
+      documentPath: currentSession.path,
+      documentContent,
+      expectedDocumentHash: currentSession.hash,
+      bibliographyPath: DEFAULT_ACQUISITION_BIBLIOGRAPHY,
+      expectedBibliographyHash,
+      bibliographyRecords,
+      migrationSources,
+      lockContent,
+      expectedLockHash: citationLockHashRef.current,
+      cacheContent,
+      expectedCacheHash: citationCacheHashRef.current,
+    })
+
+    if (currentSession.root !== desktopSessionRef.current?.root || currentSession.path !== desktopSessionRef.current.path
+      || original !== manuscriptSourceRef.current) {
+      throw new Error('The local copy was saved while the manuscript changed. Reopen it to review both versions.')
+    }
+    const savedDraft = parsePortableDocument(documentContent, initialDraft)
+    replaceManuscriptSource(documentContent)
+    commitDraftHistory(savedDraft.draft)
+    setDiagnostics(savedDraft.diagnostics)
+    resetDraftRevision()
+    replaceDesktopSession({ ...currentSession, hash: result.documentHash, savedRevision: 0 })
+    bibliographyHashesRef.current = new Map([[result.bibliographyPath, result.bibliographyHash]])
+    setDesktopProject(previous => {
+      if (!previous || previous.root !== currentSession.root) return previous
+      return {
+        ...previous, config: { ...previous.config, citationBibliography: result.bibliographyPath },
+        bibliographies: [
+          ...previous.bibliographies.filter(entry => entry.path !== result.bibliographyPath),
+          { path: result.bibliographyPath, kind: 'bibliography', hash: result.bibliographyHash, bytes: bibliographySize, modifiedMs: Date.now() },
+        ],
+      }
+    })
+    citationBibliographyRef.current = { path: result.bibliographyPath, hash: result.bibliographyHash }
+    citationLockRef.current = nextLock
+    citationLockHashRef.current = result.lockHash
+    citationLockSavedContentRef.current = lockContent
+    citationLockLoadDiagnosticsRef.current = []
+    citationLockSaveBlockedRef.current = false
+    citationCacheRef.current = nextCacheResult.cache
+    citationCacheHashRef.current = result.cacheHash
+    citationCacheSavedContentRef.current = cacheContent
+    citationCacheSaveBlockedRef.current = false
+    setBibliographyDiagnostics([])
+    setCitations(nextCitations)
+    setCitationLockHostDiagnostics([])
+    setCitationCacheDiagnostics([...resolutionDiagnostics, ...nextCacheResult.diagnostics])
+    return result
+  }
+
+  const saveLibrary = async (incoming: CitationRecord[], migration?: MigrationPreview, sync = false) => {
+    if (!canEditManuscript || citationAcquisitionRunningRef.current || sourceEditing) {
+      throw new Error('Finish editing the manuscript before updating the bibliography.')
+    }
+    const session = desktopSessionRef.current
+    const original = manuscriptSourceRef.current
+    const binding = figureCollaborationBindingRef.current
+    const online = collaborationSessionActiveRef.current
+    const link = desktopProject?.config.collaboration
+    if (migration && (!session || session.path !== migration.manuscript || session.root !== migration.root
+      || original !== migration.original || migration.shared !== referenceJson(sharedResources.citations))) {
+      throw new Error('The project changed. Review the bibliography again.')
+    }
+    if (!migration && requiresMigration) throw new Error('Convert the project bibliography first.')
+    if (online && !binding?.publishPortableSource) throw new Error('Reconnect to the online paper before importing references.')
+    const content = migration?.source ?? canonicalCitationSource(original, session?.path)
+    const next = migration?.records ?? combineBibliographies(libraryRecords, incoming).records
+    if (!session || (online && !migration)) {
+      // The room is the live source. Selective sync materializes references.json
+      // on disk and handles a concurrent local edit using its saved baseline.
+      if (online && binding) {
+        combineBibliographies(readProjectResources(binding.document).citations, incoming)
+        publishProjectResources(binding.document, { images: [], citations: incoming })
+        applySharedProjectResources(readProjectResources(binding.document))
+      } else {
+        // A bulk import must not report success when the browser quota has
+        // rejected the only persisted copy of the newly imported records.
+        try { manuscriptStorage.setItem(CITATIONS_KEY, referenceJson(next)) }
+        catch { throw new Error('The browser could not save this library. Free some storage or import it on desktop.') }
+        setCitations(next)
+      }
+      if (content !== original) updateStructuredManuscript(binding?.publishPortableSource?.(content) ?? content)
+      setToast('References imported')
+      return
+    }
+
+    const stillCurrent = () => original === manuscriptSourceRef.current && session.root === desktopSessionRef.current?.root
+      && session.path === desktopSessionRef.current.path && binding === figureCollaborationBindingRef.current
+      && online === collaborationSessionActiveRef.current && (!online || manuscriptEditAllowedRef.current)
+      && (!migration || !binding || referenceJson(readProjectResources(binding.document).citations) === migration.shared)
+    if (migration && link && selectiveSync.active && (!selectiveSync.snapshot || selectiveSync.snapshot.busy || selectiveSync.snapshot.stale
+      || selectiveSync.snapshot.rows.some(row => row.tracked && [session.path, DEFAULT_ACQUISITION_BIBLIOGRAPHY].includes(row.path)
+        && ['conflict', 'error', 'too-large'].includes(row.state)))) {
+      throw new Error('Check synchronization in Files before converting the bibliography.')
+    }
+    if (migration && sync && online && binding) {
+      const stage = new Y.Doc()
+      try { publishProjectResources(stage, { images: readProjectResources(binding.document).images, citations: next }) }
+      finally { stage.destroy() }
+    }
+    citationAcquisitionRunningRef.current = true
+    setMigratingLibrary(Boolean(migration))
+    try {
+      await desktopSaveQueueRef.current
+      await citationLockSaveQueueRef.current
+      const current = desktopSessionRef.current
+      if (!current || desktopSaveBlockedRef.current || !stillCurrent()) throw new Error('Reopen the current manuscript before changing its bibliography.')
+      if (migration && link) {
+        const { serviceUrl, workspaceId, projectId } = link
+        const local = await desktopHost.readDocument(session.root, session.path)
+        if (online && (local.hash !== current.hash || workingReviewSource(local.content) !== original)) {
+          throw new Error('The local and online manuscripts differ. Synchronize them in Files before converting.')
+        }
+        // Exclude the originals and the new file before committing any data.
+        // Opt in only after a successful conversion, never after a stale preview.
+        await retireBibliographySyncPaths(session.root, { serviceUrl, workspaceId, projectId }, library.legacy, false)
+        if (!stillCurrent()) throw new Error('The paper changed. Review the bibliography again.')
+      }
+      const result = await writeDesktopLibrary(current, content, next, migration?.additions ?? JSON.parse(referenceJson(incoming)),
+        migration ? migration.hash : citationBibliographyRef.current.hash, [], migration?.migrationSources ?? [])
+      setSaveProblem('')
+      setSaveState('saved')
+      if (migration && link) {
+        const { serviceUrl, workspaceId, projectId } = link
+        const baseline = collaborationBaselineRef.current
+        if (baseline) collaborationBaselineRef.current = baseline.then(value => ({ ...value, bibliographyHash: result.bibliographyHash }))
+        if (online && binding && binding === figureCollaborationBindingRef.current && manuscriptEditAllowedRef.current) {
+          if (migration.shared !== referenceJson(readProjectResources(binding.document).citations)) {
+            throw new Error('Converted locally. The online references changed during conversion. Review the copies in Files.')
+          }
+          if (sync) publishProjectResources(binding.document, { images: [], citations: next })
+          applyCollaborativeSource(binding.publishPortableSource!(content) ?? content)
+        }
+        if (sync) await retireBibliographySyncPaths(session.root, { serviceUrl, workspaceId, projectId }, library.legacy, true)
+      }
+      setToast(migration ? 'Bibliography converted · original files kept' : 'References imported')
+    } finally {
+      citationAcquisitionRunningRef.current = false
+      setMigratingLibrary(false)
+    }
+  }
+
   const confirmCitationPicker = async () => {
     if (!canEditManuscript) {
       setToast('Your collaboration role cannot change manuscript citations')
@@ -6028,8 +6208,18 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     }))
     const selectedAcquisitions = transientAcquisitionRecords.filter((record) => selectedItems.some((item) => item.citekey === record.citekey))
     const session = desktopSessionRef.current
+    if (requiresMigration && selectedAcquisitions.length) {
+      setCitationSearchOpen(false)
+      setLibraryOpen(true)
+      return
+    }
     const structuredCitationLabel = formatCitationCluster(mergeCitationRecords(citations, selectedAcquisitions), selectedItems)
     if (!session || collaborationSessionActiveRef.current || !selectedAcquisitions.length) {
+      const needsLibrary = selectedAcquisitions.length && citationPickerTarget !== 'legacy-cluster'
+      if (needsLibrary) {
+        try { canonicalCitationSource(manuscriptSourceRef.current, session?.path) }
+        catch (error) { setToast(readableError(error)); return }
+      }
       if (collaborationSessionActiveRef.current && collaborativeEditorBinding) {
         const selected = mergeCitationRecords(citations, selectedAcquisitions).filter((record) => selectedItems.some((item) => item.citekey === record.citekey))
         try { publishProjectResources(collaborativeEditorBinding.document, { images: [], citations: selected }) }
@@ -6049,6 +6239,11 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         setStructuredCitationSelection({ ...structuredCitationSelection, items: selectedItems })
       } else {
         updateDraft(applyDraftCitationTransaction(draft, selectedItems))
+      }
+      if (needsLibrary) {
+        const source = manuscriptSourceRef.current
+        const updated = canonicalCitationSource(source, session?.path)
+        if (updated !== source) updateStructuredManuscript(collaborativeEditorBinding?.publishPortableSource?.(updated) ?? updated)
       }
       setCitationSearchOpen(false)
       setCitationQuery('')
@@ -6070,7 +6265,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const target = citationBibliographyRef.current
       const resolutionDiagnostics: DocumentDiagnostic[] = []
       const canonicalRecords = await Promise.all(selectedAcquisitions.map(async (record) => {
-        if (!record.doi) return persistedAcquisitionRecord(record, target.path)
+        if (!record.doi || record.provenance?.origin === 'manual-import') return persistedAcquisitionRecord(record, target.path)
         try {
           return canonicalizeAcquisitionRecord(record, await desktopHost.resolveDoiCsl(record.doi), target.path)
         } catch (error) {
@@ -6095,52 +6290,13 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       if (citationPickerTarget !== 'legacy-cluster' && !structuredSource) {
         throw new Error('Place the cursor in the manuscript before inserting a citation.')
       }
-      const documentContent = ensureBibliographyReference(structuredSource ?? reviewedProjection(nextDraft), target.path)
-      const nextLock = buildCitationLock(nextCitations.filter((record) => record.source !== 'sample'), citationLockRef.current)
-      const lockContent = serializeCitationLock(nextLock)
-      const citedKeys = citationPickerTarget !== 'legacy-cluster'
-        ? [...new Set(structuredCitationClusters(documentContent).flatMap((cluster) => cluster.items.map((item) => item.citekey)))]
-        : nextDraft.citationKeys
-      const nextCacheResult = createCitationCache(nextCitations, citedKeys, citationCacheRef.current)
-      const cacheContent = serializeCitationCache(nextCacheResult.cache)
-      const result = await desktopHost.acquireCitations({
-        root: currentSession.root,
-        documentPath: currentSession.path,
-        documentContent,
-        expectedDocumentHash: currentSession.hash,
-        bibliographyPath: target.path,
-        expectedBibliographyHash: target.hash,
-        bibliographyRecords: canonicalRecords.map((record) => citationRecordToAcquisitionCsl(record, target.path)),
-        lockContent,
-        expectedLockHash: citationLockHashRef.current,
-        cacheContent,
-        expectedCacheHash: citationCacheHashRef.current,
-      })
-
-      const savedDraft = parsePortableDocument(documentContent, initialDraft)
-      replaceManuscriptSource(documentContent)
+      const documentContent = canonicalCitationSource(structuredSource ?? reviewedProjection(nextDraft), currentSession.path)
+      const result = await writeDesktopLibrary(currentSession, documentContent, nextCitations,
+        canonicalRecords.map(record => citationRecordToAcquisitionCsl(record, target.path)), target.hash, resolutionDiagnostics)
       setStructuredMode(citationPickerTarget !== 'legacy-cluster' || structuredMode)
       if (citationPickerTarget === 'structured-citation' && structuredCitationSelection) {
         setStructuredCitationSelection({ ...structuredCitationSelection, items: selectedItems })
       }
-      commitDraftHistory(savedDraft.draft)
-      setDiagnostics(savedDraft.diagnostics)
-      resetDraftRevision()
-      replaceDesktopSession({ ...currentSession, hash: result.documentHash, savedRevision: 0 })
-      bibliographyHashesRef.current.set(result.bibliographyPath, result.bibliographyHash)
-      citationBibliographyRef.current = { path: result.bibliographyPath, hash: result.bibliographyHash }
-      citationLockRef.current = nextLock
-      citationLockHashRef.current = result.lockHash
-      citationLockSavedContentRef.current = lockContent
-      citationLockLoadDiagnosticsRef.current = []
-      citationLockSaveBlockedRef.current = false
-      citationCacheRef.current = nextCacheResult.cache
-      citationCacheHashRef.current = result.cacheHash
-      citationCacheSavedContentRef.current = cacheContent
-      citationCacheSaveBlockedRef.current = false
-      setCitations(nextCitations)
-      setCitationLockHostDiagnostics([])
-      setCitationCacheDiagnostics([...resolutionDiagnostics, ...nextCacheResult.diagnostics])
       setCitationSearchOpen(false)
       setCitationQuery('')
       setCitationEditKey(selectedItems[0].citekey)
@@ -6217,7 +6373,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
     if (!file) return
-    if (!/\.(bib|bibtex|json|ris|enw)$/i.test(file.name)) {
+    if (!/\.(bib|bibtex|biblatex|json|ris|enw)$/i.test(file.name)) {
       setToast('Choose a BibTeX, CSL JSON, RIS, or EndNote bibliography')
       return
     }
@@ -6311,7 +6467,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
     project: desktopProject,
     manuscriptPath: desktopSession?.path,
     service: collaborationFileService,
-    connected: collaborationStatus === 'connected' && Boolean(collaborativeEditorBinding),
+    connected: !migratingLibrary && collaborationStatus === 'connected' && Boolean(collaborativeEditorBinding),
     defaultFigurePaths: () => defaultSyncReferences().figurePaths,
     defaultBibliographyPaths: () => defaultSyncReferences().bibliographyPaths,
     getPreviews: syncPreviewFiles,
@@ -6320,8 +6476,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
       const session = desktopSessionRef.current
       const binding = figureCollaborationBindingRef.current
       if (!session || !binding?.publishPortableSource) return undefined
-      // Sync the live manuscript verbatim. Only an explicit portable checkpoint
-      // substitutes the shared CSL snapshot for the author's bibliography.
+      // Compare the actual manuscript bytes. A bibliography conversion is an explicit edit.
       return {
         path: session.path,
         read: async () => new TextEncoder().encode(manuscriptSourceRef.current),
@@ -6821,7 +6976,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                   {onOpenLearn && <button aria-label="Learn DraftMatter" onClick={() => { setProjectMenuOpen(false); void leaveEditor(onOpenLearn) }}><Icon name="info" size={16} /><span><strong>Learn DraftMatter</strong><small>Writing, figures, references, and collaboration</small></span></button>}
                   <button className="project-menu-example" onClick={() => void openCompleteExample()} disabled={projectBusy}><Icon name="spark" size={16} /><span><strong>Open complete example</strong><small>Citations, review, figures, tables, Python, R, and Julia</small></span></button>
                   {desktopProject && collaborationSession && <button onClick={() => { setProjectMenuOpen(false); desktopProject.config.collaboration ? setCollaborationOpen(true) : setStartCollaborationOpen(true) }}><Icon name="users" size={16} /><span><strong>{desktopProject.config.collaboration ? collaborationRole === 'owner' ? 'Invite collaborators' : 'Collaboration details' : 'Sync online'}</strong><small>{desktopProject.config.collaboration ? `${desktopProject.config.collaboration.workspaceId} · ${desktopProject.config.collaboration.projectId}` : 'Link this local manuscript to an online workspace'}</small></span></button>}
-                  <button onClick={() => bibliographyInputRef.current?.click()}><Icon name="book" size={16} /><span><strong>Attach bibliography…</strong><small>BibTeX, CSL JSON, RIS, or EndNote · {citations.length} indexed</small></span></button>
+                  <button aria-label="Bibliography" onClick={() => { setProjectMenuOpen(false); setLibraryOpen(true) }}><Icon name="book" size={16} /><span><strong>Bibliography…</strong><small>Import or export · {libraryRecords.length} references</small></span></button>
                   <button onClick={() => void createSnapshot()}><Icon name="clock" size={16} /><span><strong>Save recovery snapshot</strong><small>Keep a private safety copy on this device</small></span></button>
                   <button aria-label="Open local recovery history" onClick={() => { setRecoveryOpen(true); setProjectMenuOpen(false) }}><Icon name="history" size={16} /><span><strong>Recovery history</strong><small>{recoveries.length ? `${recoveries.length} local version${recoveries.length === 1 ? '' : 's'}` : 'No local versions yet'}</small></span><span className="menu-count">{recoveries.length}</span></button>
                   {desktopHost.available && <button onClick={openAssistantConnections}><Icon name="spark" size={16} /><span><strong>Connect AI assistants…</strong><small>Device-wide setup for Codex, Claude, Copilot, and Vibe</small></span></button>}
@@ -6993,7 +7148,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
           </div>
         )}
       <input ref={fileInputRef} className="visually-hidden" type="file" accept=".md,.qmd,text/markdown" onChange={onFileSelected} aria-label="Open portable manuscript" />
-      <input ref={bibliographyInputRef} className="visually-hidden" type="file" accept=".bib,.bibtex,.json,.ris,.enw,application/json,text/plain" onChange={onBibliographySelected} aria-label="Attach bibliography" />
+      <input ref={bibliographyInputRef} className="visually-hidden" type="file" accept=".bib,.bibtex,.biblatex,.json,.ris,.enw,application/json,text/plain" onChange={onBibliographySelected} aria-label="Attach bibliography" />
 
       <div className="workspace">
         {focusMode && <button ref={focusModeExit} className="focus-mode-exit" onClick={() => setFocusMode(false)} aria-label="Leave focus mode"><Icon name="focus" size={15} /> Leave focus</button>}
@@ -7260,6 +7415,9 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
                 {publicationAuthors.length ? `${publicationAuthors.length} author${publicationAuthors.length === 1 ? '' : 's'}` : 'Add authors'}
               </button>
             </div>
+            {requiresMigration && canEditManuscript && (
+              <button className="library-convert" onClick={() => setLibraryOpen(true)}><Icon name="book" size={15} /> Convert bibliography…</button>
+            )}
             {!desktopSession && executableCells.length > 0 && (
               <section className={`browser-execution-banner ${executionBoundaryKind}`} role="note" aria-label={executionBoundaryKind === 'template' ? 'Example execution requires a project copy' : 'Code execution unavailable in the current document'}>
                 <span className="browser-execution-banner-icon"><Icon name={executionBoundaryKind === 'template' ? 'spark' : 'eye'} size={17} /></span>
@@ -7887,6 +8045,15 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         />
       )}
 
+      {(libraryOpen || convertBeforeSync) && (
+        <BibliographyDialog
+          project={desktopProject} manuscript={desktopSession?.path ?? filename} source={manuscriptSource}
+          records={libraryRecords} shared={sharedResources.citations} legacy={library.legacy} problem={library.error}
+          editable={canEditManuscript} online={collaborationSessionActive}
+          onSave={saveLibrary} onExport={queueFileExport}
+          onClose={converted => { setLibraryOpen(false); if (convertBeforeSync && !converted) setStartCollaborationOpen(false) }}
+        />
+      )}
       {pendingFileExport && (
         <ExportFileDialog
           file={pendingFileExport}
@@ -8128,7 +8295,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
         onRoleChange={updateCollaborationRole}
         onEditorBindingChange={setCollaborativeEditorBinding}
         onRequestOpen={() => setCollaborationOpen(true)}
-        prepareCheckpointSource={(source) => prepareCollaborationCheckpointSource(source, sharedResources.citations, '../'.repeat(Math.max(0, (desktopSession?.path.split('/').length ?? 1) - 1)) + DEFAULT_ACQUISITION_BIBLIOGRAPHY)}
+        prepareCheckpointSource={(source) => prepareCollaborationCheckpointSource(source, sharedResources.citations, canonicalBibliographyPath(desktopSession?.path ?? 'paper.md'))}
         onCheckpoint={checkpointCollaboration}
         onCheckpointStateChange={setCollaborationUncheckpointed}
         checkpointMode={desktopSession ? 'working-tree' : 'download'}
@@ -8139,7 +8306,7 @@ function App({ active = true, demoMode = false, saveBeforeLeaveRef, collaboratio
 
       {collaborationSession && desktopProject && (
         <StartCollaborationDialog
-          open={startCollaborationOpen}
+          open={startCollaborationOpen && !convertBeforeSync}
           project={desktopProject}
           source={manuscriptSource}
           onClose={() => setStartCollaborationOpen(false)}

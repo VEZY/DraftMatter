@@ -73,13 +73,13 @@ describe('default synchronization selection', () => {
     })).toEqual(['figures.v2/plot.1.png', 'references.json'])
   })
 
-  it('follows only the manuscript and identified dependencies regardless of location or type', () => {
+  it('uses only the canonical bibliography among explicitly referenced files', () => {
     expect(defaultTrackedSyncPaths({
       manuscriptPath: 'paper.qmd',
       figurePaths: ['plots/referenced.svg'],
-      bibliographyPaths: ['metadata/sources.json'],
+      bibliographyPaths: ['references.bib', 'metadata/sources.json', 'references.json'],
       files: ['paper.qmd', 'figures/unused.png', 'figures/plot.pdf', 'figures/readme.txt', 'references.bib', 'references.json', 'data/input.csv', 'data/study.json', { path: 'data/discovered.json', kind: 'bibliography' }, { path: 'data/raw-image.png', kind: 'figure' }, 'analysis.py', '.git/config', '.draftmatter/state.json'],
-    })).toEqual(['metadata/sources.json', 'paper.qmd', 'plots/referenced.svg'])
+    })).toEqual(['paper.qmd', 'plots/referenced.svg', 'references.json'])
   })
 
   it('preserves explicit opt-outs when defaults are discovered again', () => {

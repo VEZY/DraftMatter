@@ -1,0 +1,31 @@
+.bibliography-dialog {
+  color: var(--ink);
+  background: var(--paper);
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  box-shadow: 0 16px 56px #192a2130;
+  font: 14px/1.45 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.bibliography-dialog::backdrop { background: rgb(26 33 30 / 28%); }
+.bibliography-dialog header, .library-download, .library-share { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bibliography-dialog h2 { font-size: 20px; margin: 0; }
+.bibliography-dialog h3 { font-size: 14px; margin: 0 0 8px; }
+.bibliography-dialog section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+.bibliography-dialog p, .bibliography-dialog small { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.bibliography-dialog ul { padding-inline-start: 20px; max-height: 100px; overflow: auto; }
+.bibliography-dialog [role=alert] { color: var(--rust-pen); margin: 12px 0; }
+.bibliography-dialog input[type=file] { max-width: 100%; margin-bottom: 6px; }
+.library-share { justify-content: start; font-size: 13px; }
+.library-download select { flex: 1; min-width: 0; }
+.library-download select, .library-download button, .bibliography-dialog input::file-selector-button {
+  border-radius: 6px; border: 1px solid var(--line-strong); padding: 7px 10px; background: var(--paper); color: var(--ink);
+}
+.library-download button, .library-convert { display: inline-flex; gap: 6px; align-items: center; }
+.bibliography-dialog .primary-button { margin-top: 12px; }
+.library-convert { padding: 6px 10px; color: var(--sage-dark); font-size: 13px; background: var(--sage-soft); border-radius: 6px; margin: 0 0 12px; }

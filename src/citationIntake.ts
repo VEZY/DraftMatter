@@ -83,7 +83,9 @@ export function assignCollisionSafeCitekeys(
   }))
   const renamed: CitationCitekeyAssignment['renamed'] = []
   const records = incoming.map((record) => {
-    const identity = providerIdentity(record)
+    // An imported library can intentionally have two keys for the same DOI
+    // or Zotero item. Only a live refresh should reuse the provider's key.
+    const identity = record.provenance?.origin === 'manual-import' ? undefined : providerIdentity(record)
     const knownIdentity = identity ? identities.get(identity) : undefined
     let citekey = knownIdentity?.citekey ?? record.citekey
     if (!knownIdentity && occupied.has(citekey.toLowerCase())) {

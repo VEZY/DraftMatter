@@ -131,6 +131,16 @@ describe('project files panel', () => {
     expect(download.mock.calls[0][0].scopeKey).toContain('"projectId":"paper"')
   })
 
+  it('routes legacy bibliography files to the project library before starting an upload', async () => {
+    const server = backend()
+    await render(server)
+    await openFiles()
+    await choose(container.querySelector<HTMLInputElement>('input[aria-label="Choose a data file"]')!, file('manager.bib'))
+    await act(async () => button('Upload new version').click())
+    expect(container.textContent).toContain('Choose Bibliography in the project menu')
+    expect(server.requests.some(item => item.method === 'POST')).toBe(false)
+  })
+
   it('uploads a chosen file under data/, updates quota, and confirms deletion of a single version', async () => {
     const server = backend()
     await render(server)
