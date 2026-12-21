@@ -13,6 +13,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | anyhow | 1.0.103 | MIT OR Apache-2.0 | required |
 | cargo | async-trait | 0.1.89 | MIT OR Apache-2.0 | required |
 | cargo | asynchronous-codec | 0.7.0 | MIT | required |
+| cargo | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | required |
 | cargo | autocfg | 1.5.1 | Apache-2.0 OR MIT | required |
 | cargo | base64 | 0.21.7 | MIT OR Apache-2.0 | required |
 | cargo | base64 | 0.22.1 | MIT OR Apache-2.0 | required |
@@ -37,6 +38,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | chrono | 0.4.45 | MIT OR Apache-2.0 | required |
 | cargo | cookie | 0.18.1 | MIT OR Apache-2.0 | required |
 | cargo | core-foundation | 0.10.1 | MIT OR Apache-2.0 | required |
+| cargo | core-foundation | 0.9.4 | MIT OR Apache-2.0 | required |
 | cargo | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | required |
 | cargo | core-graphics | 0.25.0 | MIT OR Apache-2.0 | required |
 | cargo | core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | required |
@@ -77,6 +79,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | errno | 0.3.14 | MIT OR Apache-2.0 | required |
 | cargo | fastrand | 2.4.1 | Apache-2.0 OR MIT | required |
 | cargo | fdeflate | 0.3.7 | MIT OR Apache-2.0 | required |
+| cargo | filetime | 0.2.30 | MIT/Apache-2.0 | required |
 | cargo | find-msvc-tools | 0.1.9 | MIT OR Apache-2.0 | required |
 | cargo | flate2 | 1.1.9 | MIT OR Apache-2.0 | required |
 | cargo | fnv | 1.0.7 | Apache-2.0 / MIT | required |
@@ -105,6 +108,12 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | hex | 0.4.3 | MIT OR Apache-2.0 | required |
 | cargo | html5ever | 0.38.0 | MIT OR Apache-2.0 | required |
 | cargo | http | 1.4.2 | MIT OR Apache-2.0 | required |
+| cargo | http-body | 1.1.0 | MIT | required |
+| cargo | http-body-util | 0.1.4 | MIT | required |
+| cargo | httparse | 1.10.1 | MIT OR Apache-2.0 | required |
+| cargo | hyper | 1.10.1 | MIT | required |
+| cargo | hyper-rustls | 0.27.10 | Apache-2.0 OR ISC OR MIT | required |
+| cargo | hyper-util | 0.1.20 | MIT | required |
 | cargo | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | required |
 | cargo | ico | 0.5.0 | MIT | required |
 | cargo | icu_collections | 2.2.0 | Unicode-3.0 | required |
@@ -120,6 +129,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | indexmap | 1.9.3 | Apache-2.0 OR MIT | required |
 | cargo | indexmap | 2.14.0 | Apache-2.0 OR MIT | required |
 | cargo | infer | 0.19.0 | MIT | required |
+| cargo | ipnet | 2.12.0 | MIT OR Apache-2.0 | required |
 | cargo | itoa | 1.0.18 | MIT OR Apache-2.0 | required |
 | cargo | json-patch | 3.0.1 | MIT/Apache-2.0 | required |
 | cargo | jsonptr | 0.6.3 | MIT OR Apache-2.0 | required |
@@ -133,6 +143,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | markup5ever | 0.38.0 | MIT OR Apache-2.0 | required |
 | cargo | memchr | 2.8.3 | Unlicense OR MIT | required |
 | cargo | mime | 0.3.17 | MIT OR Apache-2.0 | required |
+| cargo | minisign-verify | 0.2.5 | MIT | required |
 | cargo | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | required |
 | cargo | mio | 1.2.2 | MIT | required |
 | cargo | muda | 0.19.3 | Apache-2.0 OR MIT | required |
@@ -147,10 +158,12 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | objc2-exception-helper | 0.1.1 | Zlib OR Apache-2.0 OR MIT | required |
 | cargo | objc2-foundation | 0.3.2 | MIT | required |
 | cargo | objc2-io-surface | 0.3.2 | Zlib OR Apache-2.0 OR MIT | required |
+| cargo | objc2-osa-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | required |
 | cargo | objc2-web-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | required |
 | cargo | once_cell | 1.21.4 | MIT OR Apache-2.0 | required |
 | cargo | open | 5.4.0 | MIT | required |
 | cargo | option-ext | 0.2.0 | MPL-2.0 | required |
+| cargo | osakit | 0.3.1 | MIT OR Apache-2.0 | required |
 | cargo | parking_lot | 0.12.5 | MIT OR Apache-2.0 | required |
 | cargo | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | required |
 | cargo | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | required |
@@ -179,6 +192,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | regex | 1.13.0 | MIT OR Apache-2.0 | required |
 | cargo | regex-automata | 0.4.15 | MIT OR Apache-2.0 | required |
 | cargo | regex-syntax | 0.8.11 | MIT OR Apache-2.0 | required |
+| cargo | reqwest | 0.13.4 | MIT OR Apache-2.0 | required |
 | cargo | rfd | 0.16.0 | MIT | required |
 | cargo | ring | 0.17.14 | Apache-2.0 AND ISC | required |
 | cargo | rustc_version | 0.4.1 | MIT OR Apache-2.0 | required |
@@ -186,6 +200,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | rustix | 1.1.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | required |
 | cargo | rustls | 0.23.42 | Apache-2.0 OR ISC OR MIT | required |
 | cargo | rustls-pki-types | 1.15.0 | MIT OR Apache-2.0 | required |
+| cargo | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | required |
 | cargo | rustls-webpki | 0.103.13 | ISC | required |
 | cargo | saa | 5.6.0 | Apache-2.0 | required |
 | cargo | same-file | 1.0.6 | Unlicense/MIT | required |
@@ -196,6 +211,8 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | schemars_derive | 0.8.22 | MIT | required |
 | cargo | scopeguard | 1.2.0 | MIT OR Apache-2.0 | required |
 | cargo | sdd | 4.8.8 | Apache-2.0 | required |
+| cargo | security-framework | 3.7.0 | MIT OR Apache-2.0 | required |
+| cargo | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | required |
 | cargo | selectors | 0.36.1 | MPL-2.0 | required |
 | cargo | semver | 1.0.28 | MIT OR Apache-2.0 | required |
 | cargo | serde | 1.0.228 | MIT OR Apache-2.0 | required |
@@ -227,8 +244,12 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | subtle | 2.6.1 | BSD-3-Clause | required |
 | cargo | swift-rs | 1.0.7 | MIT OR Apache-2.0 | required |
 | cargo | syn | 2.0.118 | MIT OR Apache-2.0 | required |
+| cargo | sync_wrapper | 1.0.2 | Apache-2.0 | required |
 | cargo | synstructure | 0.13.2 | MIT | required |
+| cargo | system-configuration | 0.7.0 | MIT OR Apache-2.0 | required |
+| cargo | system-configuration-sys | 0.6.0 | MIT OR Apache-2.0 | required |
 | cargo | tao | 0.35.3 | Apache-2.0 | required |
+| cargo | tar | 0.4.46 | MIT OR Apache-2.0 | required |
 | cargo | tauri | 2.11.5 | Apache-2.0 OR MIT | required |
 | cargo | tauri-build | 2.6.3 | Apache-2.0 OR MIT | required |
 | cargo | tauri-codegen | 2.6.3 | Apache-2.0 OR MIT | required |
@@ -239,6 +260,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | tauri-plugin-fs | 2.5.1 | Apache-2.0 OR MIT | required |
 | cargo | tauri-plugin-opener | 2.5.4 | Apache-2.0 OR MIT | required |
 | cargo | tauri-plugin-single-instance | 2.4.3 | Apache-2.0 OR MIT | required |
+| cargo | tauri-plugin-updater | 2.12.0 | Apache-2.0 OR MIT | required |
 | cargo | tauri-runtime | 2.11.3 | Apache-2.0 OR MIT | required |
 | cargo | tauri-runtime-wry | 2.11.4 | Apache-2.0 OR MIT | required |
 | cargo | tauri-utils | 2.9.3 | Apache-2.0 OR MIT | required |
@@ -257,6 +279,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | tinyvec_macros | 0.1.1 | MIT OR Apache-2.0 OR Zlib | required |
 | cargo | tokio | 1.52.3 | MIT | required |
 | cargo | tokio-macros | 2.7.1 | MIT | required |
+| cargo | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | required |
 | cargo | tokio-util | 0.7.18 | MIT | required |
 | cargo | toml | 0.9.12+spec-1.1.0 | MIT OR Apache-2.0 | required |
 | cargo | toml | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | required |
@@ -264,10 +287,15 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | toml_datetime | 1.1.1+spec-1.1.0 | MIT OR Apache-2.0 | required |
 | cargo | toml_parser | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | required |
 | cargo | toml_writer | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | required |
+| cargo | tower | 0.5.3 | MIT | required |
+| cargo | tower-http | 0.6.11 | MIT | required |
+| cargo | tower-layer | 0.3.3 | MIT | required |
+| cargo | tower-service | 0.3.3 | MIT | required |
 | cargo | tracing | 0.1.44 | MIT | required |
 | cargo | tracing-attributes | 0.1.31 | MIT | required |
 | cargo | tracing-core | 0.1.36 | MIT | required |
 | cargo | tray-icon | 0.24.1 | MIT OR Apache-2.0 | required |
+| cargo | try-lock | 0.2.5 | MIT | required |
 | cargo | typeid | 1.0.3 | MIT OR Apache-2.0 | required |
 | cargo | typenum | 1.20.1 | MIT OR Apache-2.0 | required |
 | cargo | unic-char-property | 0.9.0 | MIT/Apache-2.0 | required |
@@ -285,6 +313,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | uuid | 1.23.5 | Apache-2.0 OR MIT | required |
 | cargo | version_check | 0.9.5 | MIT/Apache-2.0 | required |
 | cargo | walkdir | 2.5.0 | Unlicense/MIT | required |
+| cargo | want | 0.3.1 | MIT | required |
 | cargo | web_atoms | 0.2.5 | MIT OR Apache-2.0 | required |
 | cargo | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | required |
 | cargo | webpki-roots | 1.0.8 | CDLA-Permissive-2.0 | required |
@@ -293,6 +322,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | cargo | winnow | 1.0.4 | MIT | required |
 | cargo | writeable | 0.6.3 | Unicode-3.0 | required |
 | cargo | wry | 0.55.1 | Apache-2.0 OR MIT | required |
+| cargo | xattr | 1.6.1 | MIT OR Apache-2.0 | required |
 | cargo | yoke | 0.8.3 | Unicode-3.0 | required |
 | cargo | yoke-derive | 0.8.2 | Unicode-3.0 | required |
 | cargo | zerocopy | 0.8.54 | BSD-2-Clause OR Apache-2.0 OR MIT | required |
@@ -339,6 +369,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | @csstools/css-parser-algorithms | 4.0.0 | MIT | development |
 | npm | @csstools/css-syntax-patches-for-csstree | 1.1.6 | MIT-0 | development |
 | npm | @csstools/css-tokenizer | 4.0.0 | MIT | development |
+| npm | @emnapi/wasi-threads | 2.2.0 | MIT | development |
 | npm | @exodus/bytes | 1.15.1 | MIT | development |
 | npm | @hocuspocus/common | 4.4.0 | MIT | required |
 | npm | @hocuspocus/provider | 4.4.0 | MIT | required |
@@ -363,23 +394,25 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | @napi-rs/canvas-linux-x64-musl | 1.1.1 | MIT | required |
 | npm | @napi-rs/canvas-win32-arm64-msvc | 1.1.1 | MIT | required |
 | npm | @napi-rs/canvas-win32-x64-msvc | 1.1.1 | MIT | required |
+| npm | @napi-rs/wasm-runtime | 1.2.6 | MIT | development |
 | npm | @oxc-project/types | 0.156.0 | MIT | development |
 | npm | @playwright/test | 1.61.1 | Apache-2.0 | development |
-| npm | @rolldown/binding-android-arm-eabi | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-android-arm64 | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-darwin-arm64 | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-darwin-x64 | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-freebsd-x64 | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-arm-gnueabihf | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-arm64-gnu | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-arm64-musl | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-ppc64-gnu | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-s390x-gnu | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-x64-gnu | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-linux-x64-musl | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-openharmony-arm64 | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-win32-arm64-msvc | 1.2.16 | MIT | development |
-| npm | @rolldown/binding-win32-x64-msvc | 1.2.16 | MIT | development |
+| npm | @rolldown/binding-android-arm-eabi | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-android-arm64 | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-darwin-arm64 | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-darwin-x64 | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-freebsd-x64 | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-arm-gnueabihf | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-arm64-gnu | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-arm64-musl | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-ppc64-gnu | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-s390x-gnu | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-x64-gnu | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-linux-x64-musl | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-openharmony-arm64 | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-wasm32-wasi | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-win32-arm64-msvc | 1.2.19 | MIT | development |
+| npm | @rolldown/binding-win32-x64-msvc | 1.2.19 | MIT | development |
 | npm | @rolldown/pluginutils | 1.0.1 | MIT | development |
 | npm | @smithy/core | 3.29.4 | Apache-2.0 | required |
 | npm | @smithy/credential-provider-imds | 4.4.9 | Apache-2.0 | required |
@@ -403,6 +436,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | @tauri-apps/cli-win32-x64-msvc | 2.11.4 | Apache-2.0 OR MIT | development |
 | npm | @tauri-apps/plugin-deep-link | 2.4.9 | MIT OR Apache-2.0 | required |
 | npm | @tauri-apps/plugin-dialog | 2.7.1 | MIT OR Apache-2.0 | required |
+| npm | @tybys/wasm-util | 0.10.5 | MIT | development |
 | npm | @types/chai | 5.2.3 | MIT | development |
 | npm | @types/debug | 4.1.13 | MIT | required |
 | npm | @types/deep-eql | 4.0.2 | MIT | development |
@@ -647,7 +681,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | remark-parse | 11.0.0 | MIT | required |
 | npm | require-from-string | 2.0.2 | MIT | required |
 | npm | ret | 0.1.15 | MIT | development |
-| npm | rolldown | 1.2.16 | MIT | development |
+| npm | rolldown | 1.2.19 | MIT | development |
 | npm | rope-sequence | 1.3.4 | MIT | required |
 | npm | router | 2.2.0 | MIT | required |
 | npm | safer-buffer | 2.1.2 | MIT | required |
@@ -693,7 +727,7 @@ DraftMatter is licensed under MIT. The following third-party packages retain the
 | npm | vary | 1.1.2 | MIT | required |
 | npm | vfile | 6.0.3 | MIT | required |
 | npm | vfile-message | 4.0.3 | MIT | required |
-| npm | vite | 8.3.6 | MIT | development |
+| npm | vite | 8.3.7 | MIT | development |
 | npm | vitest | 4.1.12 | MIT | development |
 | npm | w3c-keyname | 2.2.8 | MIT | required |
 | npm | w3c-xmlserializer | 5.0.0 | MIT | development |
